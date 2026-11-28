@@ -2431,6 +2431,24 @@ def test_mount_busy_flag_tracks_slew_until_tracking_confirmed():
     finally: conn.close(); os.unlink(path)
 
 
+def test_failed_goto_start_does_not_safety_abort():
+    # Issue #125, same reasoning as test_failed_jog_start_does_not_safety_abort:
+    # a goto() failure means the new slew never reached the driver, so no
+    # motion has started -- aborting here would send a real
+    # TELESCOPE_ABORT_MOTION that could stop an unrelated slew/track already
+    # in progress.
+    ui, conn, path = make_ui()
+    try:
+        def fail(*_args): raise ConnectionError("mount stopped responding")
+        ui.indi.goto = fail
+        ui.state.selected = SearchResult("Moon", ra="1h", dec="+1d")
+        ui.state.return_screen = "TRACK"
+        ui._begin_slew()
+        assert ui.indi.aborted is False
+        assert ui.state.screen == "TRACK"
+    finally: conn.close(); os.unlink(path)
+
+
 def test_scrolling_never_forces_a_full_refresh_mid_burst():
     # A fixed "every Nth scroll is full" cadence used to interrupt
     # otherwise-smooth scrolling with an unwanted full, visibly-flashing
