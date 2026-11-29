@@ -32,6 +32,20 @@ HEALTH_CHECK_INTERVAL_S = 5.0
 DRIVER_START_GRACE_S = 10.0
 # Consecutive health checks with no driver child before a full respawn.
 DRIVER_MISSING_CHECKS = 2
+# indiserver forks its drivers at start-up; a first-seen driver that started
+# later than this after indiserver is already a replacement for a crashed one.
+DRIVER_FIRST_FORK_MAX_S = 3.0
+
+
+def process_start_seconds(pid: int) -> Optional[float]:
+    """Seconds after boot at which `pid` started (/proc/<pid>/stat starttime), else None."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            stat = f.read()
+        ticks = int(stat[stat.rindex(b")") + 2:].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+    return ticks / os.sysconf("SC_CLK_TCK")
 
 
 def find_driver_child(parent_pid: int, driver_binary: str) -> Optional[int]:
@@ -160,7 +174,11 @@ class IndiServerManager:
             if self._process is not process:
                 return False, 0
             if driver_pid is not None:
-                if self._driver_pid is not None and driver_pid != self._driver_pid:
+                if self._driver_pid is None:
+                    replaced = self._started_late(process.pid, driver_pid)
+                else:
+                    replaced = driver_pid != self._driver_pid
+                if replaced:
                     logger.warning("indiserver restarted mount driver %s on its own", self.driver_binary)
                     self.restart_count += 1
                 self._driver_pid = driver_pid
@@ -169,6 +187,14 @@ class IndiServerManager:
                 return False, 0
         missing += 1
         return missing >= DRIVER_MISSING_CHECKS, missing
+
+    @staticmethod
+    def _started_late(indiserver_pid: int, driver_pid: int) -> bool:
+        server_start = process_start_seconds(indiserver_pid)
+        driver_start = process_start_seconds(driver_pid)
+        if server_start is None or driver_start is None:
+            return False
+        return driver_start - server_start > DRIVER_FIRST_FORK_MAX_S
 
     def _watchdog_loop(self) -> None:
         missing = 0

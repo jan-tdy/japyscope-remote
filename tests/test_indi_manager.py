@@ -82,6 +82,8 @@ def _fast_watchdog(monkeypatch, grace=0.0):
     monkeypatch.setattr(manager_module, "HEALTH_CHECK_INTERVAL_S", 0.05)
     monkeypatch.setattr(manager_module, "RESTART_BACKOFF_S", 0.05)
     monkeypatch.setattr(manager_module, "DRIVER_START_GRACE_S", grace)
+    # Fake driver PIDs below aren't real processes; keep start times unknown unless a test sets them.
+    monkeypatch.setattr(manager_module, "process_start_seconds", lambda pid: None)
 
 
 def _wait_for(predicate, timeout=3.0):
@@ -185,6 +187,45 @@ def test_failed_driver_check_breaks_a_run_of_misses(monkeypatch):
         assert mgr.restart_count == 1
     finally:
         mgr.stop()
+
+
+def test_driver_replaced_before_the_first_check_bumps_restart_count(monkeypatch):
+    # indiserver restarted its driver before the watchdog ever saw the first one.
+    _fast_watchdog(monkeypatch)
+    mgr = IndiServerManager(command=_FAKE_LONG_RUNNING, driver_check=lambda pid: 4242)
+    monkeypatch.setattr(
+        manager_module, "process_start_seconds",
+        lambda pid: 100.0 if pid == mgr._process.pid else 100.0 + manager_module.DRIVER_FIRST_FORK_MAX_S + 5,
+    )
+    mgr.start()
+    try:
+        assert _wait_for(lambda: mgr.restart_count == 2)
+        time.sleep(0.3)
+        assert mgr.restart_count == 2, "the same replacement must only be reported once"
+    finally:
+        mgr.stop()
+
+
+def test_first_driver_forked_at_start_up_is_not_a_replacement(monkeypatch):
+    _fast_watchdog(monkeypatch)
+    mgr = IndiServerManager(command=_FAKE_LONG_RUNNING, driver_check=lambda pid: 4242)
+    monkeypatch.setattr(
+        manager_module, "process_start_seconds",
+        lambda pid: 100.0 if pid == mgr._process.pid else 100.2,
+    )
+    mgr.start()
+    try:
+        time.sleep(0.5)
+        assert mgr.restart_count == 1
+    finally:
+        mgr.stop()
+
+
+def test_process_start_seconds_reads_proc():
+    import os
+    started = manager_module.process_start_seconds(os.getpid())
+    assert started is not None and started >= 0
+    assert manager_module.process_start_seconds(2 ** 22 + 12345) is None
 
 
 def test_driver_restarted_by_indiserver_bumps_restart_count(monkeypatch):
