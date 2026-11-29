@@ -707,8 +707,11 @@ class ControllerUI:
             status = get_status()
         except (NotImplementedError, ConnectionError) as exc:
             logger.debug("INDI status not available: %s", exc)
+            self._mark_indi_disconnected()
             return
-        if status is None: return
+        if status is None:
+            self._mark_indi_disconnected()
+            return
         values = {
             "indi_connected": status.connected, "ra": status.ra, "dec": status.dec,
             "alt": status.alt, "az": status.az, "tracking": status.tracking,
@@ -722,6 +725,20 @@ class ControllerUI:
             except sqlite3.OperationalError as exc:
                 logger.warning("Skipping status write for %s: %s", key, exc)
                 continue
+
+    def _mark_indi_disconnected(self) -> None:
+        """A failed status read (get_status() raised, or returned None
+        because a property read failed) must flip indi_connected to
+        false instead of leaving the last successful read in place --
+        otherwise the Web UI's Status page keeps showing "connected"
+        after the driver process has died, and _poll_mount_connection()'s
+        reconnect retry never fires, since it only reacts once this flag
+        actually turns false."""
+        try:
+            if self.runtime.get("indi_connected") != "false":
+                self.runtime.set("indi_connected", "false")
+        except sqlite3.OperationalError as exc:
+            logger.warning("Skipping status write for indi_connected: %s", exc)
 
     def _set(self, screen: str, index: int = 0) -> None:
         if screen != self.state.screen and (self.state.jog_ns.direction or self.state.jog_we.direction):
