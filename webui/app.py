@@ -23,6 +23,7 @@ from typing import Callable, Optional
 from flask import Flask, Response, abort, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
 from firmware.indi.manager import DEFAULT_DRIVER_BINARY, find_driver_child
+from shared.astro import coordinates_error
 from shared.db import AccessCodeRepo, CatalogRepo, HARDWARE_COMPONENTS, SettingsRepo, StateRepo, TelescopePairingRepo, db_session
 from shared.version import current_version
 from shared.visual_astro import VisualAstroClient
@@ -582,10 +583,15 @@ def create_app(
     def item_add(catalog_id: int):
         name = request.form.get("name", "").strip()
         if not name or len(name) > 120: abort(400)
+        ra, dec = request.form.get("ra", "").strip(), request.form.get("dec", "").strip()
+        error = coordinates_error(ra, dec)
+        if error:
+            flash(f"{name} not added: {error}.", "error")
+            return redirect(url_for("catalog"))
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if repo.get_catalog(catalog_id) is None: abort(404)
-            repo.add_item(catalog_id, name, request.form.get("ra", "").strip(), request.form.get("dec", "").strip(), request.form.get("type", "").strip(), request.form.get("note", "").strip())
+            repo.add_item(catalog_id, name, ra, dec, request.form.get("type", "").strip(), request.form.get("note", "").strip())
         return redirect(url_for("catalog"))
 
     @app.route("/catalog/items/<int:item_id>/delete", methods=["POST"])
@@ -602,10 +608,15 @@ def create_app(
     def item_edit(item_id: int):
         name = request.form.get("name", "").strip()
         if not name or len(name) > 120: abort(400)
+        ra, dec = request.form.get("ra", "").strip(), request.form.get("dec", "").strip()
+        error = coordinates_error(ra, dec)
+        if error:
+            flash(f"{name} not saved: {error}.", "error")
+            return redirect(url_for("catalog"))
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if repo.get_item(item_id) is None: abort(404)
-            repo.update_item(item_id, name, request.form.get("ra", "").strip(), request.form.get("dec", "").strip(), request.form.get("type", "").strip(), request.form.get("note", "").strip())
+            repo.update_item(item_id, name, ra, dec, request.form.get("type", "").strip(), request.form.get("note", "").strip())
         return redirect(url_for("catalog"))
 
     @app.route("/catalog/import-template")
@@ -633,6 +644,7 @@ def create_app(
         except (UnicodeDecodeError, csv.Error):
             abort(400, "The upload must be valid UTF-8 CSV")
         items: list[tuple[str, str, str, str, str]] = []
+        coordinate_errors: list[str] = []
         for number, row in enumerate(rows, start=1):
             if number == 1 and row and row[0].strip().casefold() == "name":
                 continue
@@ -645,7 +657,15 @@ def create_app(
                 abort(400, f"CSV row {number} has an invalid object name")
             if any(len(value) > 1000 for value in values[1:]):
                 abort(400, f"CSV row {number} contains an overlong field")
+            error = coordinates_error(values[1], values[2])
+            if error:
+                coordinate_errors.append(f"row {number} ({values[0]}): {error}")
             items.append((values[0], values[1], values[2], values[3], values[4]))
+        if coordinate_errors:
+            # Nothing is imported until every row is valid, so a corrected re-upload can't duplicate rows.
+            shown = "; ".join(coordinate_errors[:10])
+            more = f" (and {len(coordinate_errors) - 10} more)" if len(coordinate_errors) > 10 else ""
+            abort(400, f"CSV has invalid coordinates, nothing imported: {shown}{more}")
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if repo.get_catalog(catalog_id) is None: abort(404)

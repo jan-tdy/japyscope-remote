@@ -61,6 +61,48 @@ def dec_to_degrees(dec: str) -> Optional[float]:
     return max(-90.0, min(90.0, value))
 
 
+def ra_error(ra: str) -> Optional[str]:
+    """Why `ra` isn't a usable catalog RA, else None. ra_to_degrees() wraps
+    out-of-range values instead of rejecting them."""
+    parsed = _sexagesimal_tokens(ra)
+    if parsed is None:
+        return "RA must be h:m:s (e.g. 16:41:41 or 16h41m41s) or decimal degrees"
+    sign, nums = parsed
+    if sign < 0:
+        return "RA cannot be negative"
+    if len(nums) > 3:
+        return "RA has too many numbers"
+    if len(nums) >= 2 or "h" in ra.lower():
+        h, m, s = (nums + [0.0, 0.0])[:3]
+        if h >= 24 or m >= 60 or s >= 60:
+            return "RA must be below 24h, with minutes and seconds below 60"
+    elif nums[0] >= 360:
+        return "RA in decimal degrees must be below 360"
+    return None
+
+
+def dec_error(dec: str) -> Optional[str]:
+    """Why `dec` isn't a usable catalog Dec, else None. dec_to_degrees() clamps
+    out-of-range values instead of rejecting them."""
+    parsed = _sexagesimal_tokens(dec)
+    if parsed is None:
+        return "Dec must be d:m:s (e.g. +36:28:00) or decimal degrees"
+    _, nums = parsed
+    if len(nums) > 3:
+        return "Dec has too many numbers"
+    d, m, s = (nums + [0.0, 0.0])[:3]
+    if m >= 60 or s >= 60 or d + m / 60 + s / 3600 > 90:
+        return "Dec must be between -90 and +90, with minutes and seconds below 60"
+    return None
+
+
+def coordinates_error(ra: str, dec: str) -> Optional[str]:
+    """Why a catalog RA/Dec pair is unusable, else None. Both blank is allowed."""
+    if not ra.strip() and not dec.strip():
+        return None
+    return ra_error(ra) or dec_error(dec)
+
+
 def angular_separation_degrees(ra1_deg: float, dec1_deg: float, ra2_deg: float, dec2_deg: float) -> float:
     """Great-circle separation between two RA/Dec points, in degrees
     (spherical law of cosines). Both points must already be in the same

@@ -74,9 +74,63 @@ def test_multi_catalog_create_and_item_add(tmp_path):
     client, db_path = authenticated_client(tmp_path)
     client.post("/catalog/create", data={"csrf_token": csrf(client), "name": "Variables"})
     with db_session(db_path) as conn: catalog_id = CatalogRepo(conn).list_catalogs()[0]["id"]
-    client.post(f"/catalog/{catalog_id}/items", data={"csrf_token": csrf(client), "name": "V445 Her", "ra": "18:24"})
+    client.post(f"/catalog/{catalog_id}/items", data={"csrf_token": csrf(client), "name": "V445 Her", "ra": "18:24", "dec": "+21:00"})
     response = client.get("/catalog")
     assert b"Variables" in response.data and b"V445 Her" in response.data
+
+
+def test_item_add_rejects_out_of_range_coordinates(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn: catalog_id = CatalogRepo(conn).create_catalog("Mine")
+    for ra, dec in (("25:00:00", "+10:00"), ("12:00", "+95"), ("12:61", "+10"), ("400", "+10"), ("12:00", ""), ("abc", "+10")):
+        response = client.post(
+            f"/catalog/{catalog_id}/items",
+            data={"csrf_token": csrf(client), "name": "Bad", "ra": ra, "dec": dec},
+            follow_redirects=True,
+        )
+        assert b"not added" in response.data, (ra, dec)
+    with db_session(db_path) as conn: assert CatalogRepo(conn).list_items(catalog_id) == []
+
+
+def test_item_add_accepts_valid_and_blank_coordinates(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn: catalog_id = CatalogRepo(conn).create_catalog("Mine")
+    for ra, dec in (("23:59:59", "-89:59:59"), ("16h41m41s", "+36°28′"), ("359.9", "-0.5"), ("", "")):
+        client.post(f"/catalog/{catalog_id}/items", data={"csrf_token": csrf(client), "name": f"Ok {ra}", "ra": ra, "dec": dec})
+    with db_session(db_path) as conn: assert len(CatalogRepo(conn).list_items(catalog_id)) == 4
+
+
+def test_item_edit_rejects_invalid_coordinates(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        repo = CatalogRepo(conn)
+        catalog_id = repo.create_catalog("Mine")
+        repo.add_item(catalog_id, "M31", "00:42:44", "+41:16:09", "", "")
+        item_id = repo.list_items(catalog_id)[0]["id"]
+    response = client.post(
+        f"/catalog/items/{item_id}/edit",
+        data={"csrf_token": csrf(client), "name": "M31", "ra": "00:42:44", "dec": "+91"},
+        follow_redirects=True,
+    )
+    assert b"not saved" in response.data
+    with db_session(db_path) as conn: assert CatalogRepo(conn).get_item(item_id)["dec"] == "+41:16:09"
+
+
+def test_csv_import_reports_every_invalid_coordinate_row(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn: catalog_id = CatalogRepo(conn).create_catalog("Import")
+    response = client.post(
+        f"/catalog/{catalog_id}/import",
+        data={
+            "csrf_token": csrf(client),
+            "file": (io.BytesIO(b"name,ra,dec\nGood,05:35:17,-05:23:28\nWrap,25:00:00,+10\nPole,12:00,+95\n"), "objects.csv"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 400
+    page = response.get_data(as_text=True)
+    assert "row 3 (Wrap)" in page and "row 4 (Pole)" in page
+    with db_session(db_path) as conn: assert CatalogRepo(conn).list_items(catalog_id) == []
 
 
 def test_duplicate_catalog_rename_returns_message(tmp_path):
