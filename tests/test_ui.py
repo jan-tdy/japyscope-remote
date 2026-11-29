@@ -1846,6 +1846,40 @@ def test_poll_indi_restart_replays_setup_when_indiserver_restarts_its_driver(mon
     finally: conn.close(); os.unlink(path)
 
 
+def test_driver_replay_stays_pending_when_indiserver_wait_fails(monkeypatch):
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("mount_wifi_host", "192.168.4.1")
+        SettingsRepo(conn).set("mount_interface", "wifi")
+        calls = []
+        monkeypatch.setattr(
+            controller_module.subprocess, "run",
+            lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, stdout=""),
+        )
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        manager = _TrackingManager(100)
+        ui.indi_manager = manager
+        ui.start()
+        calls.clear()
+
+        manager.observed_driver_pid = manager.pid_now = 200
+        waits = []
+        monkeypatch.setattr(ui, "_wait_for_indiserver", lambda: waits.append(now[0]) or False)
+        ui._poll_indi_restart()
+        assert calls == [] and ui._setup_driver_pid == 100, "a failed wait must leave the replay pending"
+
+        ui._poll_indi_restart()
+        assert len(waits) == 1, "within the retry delay -- must not block on another wait"
+
+        now[0] += controller_module.DRIVER_REPLAY_RETRY_SECONDS
+        monkeypatch.setattr(ui, "_wait_for_indiserver", lambda: True)
+        ui._poll_indi_restart()
+        assert calls, "retry delay elapsed -- the replay must run"
+        assert ui._setup_driver_pid == 200
+    finally: conn.close(); os.unlink(path)
+
+
 def test_driver_replaced_during_boot_setup_is_replayed(monkeypatch):
     # The PID is read before setup is sent: a driver replaced while setup was
     # going out is treated as not set up, at worst costing one extra replay.
@@ -2794,10 +2828,13 @@ def test_refresh_status_success_resets_the_failure_count():
             connected=True, ra="1:00:00", dec="+10:00:00", alt=45.0, az=90.0,
             tracking=True, aligned=True, parked=False,
         )
+        ui.indi.get_status = lambda: status
+        ui._refresh_status()
         for _ in range(3):
             ui.indi.get_status = lambda: None
             for _ in range(INDI_STATUS_FAILURES_BEFORE_DISCONNECTED - 1):
                 ui._refresh_status()
+            assert StateRepo(conn).get("indi_connected") == "true", "failures must not carry over a successful read"
             ui.indi.get_status = lambda: status
             ui._refresh_status()
         assert StateRepo(conn).get("indi_connected") == "true"
