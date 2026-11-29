@@ -386,6 +386,29 @@ def test_system_menu_still_reachable_after_language_entry_added():
     finally: conn.close(); os.unlink(path)
 
 
+def test_render_survives_a_display_error_and_reinitialises_it():
+    # One BUSY timeout or SPI error must not end the controller process.
+    ui, conn, path = make_ui()
+    try:
+        resets = []
+        failures = [TimeoutError("BUSY stuck high")]
+        real_draw = ui.display.draw_lines
+
+        def flaky_draw(*args, **kwargs):
+            if failures:
+                raise failures.pop()
+            real_draw(*args, **kwargs)
+
+        ui.display.draw_lines = flaky_draw
+        ui.display.reset_after_error = lambda: resets.append(True)
+        ui._set("MENU", 0)  # must not raise
+        assert resets == [True]
+        ui._set("IDLE")
+        assert ui.display.lines, "the next draw must go through again"
+        assert resets == [True]
+    finally: conn.close(); os.unlink(path)
+
+
 def test_shutdown_actually_calls_power_control():
     # Confirmed on hardware as a real gap: confirming shutdown only
     # stopped the app loop and never powered anything off, even though

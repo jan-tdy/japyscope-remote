@@ -1048,10 +1048,14 @@ class ControllerUI:
         else:
             lines = [screen]
         visible_lines = lines[: self.display.visible_rows]
-        if coalesce:
-            self.display.draw_lines(visible_lines, invert_row=self._invert_row, partial=True, scroll=self._scroll)
-            return
-        self.display.draw_lines(visible_lines, invert_row=self._invert_row, scroll=self._scroll)
+        try:
+            self.display.draw_lines(
+                visible_lines, invert_row=self._invert_row, partial=coalesce, scroll=self._scroll,
+            )
+        except OSError as exc:  # includes TimeoutError (BUSY stuck high)
+            # A glitchy refresh must not take down the app (and indiserver/tracking with it).
+            logger.warning("Display refresh failed, re-initialising on the next draw: %s", exc)
+            self.display.reset_after_error()
 
     def _move(self, key: str, count: int, wrap: bool = True) -> bool:
         """Scroll the current list/menu by one item on ENC_UP/ENC_DOWN.

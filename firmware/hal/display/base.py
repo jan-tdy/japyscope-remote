@@ -48,6 +48,10 @@ class DisplayHAL(ABC):
         real e-ink backend). Backends that can't or don't render one may
         ignore it."""
 
+    def reset_after_error(self) -> None:
+        """Forget hardware state after a failed draw so the next one starts from a
+        full re-initialisation. Backends without hardware state need nothing."""
+
     def draw_bitmap(self, bitmap: bytes, partial: bool = False) -> None:
         """Replace the whole screen with a raw 1bpp bitmap already in this
         profile's logical width x height, row-major MSB-first layout (see
