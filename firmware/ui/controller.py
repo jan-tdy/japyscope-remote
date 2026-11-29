@@ -327,6 +327,9 @@ class ControllerUI:
         # below has done the initial reconnect, so the first tick() doesn't
         # immediately see a "change" and redo it.
         self._indi_restart_count = 0
+        # Driver PID read just before the mount setup was last sent; a different
+        # running driver (indiserver restarts crashed ones) never got that setup.
+        self._setup_driver_pid: Optional[int] = None
         # Next time _poll_mount_connection() may retry a disconnected mount
         # -- 0 means "try as soon as a disconnect is seen" (see its
         # docstring for why this needs its own cooldown).
@@ -336,9 +339,11 @@ class ControllerUI:
     def start(self) -> None:
         self.render()
         if self.indi_manager is not None:
+            # Baseline before sending, so a restart during setup still triggers a replay.
+            self._indi_restart_count = self.indi_manager.restart_count
+            self._setup_driver_pid = self._driver_pid_now()
             self._reconnect_mount_interface()
             self._sync_indi_location_and_time()
-            self._indi_restart_count = self.indi_manager.restart_count
         update_status = self.runtime.get("update_status")
         if update_status in ("success", "failed"):
             # A finished OTA update (`install/update.py`'s `apply()`)
@@ -609,15 +614,31 @@ class ControllerUI:
         if self.indi_manager is None:
             return
         count = self.indi_manager.restart_count
-        if count == self._indi_restart_count:
+        observed = self._observed_driver_pid()
+        if count != self._indi_restart_count:
+            self._indi_restart_count = count
+            logger.info("indiserver restarted -- replaying mount reconnect")
+        elif observed is not None and observed != self._setup_driver_pid:
+            self._setup_driver_pid = observed
+            logger.info("mount driver restarted -- replaying mount reconnect")
+        else:
             return
-        self._indi_restart_count = count
-        logger.info("indiserver restarted -- replaying mount reconnect")
         if not self._wait_for_indiserver():
             logger.error("INDI-002 indiserver did not come back up in time for mount reconnect replay")
             return
+        fresh = self._driver_pid_now()
+        self._setup_driver_pid = fresh if fresh is not None else self._observed_driver_pid()
         self._reconnect_mount_interface()
         self._sync_indi_location_and_time()
+
+    def _driver_tracked(self) -> bool:
+        return bool(getattr(self.indi_manager, "driver_tracking", False))
+
+    def _driver_pid_now(self) -> Optional[int]:
+        return self.indi_manager.current_driver_pid() if self._driver_tracked() else None
+
+    def _observed_driver_pid(self) -> Optional[int]:
+        return self.indi_manager.observed_driver_pid if self._driver_tracked() else None
 
     def _wait_for_indiserver(self, attempts: int = 30, delay: float = 0.5) -> bool:
         """Bounded poll of indiserver's plain TCP reachability (same check

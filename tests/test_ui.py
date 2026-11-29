@@ -1802,6 +1802,78 @@ def test_poll_mount_connection_does_nothing_before_first_status_read(monkeypatch
     finally: conn.close(); os.unlink(path)
 
 
+class _TrackingManager:
+    """IndiServerManager stand-in that reports a driver PID."""
+    driver_tracking = True
+
+    def __init__(self, pid):
+        self.restart_count = 1
+        self.observed_driver_pid = pid
+        self.pid_now = pid
+
+    def current_driver_pid(self):
+        return self.pid_now
+
+
+def test_poll_indi_restart_replays_setup_when_indiserver_restarts_its_driver(monkeypatch):
+    # indiserver restarts a crashed driver itself: restart_count stays put, but
+    # the new driver PID never got the mount setup and must get a replay.
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("mount_wifi_host", "192.168.4.1")
+        SettingsRepo(conn).set("mount_interface", "wifi")
+        calls = []
+        monkeypatch.setattr(
+            controller_module.subprocess, "run",
+            lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, stdout=""),
+        )
+        manager = _TrackingManager(100)
+        ui.indi_manager = manager
+        ui.start()
+        calls.clear()
+
+        ui._poll_indi_restart()
+        assert calls == [], "same driver as at setup -- nothing to replay"
+
+        manager.observed_driver_pid = manager.pid_now = 200
+        ui._poll_indi_restart()
+        assert calls, "a replaced driver must get the WiFi reconnect replayed"
+        assert ui._setup_driver_pid == 200
+
+        calls.clear()
+        ui._poll_indi_restart()
+        assert calls == [], "the replacement must only be replayed once"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_driver_replaced_during_boot_setup_is_replayed(monkeypatch):
+    # The PID is read before setup is sent: a driver replaced while setup was
+    # going out is treated as not set up, at worst costing one extra replay.
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("mount_wifi_host", "192.168.4.1")
+        SettingsRepo(conn).set("mount_interface", "wifi")
+        manager = _TrackingManager(100)
+
+        def crash_during_setup(cmd, **kw):
+            manager.observed_driver_pid = manager.pid_now = 200
+            return subprocess.CompletedProcess(cmd, 0, stdout="")
+
+        monkeypatch.setattr(controller_module.subprocess, "run", crash_during_setup)
+        ui.indi_manager = manager
+        ui.start()
+        assert ui._setup_driver_pid == 100
+
+        calls = []
+        monkeypatch.setattr(
+            controller_module.subprocess, "run",
+            lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, stdout=""),
+        )
+        ui._poll_indi_restart()
+        assert calls, "the driver that replaced the set-up one must get a replay"
+    finally: conn.close(); os.unlink(path)
+
+
 def test_start_baselines_indi_restart_count():
     ui, conn, path = make_ui()
     try:
