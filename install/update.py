@@ -32,6 +32,9 @@ MAX_DOWNLOAD = 100 * 1024 * 1024
 # raising the source limit too.
 MAX_VENV_DOWNLOAD = 512 * 1024 * 1024
 VENV_ASSET_PREFIX = "japyscope-venv-"
+HEALTH_SERVICES = ("japyscope-app.service", "japyscope-webui.service")
+HEALTH_TIMEOUT_S = 60.0
+HEALTH_STABLE_S = 20.0
 
 
 class UpdateError(RuntimeError): pass
@@ -639,22 +642,48 @@ class Updater:
 
     @staticmethod
     def _health_check() -> None:
-        deadline = time.monotonic() + 30
+        """Both services active with unchanged NRestarts/ActiveEnterTimestamp,
+        and /healthz answering, for HEALTH_STABLE_S in a row. `is-active` alone
+        passes a Type=simple unit that crash-loops (active between restarts)."""
+        deadline = time.monotonic() + HEALTH_TIMEOUT_S
+        baseline: Optional[tuple] = None
+        stable_since = 0.0
         while time.monotonic() < deadline:
-            service_results = [
-                subprocess.run(
-                    ["systemctl", "is-active", "--quiet", service], check=False
-                ).returncode
-                for service in ("japyscope-app.service", "japyscope-webui.service")
-            ]
-            if all(returncode == 0 for returncode in service_results):
-                try:
-                    with urlopen("http://127.0.0.1:8080/healthz", timeout=2) as response:
-                        if response.status == 200: return
-                except (OSError, URLError):
-                    pass
+            states = tuple(_service_state(service) for service in HEALTH_SERVICES)
+            healthy = all(state is not None and state[0] == "active" for state in states) and _webui_healthy()
+            now = time.monotonic()
+            if healthy and states == baseline:
+                if now - stable_since >= HEALTH_STABLE_S:
+                    return
+            elif healthy:
+                baseline, stable_since = states, now
+            else:
+                baseline = None
             time.sleep(2)
-        raise UpdateError("services did not become healthy within 30 seconds")
+        raise UpdateError(f"services did not stay healthy for {HEALTH_STABLE_S:.0f}s within {HEALTH_TIMEOUT_S:.0f}s")
+
+
+def _service_state(service: str) -> Optional[tuple[str, str, str]]:
+    """(ActiveState, NRestarts, ActiveEnterTimestampMonotonic), or None if unreadable."""
+    try:
+        result = subprocess.run(
+            ["systemctl", "show", "-p", "ActiveState", "-p", "NRestarts", "-p", "ActiveEnterTimestampMonotonic", service],
+            check=False, capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    props = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    return props.get("ActiveState", ""), props.get("NRestarts", ""), props.get("ActiveEnterTimestampMonotonic", "")
+
+
+def _webui_healthy() -> bool:
+    try:
+        with urlopen("http://127.0.0.1:8080/healthz", timeout=2) as response:
+            return response.status == 200
+    except (OSError, URLError):
+        return False
 
 
 def main(argv: Optional[list[str]] = None) -> int:

@@ -244,20 +244,58 @@ def test_apt_upgrade_waits_for_mount_idle_before_each_attempt(monkeypatch):
     assert calls == ["waited"]
 
 
-def test_health_check_checks_services_separately(monkeypatch):
-    calls = []
-    times = iter((0, 0, 31))
-    monkeypatch.setattr(update_module.time, "monotonic", lambda: next(times))
-    monkeypatch.setattr(update_module.time, "sleep", lambda _seconds: None)
-    def run(command, check=False):
-        calls.append(command)
-        return SimpleNamespace(returncode=0 if command[-1] == "japyscope-app.service" else 1)
+class _FakeClock:
+    def __init__(self): self.now = 0.0
+    def monotonic(self): return self.now
+    def sleep(self, seconds): self.now += seconds
+
+
+def _fake_systemctl(monkeypatch, states_at):
+    """states_at(now, service) -> (ActiveState, NRestarts, ActiveEnterTimestampMonotonic)."""
+    clock = _FakeClock()
+    monkeypatch.setattr(update_module.time, "monotonic", clock.monotonic)
+    monkeypatch.setattr(update_module.time, "sleep", clock.sleep)
+    monkeypatch.setattr(update_module, "_webui_healthy", lambda: True)
+    def run(command, **_kwargs):
+        state, restarts, entered = states_at(clock.now, command[-1])
+        stdout = f"ActiveState={state}\nNRestarts={restarts}\nActiveEnterTimestampMonotonic={entered}\n"
+        return SimpleNamespace(returncode=0, stdout=stdout)
     monkeypatch.setattr(update_module.subprocess, "run", run)
-    with pytest.raises(UpdateError): Updater._health_check()
-    assert calls == [
-        ["systemctl", "is-active", "--quiet", "japyscope-app.service"],
-        ["systemctl", "is-active", "--quiet", "japyscope-webui.service"],
-    ]
+    return clock
+
+
+def test_health_check_passes_once_services_stay_up(monkeypatch):
+    clock = _fake_systemctl(monkeypatch, lambda now, service: ("active", "0", "100"))
+    Updater._health_check()
+    assert clock.now >= update_module.HEALTH_STABLE_S
+
+
+def test_health_check_rejects_a_crash_looping_service(monkeypatch):
+    # Restart=on-failure with RestartSec=3: active most polls, but restarting underneath.
+    def states_at(now, service):
+        if service == "japyscope-app.service":
+            cycle = int(now // 6)
+            return ("activating" if now % 6 < 2 else "active", str(cycle), str(cycle * 6))
+        return ("active", "0", "100")
+    _fake_systemctl(monkeypatch, states_at)
+    with pytest.raises(UpdateError):
+        Updater._health_check()
+
+
+def test_health_check_fails_when_one_service_is_down(monkeypatch):
+    def states_at(now, service):
+        return ("active", "0", "100") if service == "japyscope-app.service" else ("failed", "5", "0")
+    _fake_systemctl(monkeypatch, states_at)
+    with pytest.raises(UpdateError):
+        Updater._health_check()
+
+
+def test_health_check_waits_out_a_slow_start(monkeypatch):
+    clock = _fake_systemctl(
+        monkeypatch, lambda now, service: ("activating", "0", "0") if now < 10 else ("active", "0", "10"),
+    )
+    Updater._health_check()
+    assert clock.now >= 10 + update_module.HEALTH_STABLE_S
 
 
 def test_releases_url_stable_uses_latest_endpoint():
