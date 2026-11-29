@@ -386,8 +386,9 @@ class ControllerUI:
                 axis_state.blocked_key = axis_state.key
                 self._stop_jog_axis(axis, "jog hold timeout")
         if now - s.last_status_at >= 2:
-            s.last_status_at = now
             self._refresh_status()
+            # From when the read finished, so slow (timing-out) reads can't run back-to-back.
+            s.last_status_at = self.clock()
         if s.transition_at and now >= s.transition_at and s.screen not in ("PARKING", "SLEW"):
             s.transition_at = 0
             if s.screen == "ALIGN_SAVE": self._set("IDLE")
@@ -766,6 +767,10 @@ class ControllerUI:
                 self.power_control()
             except (OSError, subprocess.SubprocessError) as exc:
                 logger.error("SYS-990 poweroff command failed: %s", exc)
+                # Nothing will power the Pi off or restart this app, so keep the UI alive.
+                self.state.return_screen = "IDLE"
+                self._devtools_message(["Power off failed", "SYS-990", "Check Diagnostics"])
+                return
         self.running = False
         self._set("SHUTDOWN")
 

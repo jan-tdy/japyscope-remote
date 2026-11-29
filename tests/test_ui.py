@@ -406,6 +406,25 @@ def test_shutdown_actually_calls_power_control():
     finally: conn.close(); os.unlink(path)
 
 
+def test_failed_power_off_keeps_the_ui_running():
+    fd, path = tempfile.mkstemp(suffix=".db"); os.close(fd)
+    conn = connect(path); init_db(conn)
+
+    def failing_power_off():
+        raise subprocess.CalledProcessError(1, ["sudo", "systemctl", "poweroff"])
+
+    ui = ControllerUI(Display(), Input(), Indi(), conn, backlight=Backlight(), power_control=failing_power_off)
+    try:
+        ui.state.screen = "SYSTEM_CONFIRM"
+        ui.handle(ENC_PUSH)
+        assert ui.running is True
+        assert ui.state.screen == "DEV_MESSAGE"
+        assert "Power off failed" in ui.state.dev_message
+        ui.handle(ENC_PUSH)
+        assert ui.state.screen == "IDLE"
+    finally: conn.close(); os.unlink(path)
+
+
 def test_shutdown_without_power_control_still_stops_cleanly():
     # --simulate / tests: power_control defaults to None, so this must
     # not raise — just stop the loop as before.
@@ -2710,6 +2729,25 @@ def test_refresh_status_success_resets_the_failure_count():
             ui.indi.get_status = lambda: status
             ui._refresh_status()
         assert StateRepo(conn).get("indi_connected") == "true"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_slow_status_reads_do_not_run_back_to_back():
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        reads = []
+
+        def slow_get_status():
+            reads.append(now[0])
+            now[0] += 2.5  # indi_getprop waiting out its property timeout
+            return None
+
+        ui.indi.get_status = slow_get_status
+        ui.tick()
+        ui.tick()
+        assert len(reads) == 1, "the next read must wait 2s after the slow one finished"
     finally: conn.close(); os.unlink(path)
 
 
