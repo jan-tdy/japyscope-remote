@@ -93,13 +93,20 @@ Type the four digits on the keypad: every key 0–9 is a literal digit here (so 
 
 | Code | Meaning | Where logged |
 |---|---|---|
-| `INDI-001` | indiserver failed to start (binary not found / bad driver name) | `japyscope-app` journal |
+| `INDI-001` | indiserver failed to start (binary not found / bad driver name) | `japyscope-app` journal and painted directly to the e-ink panel |
 | `INDI-002` | indiserver started but mount driver never reported CONNECTED | `japyscope-app` journal |
 | `INDI-003` | indiserver crashed and was restarted by the watchdog | `japyscope-app` journal |
 | `INDI-004` | Manual jog (keypad 2/4/6/8 or joystick, `ALIGN_JOG`/`TRACK`) failed — `IndiClient.jog()`'s `indi_setprop` calls (`TELESCOPE_SLEW_RATE`/`TELESCOPE_MOTION_NS`/`TELESCOPE_MOTION_WE`) couldn't reach the driver; a single missed nudge isn't worth leaving the jog screen over, so this is journal-only | `japyscope-app` journal |
 | `OTA-001` | update check failed (no internet / GitHub API unreachable) | `japyscope-app` journal, Web UI → System |
 | `OTA-002` | downloaded release failed checksum verification | same |
 | `OTA-003` | new release failed its post-install health check, rolled back | same |
+| `WIFI-001` | Joining a configured Wi-Fi network failed — either the initial AP-mode setup join (`/setup`) or configuring the secondary network (Web UI → System) | `japyscope-webui` journal, Web UI → Diagnostics |
+| `SEARCH-001` | SmartSearch online lookup timed out / no internet — fell back to local catalogs only | `japyscope-app` journal |
+| `SYS-001` | Daily `apt-get update`/`upgrade` step failed (best-effort — never blocks the JapyScope release step) | `japyscope-update` journal |
+| `SYS-980` | A fatal OS/storage-level error (e.g. the SD card going read-only mid-run, confirmed during bring-up — see "Filesystem went read-only" in `docs/TROUBLESHOOTING.md`) crashed `japyscope-app` entirely | `japyscope-app` journal **and painted directly to the e-ink panel** (`firmware/main.py`'s `_show_fatal_error`) — this is one of the two codes that bypass the normal DB-backed UI, since it can fire exactly when the DB itself is unwritable, and the panel keeps showing it with no power if the Pi then crash-loops |
+| `SYS-970` | Any other unhandled exception crashed `japyscope-app` (a bug, not a startup or OS/storage failure — those get their own codes above) — confirmed on hardware as a silent crash with nothing on the panel | `japyscope-app` journal (with full traceback) **and painted directly to the e-ink panel** — same `_show_fatal_error` mechanism as `SYS-980`, as a last resort so an unattended device never just goes blank |
+| `SYS-990` | `systemctl poweroff` itself (requested via Menu → System → Power off, or the PARKED screen's "Power off") failed to run | Shown on the panel as "Power off failed"; the controller stays running and returns to IDLE. Detail in the `japyscope-app` journal |
+| `SYS-991` | A Web UI System page action (restart controller, Wi-Fi setup, update, reboot, power off, restart INDI) failed to start, e.g. a missing sudoers grant | Flashed on the System page; detail in the `japyscope-webui` journal |
 
 `install/update.py`'s `apply()` also writes live progress to `state`
 (`update_status`/`update_phase`/`update_tag`/`update_error`), which
@@ -114,10 +121,3 @@ keeps running either way). A finished update that restarted
 shows its result once on the next boot, before `BOOT_PARK_CHECK`; one
 that didn't (already up to date, or failed before anything was touched)
 just returns the current process to `IDLE` on its own.
-| `WIFI-001` | Joining a configured Wi-Fi network failed — either the initial AP-mode setup join (`/setup`) or configuring the secondary network (Web UI → System) | `japyscope-webui` journal, Web UI → Diagnostics |
-| `SEARCH-001` | SmartSearch online lookup timed out / no internet — fell back to local catalogs only | `japyscope-app` journal |
-| `SYS-001` | Daily `apt-get update`/`upgrade` step failed (best-effort — never blocks the JapyScope release step) | `japyscope-update` journal |
-| `SYS-980` | A fatal OS/storage-level error (e.g. the SD card going read-only mid-run, confirmed during bring-up — see "Filesystem went read-only" in `docs/TROUBLESHOOTING.md`) crashed `japyscope-app` entirely | `japyscope-app` journal **and painted directly to the e-ink panel** (`firmware/main.py`'s `_show_fatal_error`) — this is one of the two codes that bypass the normal DB-backed UI, since it can fire exactly when the DB itself is unwritable, and the panel keeps showing it with no power if the Pi then crash-loops |
-| `SYS-970` | Any other unhandled exception crashed `japyscope-app` (a bug, not a startup or OS/storage failure — those get their own codes above) — confirmed on hardware as a silent crash with nothing on the panel | `japyscope-app` journal (with full traceback) **and painted directly to the e-ink panel** — same `_show_fatal_error` mechanism as `SYS-980`, as a last resort so an unattended device never just goes blank |
-| `SYS-990` | `systemctl poweroff` itself (requested via Menu → System → Power off, or the PARKED screen's "Power off") failed to run | Shown on the panel as "Power off failed"; the controller stays running and returns to IDLE. Detail in the `japyscope-app` journal |
-| `SYS-991` | A Web UI System page action (restart controller, Wi-Fi setup, update, reboot, power off, restart INDI) failed to start, e.g. a missing sudoers grant | Flashed on the System page; detail in the `japyscope-webui` journal |

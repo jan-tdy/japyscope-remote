@@ -89,22 +89,11 @@ private fun downloadAndInstall(context: Context, url: String) {
     val target = File(appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), UPDATE_FILE_NAME)
     target.delete()
     val downloads = appContext.getSystemService(DownloadManager::class.java)
-    val downloadId = try {
-        downloads.enqueue(
-            DownloadManager.Request(Uri.parse(url))
-                .setMimeType(APK_MIME_TYPE)
-                .setTitle(appContext.getString(R.string.update_downloading))
-                .setDestinationUri(Uri.fromFile(target)),
-        )
-    } catch (e: Exception) {
-        Toast.makeText(appContext, R.string.update_failed, Toast.LENGTH_LONG).show()
-        return
-    }
-    Toast.makeText(appContext, R.string.update_downloading, Toast.LENGTH_SHORT).show()
+    var downloadId = -1L
 
     val receiver = object : BroadcastReceiver() {
         override fun onReceive(receiverContext: Context, intent: Intent) {
-            if (intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) != downloadId) return
+            if (downloadId == -1L || intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) != downloadId) return
             appContext.unregisterReceiver(this)
             if (!downloadSucceeded(downloads, downloadId) || !target.isFile) {
                 Toast.makeText(appContext, R.string.update_failed, Toast.LENGTH_LONG).show()
@@ -121,10 +110,24 @@ private fun downloadAndInstall(context: Context, url: String) {
             }
         }
     }
+    // Registered before enqueue: a fast LAN download can complete before a later registration.
     // The completion broadcast comes from the system downloads provider, another app.
     ContextCompat.registerReceiver(
         appContext, receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED,
     )
+    downloadId = try {
+        downloads.enqueue(
+            DownloadManager.Request(Uri.parse(url))
+                .setMimeType(APK_MIME_TYPE)
+                .setTitle(appContext.getString(R.string.update_downloading))
+                .setDestinationUri(Uri.fromFile(target)),
+        )
+    } catch (e: Exception) {
+        appContext.unregisterReceiver(receiver)
+        Toast.makeText(appContext, R.string.update_failed, Toast.LENGTH_LONG).show()
+        return
+    }
+    Toast.makeText(appContext, R.string.update_downloading, Toast.LENGTH_SHORT).show()
 }
 
 private fun downloadSucceeded(downloads: DownloadManager, downloadId: Long): Boolean =

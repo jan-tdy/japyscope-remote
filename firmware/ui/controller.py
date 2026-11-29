@@ -67,6 +67,8 @@ MOUNT_RECONNECT_RETRY_SECONDS = 5.0
 # Consecutive failed status reads (one per ~2s tick) before indi_connected
 # is cleared; single indi_getprop timeouts under Pi load are routine.
 INDI_STATUS_FAILURES_BEFORE_DISCONNECTED = 3
+# Retry delay for a driver-change setup replay whose indiserver wait failed.
+DRIVER_REPLAY_RETRY_SECONDS = 60.0
 # How long a JapyScope observing event (see _start_japyscope_event()/
 # _close_japyscope_event()) can stay open with no further goto/park before
 # it's closed on its own -- "dlhá nečinnosť" in the JapyScope Remote <->
@@ -330,6 +332,7 @@ class ControllerUI:
         # Driver PID read just before the mount setup was last sent; a different
         # running driver (indiserver restarts crashed ones) never got that setup.
         self._setup_driver_pid: Optional[int] = None
+        self._driver_replay_due_at = 0.0
         # Next time _poll_mount_connection() may retry a disconnected mount
         # -- 0 means "try as soon as a disconnect is seen" (see its
         # docstring for why this needs its own cooldown).
@@ -618,13 +621,17 @@ class ControllerUI:
         if count != self._indi_restart_count:
             self._indi_restart_count = count
             logger.info("indiserver restarted -- replaying mount reconnect")
-        elif observed is not None and observed != self._setup_driver_pid:
-            self._setup_driver_pid = observed
+        elif (
+            observed is not None and observed != self._setup_driver_pid
+            and self.clock() >= self._driver_replay_due_at
+        ):
             logger.info("mount driver restarted -- replaying mount reconnect")
         else:
             return
         if not self._wait_for_indiserver():
             logger.error("INDI-002 indiserver did not come back up in time for mount reconnect replay")
+            # The driver change stays pending; the wait blocks this thread, so don't retry every tick.
+            self._driver_replay_due_at = self.clock() + DRIVER_REPLAY_RETRY_SECONDS
             return
         fresh = self._driver_pid_now()
         self._setup_driver_pid = fresh if fresh is not None else self._observed_driver_pid()

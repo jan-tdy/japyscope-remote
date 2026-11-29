@@ -166,7 +166,10 @@ private fun JapyWebView(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         pendingFileCallback.value?.onReceiveValue(
-            WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data),
+            WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+                ?.filter { isUserDocument(it, context.packageName) }
+                ?.toTypedArray()
+                ?.takeIf { it.isNotEmpty() },
         )
         pendingFileCallback.value = null
     }
@@ -265,6 +268,10 @@ private fun JapyWebView(
     )
 }
 
+// Any installed picker can answer; never let the page read this app's own files through one.
+private fun isUserDocument(uri: Uri, packageName: String): Boolean =
+    uri.scheme == "content" && uri.authority?.startsWith(packageName) != true
+
 private fun enqueueDownload(
     context: Context,
     url: String,
@@ -273,21 +280,22 @@ private fun enqueueDownload(
     mimeType: String?,
 ) {
     val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
-    val request = DownloadManager.Request(Uri.parse(url)).apply {
-        setMimeType(mimeType)
-        // The log bundle sits behind the Web UI login; DownloadManager has its own HTTP stack.
-        CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
-        addRequestHeader("User-Agent", userAgent)
-        setTitle(fileName)
-        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-        // Public Downloads needs WRITE_EXTERNAL_STORAGE below API 29; the app-specific dir never does.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-        } else {
-            setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
-        }
-    }
     val message = try {
+        // Inside the try: the destination setters throw when the directory can't be created.
+        val request = DownloadManager.Request(Uri.parse(url)).apply {
+            setMimeType(mimeType)
+            // The log bundle sits behind the Web UI login; DownloadManager has its own HTTP stack.
+            CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
+            addRequestHeader("User-Agent", userAgent)
+            setTitle(fileName)
+            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            // Public Downloads needs WRITE_EXTERNAL_STORAGE below API 29; the app-specific dir never does.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            } else {
+                setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
+            }
+        }
         context.getSystemService(DownloadManager::class.java).enqueue(request)
         context.getString(R.string.webui_download_started, fileName)
     } catch (e: Exception) {
