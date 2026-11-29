@@ -1903,6 +1903,31 @@ def test_boot_sends_configured_location_and_time_to_driver():
     finally: conn.close(); os.unlink(path)
 
 
+def test_invalid_stored_location_is_never_sent_to_the_driver():
+    ui, conn, path = make_ui()
+    try:
+        for latitude, longitude in (("95", "0"), ("nan", "0"), ("10", "inf"), ("10", "-181")):
+            SettingsRepo(conn).set("latitude", latitude)
+            SettingsRepo(conn).set("longitude", longitude)
+            ui._sync_indi_location_and_time()
+            assert ui.indi.location is None, (latitude, longitude)
+    finally: conn.close(); os.unlink(path)
+
+
+def test_invalid_stored_custom_park_position_falls_back_to_default():
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("park_mode", "custom")
+        for alt, az in (("500", "180"), ("nan", "180"), ("45", "360"), ("-1", "10"), ("45", "inf")):
+            SettingsRepo(conn).set("park_alt", alt)
+            SettingsRepo(conn).set("park_az", az)
+            assert ui._park_alt_az() == (45.0, 180.0), (alt, az)
+        SettingsRepo(conn).set("park_alt", "30")
+        SettingsRepo(conn).set("park_az", "270")
+        assert ui._park_alt_az() == (30.0, 270.0)
+    finally: conn.close(); os.unlink(path)
+
+
 def test_boot_location_sync_failure_is_logged_not_raised(caplog):
     ui, conn, path = make_ui()
     try:
