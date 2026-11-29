@@ -330,8 +330,20 @@ def _default_wifi_configurator(ssid: str, password: str, slot: str = "primary") 
     )
 
 
+ACTION_EARLY_FAILURE_WAIT_S = 2.0
+
+
 def _default_action_runner(command: list[str]) -> None:
-    subprocess.Popen(command, start_new_session=True)
+    """Starts `command` in the background, raising CalledProcessError if it
+    fails straight away (e.g. sudo refusing a missing sudoers grant); a
+    command still running after the short wait is left to finish on its own."""
+    process = subprocess.Popen(command, start_new_session=True)
+    try:
+        returncode = process.wait(timeout=ACTION_EARLY_FAILURE_WAIT_S)
+    except subprocess.TimeoutExpired:
+        return
+    if returncode != 0:
+        raise subprocess.CalledProcessError(returncode, command)
 
 
 def _visual_astro_client(settings: SettingsRepo) -> VisualAstroClient:
@@ -817,7 +829,13 @@ def create_app(
                             "ok",
                         )
                 elif action in commands:
-                    action_runner(commands[action]); flash(f"System action queued: {action}.", "ok")
+                    try:
+                        action_runner(commands[action])
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        logger.error("SYS-991 system action %s failed: %s", action, exc)
+                        flash(f"System action failed: {action}. Check Diagnostics.", "error")
+                    else:
+                        flash(f"System action queued: {action}.", "ok")
                 else: abort(400)
                 return redirect(url_for("system"))
             primary_ssid = repo.get("wifi_ssid", "")

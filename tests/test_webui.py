@@ -1,6 +1,10 @@
 import io
 import re
 import subprocess
+import sys
+import time
+
+import pytest
 
 from shared.db import AccessCodeRepo, CatalogRepo, SettingsRepo, StateRepo, TelescopePairingRepo, db_session
 from shared.visual_astro import PairFetchResult, PairInitResult
@@ -518,6 +522,34 @@ def test_system_restart_indi_kills_only_indiserver(tmp_path):
     response = client.post("/system", data={"csrf_token": csrf(client), "action": "restart-indi"})
     assert response.status_code == 302
     assert commands == [["pkill", "-x", "indiserver"]]
+
+
+def test_system_action_that_fails_immediately_is_reported(tmp_path):
+    db_path = str(tmp_path / "web.db")
+    with db_session(db_path) as conn: AccessCodeRepo(conn).issue("123456", 60)
+
+    def refused(command):
+        raise subprocess.CalledProcessError(1, command)
+
+    app = create_app(db_path, wifi_configurator=lambda *_: None, action_runner=refused)
+    app.config.update(TESTING=True)
+    client = app.test_client()
+    client.get("/")
+    client.post("/", data={"code": "123456", "csrf_token": csrf(client)})
+    response = client.post("/system", data={"csrf_token": csrf(client), "action": "poweroff"}, follow_redirects=True)
+    page = response.get_data(as_text=True)
+    assert "System action failed: poweroff" in page
+    assert "System action queued" not in page
+
+
+def test_default_action_runner_raises_on_immediate_failure_only():
+    import webui.app as webui_app
+    with pytest.raises(subprocess.CalledProcessError):
+        webui_app._default_action_runner([sys.executable, "-c", "raise SystemExit(1)"])
+    webui_app._default_action_runner([sys.executable, "-c", "pass"])
+    started = time.monotonic()
+    webui_app._default_action_runner([sys.executable, "-c", "import time; time.sleep(30)"])
+    assert time.monotonic() - started < webui_app.ACTION_EARLY_FAILURE_WAIT_S + 1
 
 
 def test_status_shows_indi_process_and_connection_state(tmp_path, monkeypatch):
