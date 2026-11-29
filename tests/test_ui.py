@@ -3,6 +3,7 @@ import sqlite3
 import subprocess
 import tempfile
 
+import pytest
 import requests
 
 from firmware.hal.backlight.base import BacklightHAL
@@ -869,6 +870,27 @@ def test_custom_catalog_items_get_a_real_altitude_not_a_placeholder():
         assert item.name == "V445 Her"
         assert item.alt is not None
         assert -90.0 <= item.alt <= 90.0
+    finally: conn.close(); os.unlink(path)
+
+
+def test_builtin_catalog_items_get_a_live_altitude():
+    # The built-in entries used to carry fixed demo altitudes, so the
+    # below-horizon warning was wrong whatever the date and site.
+    from firmware.ui.controller import BUILTIN_CATALOGS
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("latitude", "38.18")
+        SettingsRepo(conn).set("longitude", "-5.46")
+        ui.clock = lambda: 1_700_000_000.0
+        ui.state.screen = "CATALOG_MENU"; ui.state.index = ui.CATALOG.index("Messier"); ui.handle(ENC_PUSH)
+        assert ui.state.screen == "LIST"
+        m42 = next(item for item in ui.state.list_items if item.name.startswith("M42"))
+        ra = astro.ra_to_degrees(m42.ra); dec = astro.dec_to_degrees(m42.dec)
+        assert m42.alt == pytest.approx(astro.altitude_degrees(ra, dec, 38.18, -5.46, 1_700_000_000.0))
+        for items in BUILTIN_CATALOGS.values():
+            for item in items:
+                assert item.alt is None
+                assert astro.ra_to_degrees(item.ra) is not None and astro.dec_to_degrees(item.dec) is not None, item.name
     finally: conn.close(); os.unlink(path)
 
 

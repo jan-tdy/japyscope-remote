@@ -168,25 +168,22 @@ JOG_DIRECTIONS = {
 JOG_AXES = {"N": "ns", "S": "ns", "E": "we", "W": "we"}
 
 BUILTIN_CATALOGS: dict[str, tuple[SearchResult, ...]] = {
+    # Fixed J2000 objects only: no ephemeris here, so no Moon or planets.
     "Basic Objects": (
-        SearchResult("Moon", alt=55, source="basic"),
-        SearchResult("Mars", "09h12m40s", "+18°02′", alt=30, source="basic"),
-        SearchResult("Jupiter", "03h11m05s", "+17°55′", alt=48, source="basic"),
-        SearchResult("Saturn", "23h18m22s", "−06°40′", alt=20, source="basic"),
-        SearchResult("Polaris", "02h31m49s", "+89°15′", alt=38, source="basic"),
-        SearchResult("Vega", "18h36m56s", "+38°47′", alt=61, source="basic"),
+        SearchResult("Polaris", "02h31m49s", "+89°15′", source="basic"),
+        SearchResult("Vega", "18h36m56s", "+38°47′", source="basic"),
     ),
     "Messier": (
-        SearchResult("M31 Andromeda Galaxy", "00h42m44s", "+41°16′", alt=29, source="messier"),
-        SearchResult("M42 Orion Nebula", "05h35m17s", "−05°23′", alt=-15, source="messier"),
-        SearchResult("M13 Hercules Cluster", "16h41m41s", "+36°28′", alt=50, source="messier"),
+        SearchResult("M31 Andromeda Galaxy", "00h42m44s", "+41°16′", source="messier"),
+        SearchResult("M42 Orion Nebula", "05h35m17s", "−05°23′", source="messier"),
+        SearchResult("M13 Hercules Cluster", "16h41m41s", "+36°28′", source="messier"),
     ),
     "NGC": (
-        SearchResult("NGC 7000 North America", "20h58m48s", "+44°20′", alt=33, source="ngc"),
-        SearchResult("NGC 869 Double Cluster", "02h19m00s", "+57°09′", alt=41, source="ngc"),
+        SearchResult("NGC 7000 North America", "20h58m48s", "+44°20′", source="ngc"),
+        SearchResult("NGC 869 Double Cluster", "02h19m00s", "+57°09′", source="ngc"),
     ),
     "Caldwell": (
-        SearchResult("C14 Double Cluster", "02h20m00s", "+57°08′", alt=41, source="caldwell"),
+        SearchResult("C14 Double Cluster", "02h20m00s", "+57°08′", source="caldwell"),
     ),
 }
 
@@ -1733,10 +1730,10 @@ class ControllerUI:
         elif s.index == 1: self._set("CUSTOM_CATALOGS")
         else:
             s.catalog_id = None; s.catalog_title = self.CATALOG[s.index]
-            s.list_items = list(BUILTIN_CATALOGS[s.catalog_title]); self._set("LIST")
+            s.list_items = [self._with_live_alt(o) for o in BUILTIN_CATALOGS[s.catalog_title]]; self._set("LIST")
 
     def _local_objects(self) -> list[SearchResult]:
-        objects = [item for values in BUILTIN_CATALOGS.values() for item in values]
+        objects = [self._with_live_alt(item) for values in BUILTIN_CATALOGS.values() for item in values]
         for catalog in self.catalogs.list_catalogs():
             objects.extend(
                 self._with_live_alt(SearchResult(i["name"], i["ra"], i["dec"], i["type"], i["source"]))
@@ -1748,10 +1745,8 @@ class ControllerUI:
         """Fill in `obj.alt` from its RA/Dec plus the configured observer
         location and the current time, when it doesn't already have one.
         Custom catalog items (`shared/db.py`'s `CatalogItem`, via the Web
-        UI) and online SmartSearch/Sesame results never carry an `alt` --
-        unlike `BUILTIN_CATALOGS`'s demo entries, nothing computed one for
-        them, so they always showed "Alt: --" (and, worse, silently never
-        triggered the below-horizon warning in `_confirm_slew`). Returns
+        UI), `BUILTIN_CATALOGS` entries and online SmartSearch/Sesame
+        results never carry an `alt`. Returns
         `obj` unchanged if it already has an `alt`, or if its RA/Dec can't
         be parsed, or the device has no location configured yet."""
         if obj.alt is not None:
