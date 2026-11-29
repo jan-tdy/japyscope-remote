@@ -538,6 +538,30 @@ def test_indi_process_status_handles_missing_pgrep(monkeypatch):
     assert webui_app.indi_process_status() == {"indiserver": False, "driver": False}
 
 
+def test_indi_process_status_finds_driver_child_with_long_name(monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(
+        webui_app.subprocess, "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout="4242\n"),
+    )
+    seen = []
+    monkeypatch.setattr(webui_app, "find_driver_child", lambda pid, name: seen.append((pid, name)) or 4343)
+    assert webui_app.indi_process_status() == {"indiserver": True, "driver": True}
+    assert seen == [(4242, "indi_skywatcherAltAzMount")]
+
+    monkeypatch.setattr(webui_app, "find_driver_child", lambda pid, name: None)
+    assert webui_app.indi_process_status() == {"indiserver": True, "driver": False}
+
+
+def test_indi_process_status_without_indiserver_reports_no_driver(monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(
+        webui_app.subprocess, "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout=""),
+    )
+    assert webui_app.indi_process_status() == {"indiserver": False, "driver": False}
+
+
 def test_visual_astro_connectors_page_shows_connect_when_not_linked(tmp_path):
     client, _ = authenticated_client(tmp_path)
     page = client.get("/connectors").get_data(as_text=True)

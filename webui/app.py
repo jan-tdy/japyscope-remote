@@ -22,7 +22,7 @@ from typing import Callable, Optional
 
 from flask import Flask, Response, abort, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
-from firmware.indi.manager import DEFAULT_DRIVER_BINARY
+from firmware.indi.manager import DEFAULT_DRIVER_BINARY, find_driver_child
 from shared.db import AccessCodeRepo, CatalogRepo, HARDWARE_COMPONENTS, SettingsRepo, StateRepo, TelescopePairingRepo, db_session
 from shared.version import current_version
 from shared.visual_astro import VisualAstroClient
@@ -345,12 +345,17 @@ def indi_process_status() -> dict[str, bool]:
     """Whether the indiserver and mount driver processes are alive. Both run
     as children of the controller's IndiServerManager under the same
     account as the Web UI, so pgrep can see them without privileges."""
-    def running(name: str) -> bool:
-        try:
-            return subprocess.run(["pgrep", "-x", name], capture_output=True, timeout=3, check=False).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            return False
-    return {"indiserver": running("indiserver"), "driver": running(DEFAULT_DRIVER_BINARY)}
+    try:
+        result = subprocess.run(["pgrep", "-x", "indiserver"], capture_output=True, text=True, timeout=3, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return {"indiserver": False, "driver": False}
+    pids = [int(line) for line in result.stdout.split() if line.isdigit()] if result.returncode == 0 else []
+    # Not `pgrep -x <driver>`: process names are truncated to 15 characters, so it never matches.
+    try:
+        driver = any(find_driver_child(pid, DEFAULT_DRIVER_BINARY) is not None for pid in pids)
+    except OSError:
+        driver = False
+    return {"indiserver": bool(pids), "driver": driver}
 
 
 def create_app(
