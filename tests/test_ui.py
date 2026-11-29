@@ -2714,6 +2714,39 @@ def test_keypad_5_still_types_in_smartsearch_not_select():
     finally: conn.close(); os.unlink(path)
 
 
+def _t9(ui, now, key, presses):
+    for _ in range(presses):
+        ui.handle(key); now[0] += 0.1  # within the multi-tap window
+    now[0] += 1.0  # pause: the next key starts a new character
+
+
+def test_smartsearch_types_catalog_designations_with_digits_and_spaces():
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui._set("TYPE")
+        _t9(ui, now, "5", 1)  # m
+        _t9(ui, now, "3", 4)  # g h i 3
+        _t9(ui, now, "1", 4)  # a b c 1
+        assert ui.state.text == "m31"
+
+        ui.state.text = ""
+        for key, presses in (("5", 2), ("3", 1), ("1", 3), ("0", 2), ("7", 4), ("0", 1), ("0", 1), ("0", 1)):
+            _t9(ui, now, key, presses)
+        assert ui.state.text == "ngc 7000"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_keypad_0_still_types_zero_on_a_single_press():
+    ui, conn, path = make_ui()
+    try:
+        ui._set("TYPE")
+        ui.handle("0")
+        assert ui.state.text == "0"
+    finally: conn.close(); os.unlink(path)
+
+
 def test_keypad_3_forces_a_full_refresh_without_changing_state():
     ui, conn, path = make_ui()
     try:

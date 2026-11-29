@@ -31,16 +31,19 @@ from .themes import DEFAULT_THEME, THEMES, get_theme
 
 logger = logging.getLogger(__name__)
 
+# Each key ends its cycle on its own digit, so catalog designations ("M31",
+# "NGC 7000") can be typed; "0" types 0 first and a space on a quick repeat.
 T9 = {
-    "1": "abc",
-    "2": "def",
-    "3": "ghi",
-    "4": "jkl",
-    "5": "mno",
-    "6": "pqrs",
-    "7": "tuv",
-    "8": "wxyz",
-    "9": "wxyz",  # SmartSearch-only exception; FN2 is back on TYPE.
+    "0": "0 ",
+    "1": "abc1",
+    "2": "def2",
+    "3": "ghi3",
+    "4": "jkl4",
+    "5": "mno5",
+    "6": "pqrs6",
+    "7": "tuv7",
+    "8": "wxyz8",
+    "9": "wxyz9",  # SmartSearch-only exception; FN2 is back on TYPE.
 }
 SPEEDS = tuple(range(1, 10))
 SPEED_RATE_LABELS = {
@@ -1771,7 +1774,6 @@ class ControllerUI:
         if key == ENC_PUSH and s.text:
             s.results, s.online_available = self.search.search(s.text, self._local_objects()); self._set("RESULTS"); return
         if key == BKSP: s.text = s.text[:-1]; s.t9_key = None; self.render(coalesce=True); return
-        if key == "0": s.text += "0"; s.t9_key = None; self.render(coalesce=True); return
         if key not in T9: return
         now = self.clock(); letters = T9[key]
         if s.t9_key == key and now - s.t9_at <= 0.65 and s.text:
