@@ -424,7 +424,8 @@ class EPaperDisplay(DisplayHAL):
         if self.profile.name in _REGISTER_WAVEFORMS and self._loaded_lut != "full":
             self._write_command(_CMD_BORDER_WAVEFORM, bytes([0x05]))
             self._load_register_waveform()
-            self._wait_busy(phase="full LUT reload")
+            # Plain register writes, no MASTER_ACTIVATION: BUSY never rises, so no floor.
+            self._wait_busy(phase="full LUT reload", min_expected_s=0)
         native = self._to_native_orientation(bitmap)
         # The controller picks each pixel's waveform from both RAMs; ESPHome's
         # 2.13inv3 fills the second one too rather than leave power-on garbage.
@@ -470,7 +471,7 @@ class EPaperDisplay(DisplayHAL):
         self._quick_reset()
         self._load_waveform(lut, eopt, vgh, source, vcom)
         self._loaded_lut = "partial"
-        self._wait_busy(phase="partial LUT load")
+        self._wait_busy(phase="partial LUT load", min_expected_s=0)
         self._write_command(_CMD_DISPLAY_OPTION, _PARTIAL_DISPLAY_OPTION)
         self._write_command(_CMD_BORDER_WAVEFORM, bytes([_PARTIAL_BORDER_WAVEFORM]))
         self._write_command(_CMD_DISPLAY_UPDATE_CONTROL_2, bytes([_UPDATE_PARTIAL_PRIME]))
