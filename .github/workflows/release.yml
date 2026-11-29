@@ -53,12 +53,85 @@ jobs:
         with:
           ref: refs/tags/${{ steps.ref.outputs.tag }}
 
+      # The Android app is optional: without the signing secrets, or for a tag
+      # that isn't plain vMAJOR.MINOR.PATCH, the device release ships unchanged.
+      - name: Decide whether to build the Android app
+        id: android
+        env:
+          TAG: ${{ steps.ref.outputs.tag }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
+            echo "::warning::Android signing secrets are not set; publishing the device release without the Android app."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ ! "$TAG" =~ ^[vV]([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] \
+            || (( 10#${BASH_REMATCH[2]} > 999 || 10#${BASH_REMATCH[3]} > 999 )); then
+            echo "::warning::Tag $TAG is not vMAJOR.MINOR.PATCH (minor/patch <= 999); publishing the device release without the Android app."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          major=$((10#${BASH_REMATCH[1]})); minor=$((10#${BASH_REMATCH[2]})); patch=$((10#${BASH_REMATCH[3]}))
+          {
+            echo "build=true"
+            echo "version_code=$(( major * 1000000 + minor * 1000 + patch ))"
+            echo "version_name=${major}.${minor}.${patch}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK for the Android app
+        if: steps.android.outputs.build == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up the Android SDK
+        if: steps.android.outputs.build == 'true'
+        uses: android-actions/setup-android@v3
+
+      - name: Build the signed Android app
+        if: steps.android.outputs.build == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_CODE: ${{ steps.android.outputs.version_code }}
+          VERSION_NAME: ${{ steps.android.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/japyscope-release.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          (cd android && ./gradlew --no-daemon :app:assembleRelease \
+            -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME")
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$APK"
+          mkdir -p "$RUNNER_TEMP/android-app"
+          cp "$APK" "$RUNNER_TEMP/android-app/japyscope.apk"
+          printf '{"versionCode": %s, "versionName": "%s"}\n' "$VERSION_CODE" "$VERSION_NAME" \
+            > "$RUNNER_TEMP/android-app/version.json"
+
       - name: Build release tarball
         run: |
           set -euo pipefail
           TAG="${{ steps.ref.outputs.tag }}"
           ASSET="japyscope-remote-${TAG}.tar.gz"
-          git archive --format=tar.gz --prefix="japyscope-remote-${TAG}/" -o "$ASSET" "$TAG"
+          git archive --format=tar --prefix="japyscope-remote-${TAG}/" -o "japyscope-remote-${TAG}.tar" "$TAG"
+          if [[ -d "$RUNNER_TEMP/android-app" ]]; then
+            # Served by the device's Web UI at /app/latest.apk and /app/version.json.
+            tar --append -f "japyscope-remote-${TAG}.tar" --owner=0 --group=0 \
+              --transform "s,^,japyscope-remote-${TAG}/android-app/," \
+              -C "$RUNNER_TEMP/android-app" japyscope.apk version.json
+            cp "$RUNNER_TEMP/android-app/japyscope.apk" "japyscope-remote-${TAG}.apk"
+            echo "APK=japyscope-remote-${TAG}.apk" >> "$GITHUB_ENV"
+          fi
+          gzip -n "japyscope-remote-${TAG}.tar"
           sha256sum "$ASSET" > "${ASSET}.sha256"
           echo "ASSET=$ASSET" >> "$GITHUB_ENV"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
@@ -69,9 +142,11 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${{ steps.ref.outputs.tag }}"
+          FILES=("$ASSET" "${ASSET}.sha256")
+          if [[ -n "${APK:-}" ]]; then FILES+=("$APK"); fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ASSET" "${ASSET}.sha256" --clobber
+            gh release upload "$TAG" "${FILES[@]}" --clobber
           else
-            gh release create "$TAG" "$ASSET" "${ASSET}.sha256" \
+            gh release create "$TAG" "${FILES[@]}" \
               --title "$TAG" --generate-notes
           fi

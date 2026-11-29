@@ -22,7 +22,7 @@ from typing import Callable, Optional
 
 from flask import Flask, Response, abort, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
-from firmware.indi.manager import DEFAULT_DRIVER_BINARY
+from firmware.indi.manager import DEFAULT_DRIVER_BINARY, find_driver_child
 from shared.db import AccessCodeRepo, CatalogRepo, HARDWARE_COMPONENTS, SettingsRepo, StateRepo, TelescopePairingRepo, db_session
 from shared.version import current_version
 from shared.visual_astro import AUTH_FAILED_SETTING as VISUAL_ASTRO_AUTH_FAILED_SETTING, VisualAstroClient
@@ -330,8 +330,20 @@ def _default_wifi_configurator(ssid: str, password: str, slot: str = "primary") 
     )
 
 
+ACTION_EARLY_FAILURE_WAIT_S = 2.0
+
+
 def _default_action_runner(command: list[str]) -> None:
-    subprocess.Popen(command, start_new_session=True)
+    """Starts `command` in the background, raising CalledProcessError if it
+    fails straight away (e.g. sudo refusing a missing sudoers grant); a
+    command still running after the short wait is left to finish on its own."""
+    process = subprocess.Popen(command, start_new_session=True)
+    try:
+        returncode = process.wait(timeout=ACTION_EARLY_FAILURE_WAIT_S)
+    except subprocess.TimeoutExpired:
+        return
+    if returncode != 0:
+        raise subprocess.CalledProcessError(returncode, command)
 
 
 def _visual_astro_client(settings: SettingsRepo) -> VisualAstroClient:
@@ -345,12 +357,17 @@ def indi_process_status() -> dict[str, bool]:
     """Whether the indiserver and mount driver processes are alive. Both run
     as children of the controller's IndiServerManager under the same
     account as the Web UI, so pgrep can see them without privileges."""
-    def running(name: str) -> bool:
-        try:
-            return subprocess.run(["pgrep", "-x", name], capture_output=True, timeout=3, check=False).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            return False
-    return {"indiserver": running("indiserver"), "driver": running(DEFAULT_DRIVER_BINARY)}
+    try:
+        result = subprocess.run(["pgrep", "-x", "indiserver"], capture_output=True, text=True, timeout=3, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return {"indiserver": False, "driver": False}
+    pids = [int(line) for line in result.stdout.split() if line.isdigit()] if result.returncode == 0 else []
+    # Not `pgrep -x <driver>`: process names are truncated to 15 characters, so it never matches.
+    try:
+        driver = any(find_driver_child(pid, DEFAULT_DRIVER_BINARY) is not None for pid in pids)
+    except OSError:
+        driver = False
+    return {"indiserver": bool(pids), "driver": driver}
 
 
 def create_app(
@@ -365,6 +382,11 @@ def create_app(
         SECRET_KEY=os.environ.get("JAPYSCOPE_SECRET_KEY") or secrets.token_hex(32),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
+        # release.yml packs the signed Android app into the release tree next to webui/.
+        ANDROID_APP_DIR=os.environ.get(
+            "JAPYSCOPE_ANDROID_APP_DIR",
+            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "android-app"),
+        ),
     )
     attempts: dict[str, dict[str, float]] = {}
     attempts_lock = threading.Lock()
@@ -440,6 +462,21 @@ def create_app(
         with db_session(app.config["DATABASE"]) as conn:
             conn.execute("SELECT 1").fetchone()
         return jsonify(status="ok")
+
+    # Unauthenticated: the Android app checks for its own update before anyone logs in.
+    @app.route("/app/version.json")
+    def android_app_version():
+        response = send_from_directory(app.config["ANDROID_APP_DIR"], "version.json", mimetype="application/json")
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    @app.route("/app/latest.apk")
+    def android_app_apk():
+        return send_from_directory(
+            app.config["ANDROID_APP_DIR"], "japyscope.apk",
+            mimetype="application/vnd.android.package-archive",
+            as_attachment=True, download_name="japyscope.apk",
+        )
 
     @app.route("/sw.js")
     def service_worker():
@@ -817,7 +854,13 @@ def create_app(
                             "ok",
                         )
                 elif action in commands:
-                    action_runner(commands[action]); flash(f"System action queued: {action}.", "ok")
+                    try:
+                        action_runner(commands[action])
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        logger.error("SYS-991 system action %s failed: %s", action, exc)
+                        flash(f"System action failed: {action}. Check Diagnostics.", "error")
+                    else:
+                        flash(f"System action queued: {action}.", "ok")
                 else: abort(400)
                 return redirect(url_for("system"))
             primary_ssid = repo.get("wifi_ssid", "")

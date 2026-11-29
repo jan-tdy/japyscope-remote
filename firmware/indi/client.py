@@ -11,7 +11,8 @@ its API differences across versions. ``pyindi-client`` is still installed
 module uses it.
 
 Every device/property/element name below is verified against the
-driver's actual upstream source (``indilib/indi``,
+driver's actual upstream source at the version Raspberry Pi OS trixie
+ships in ``indi-bin`` (1.9.9; ``indilib/indi`` tag ``v1.9.9``,
 ``drivers/telescope/skywatcherAPIMount.cpp`` -- what the
 ``indi_skywatcherAltAzMount`` binary is built from -- plus the base
 ``INDI::Telescope``/``INDI::Connection::TCP`` classes it inherits from),
@@ -295,18 +296,17 @@ class IndiClient:
             raise ConnectionError(f"could not read INDI alignment pointset size: {exc}") from exc
 
         try:
-            # skywatcherAPIMount::Sync derives these angles from current
-            # encoder microsteps minus its configured axis and zero offsets.
+            # skywatcherAPIMount derives these angles from current encoder
+            # microsteps minus its zero position (OFFSET_FROM_INITIAL); 1.9.9
+            # has no separate AXIS_OFFSET property.
             az_steps = float(self._getprop("AXIS1_ENCODER_VALUES.OFFSET_FROM_INITIAL"))
             alt_steps = float(self._getprop("AXIS2_ENCODER_VALUES.OFFSET_FROM_INITIAL"))
-            az_offset = float(self._getprop("AXIS_OFFSET.AZEncoder"))
-            alt_offset = float(self._getprop("AXIS_OFFSET.ALEncoder"))
             az_scale = float(self._getprop("AXIS1_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC"))
             alt_scale = float(self._getprop("AXIS2_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC"))
             if az_scale <= 0 or alt_scale <= 0:
                 raise ValueError("encoder scale must be positive")
-            az_deg = ((az_steps - az_offset) / az_scale) / 3600.0 % 360.0
-            alt_deg = ((alt_steps - alt_offset) / alt_scale) / 3600.0
+            az_deg = (az_steps / az_scale) / 3600.0 % 360.0
+            alt_deg = (alt_steps / alt_scale) / 3600.0
         except (ValueError, ZeroDivisionError) as exc:
             raise ConnectionError(f"could not read Skywatcher encoder direction for sync: {exc}") from exc
 
@@ -369,7 +369,7 @@ class IndiClient:
         Counts invert the driver's own current-position report
         (skywatcherAPIMount::ReadScopeStatus):
 
-            degrees = (raw - axis_offset - zero) / microsteps_per_degree
+            degrees = (raw - zero) / microsteps_per_degree
 
         with ``zero = RAW_MICROSTEPS - OFFSET_FROM_INITIAL`` per axis, both
         read live here, so this assumes nothing about whether the mount's
@@ -389,14 +389,12 @@ class IndiClient:
                 float(self._getprop("AXIS2_ENCODER_VALUES.RAW_MICROSTEPS"))
                 - float(self._getprop("AXIS2_ENCODER_VALUES.OFFSET_FROM_INITIAL"))
             )
-            az_offset = float(self._getprop("AXIS_OFFSET.AZEncoder"))
-            alt_offset = float(self._getprop("AXIS_OFFSET.ALEncoder"))
             az_scale = float(self._getprop("AXIS1_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC")) * 3600.0
             alt_scale = float(self._getprop("AXIS2_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC")) * 3600.0
             if az_scale <= 0 or alt_scale <= 0:
                 raise ValueError("encoder scale must be positive")
-            az_counts = int(round(az_zero + az_offset + az_deg * az_scale)) % 0x1000000
-            alt_counts = int(round(alt_zero + alt_offset + alt_deg * alt_scale)) % 0x1000000
+            az_counts = int(round(az_zero + az_deg * az_scale)) % 0x1000000
+            alt_counts = int(round(alt_zero + alt_deg * alt_scale)) % 0x1000000
         except ValueError as exc:
             raise ConnectionError(f"could not read Skywatcher encoder calibration for park: {exc}") from exc
         self._setprop(f"TELESCOPE_PARK_POSITION.PARK_AZ={az_counts}")

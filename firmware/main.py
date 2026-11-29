@@ -225,6 +225,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
     except (FileNotFoundError, ConnectionError) as exc:
         logging.getLogger(__name__).error("INDI-001/INDI-002 startup failed: %s", exc)
+        _show_fatal_error(display, "INDI-001", str(exc))
         return 1
     except (sqlite3.OperationalError, sqlite3.DatabaseError, OSError) as exc:
         # SYS-980 (docs/CODES.md): an OS/storage-level failure (confirmed
