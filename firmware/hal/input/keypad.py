@@ -47,11 +47,7 @@ class KeypadInput(InputHAL):
 
         self._gpio = GPIO
         GPIO.setmode(GPIO.BCM)
-        for pin in ROW_PINS:
-            GPIO.setup(pin, GPIO.OUT)
-            GPIO.output(pin, GPIO.HIGH)
-        for pin in COL_PINS:
-            GPIO.setup(pin, GPIO.IN, pull_up_down=GPIO.PUD_UP)
+        self._setup_pins()
 
         self._queue: "queue.Queue[str]" = queue.Queue()
         self._stop = threading.Event()
@@ -63,6 +59,15 @@ class KeypadInput(InputHAL):
         self._active: dict[str, bool] = {key: False for row in KEY_LAYOUT for key in row}
         self._thread = threading.Thread(target=self._scan_loop, daemon=True)
         self._thread.start()
+
+    def _setup_pins(self) -> None:
+        GPIO = self._gpio
+        # Rows idle as high-Z inputs: driving idle rows HIGH would short them to the
+        # scanned LOW row through any two pressed keys in one column (no diodes).
+        for pin in ROW_PINS:
+            GPIO.setup(pin, GPIO.IN)
+        for pin in COL_PINS:
+            GPIO.setup(pin, GPIO.IN, pull_up_down=GPIO.PUD_UP)
 
     def _update_key(self, key: str, pressed: bool, now: float) -> None:
         if pressed != self._raw_pressed[key]:
@@ -83,11 +88,13 @@ class KeypadInput(InputHAL):
         GPIO = self._gpio
         now = time.monotonic()
         for row_idx, row_pin in enumerate(ROW_PINS):
-            GPIO.output(row_pin, GPIO.LOW)
-            for col_idx, col_pin in enumerate(COL_PINS):
-                key = KEY_LAYOUT[row_idx][col_idx]
-                self._update_key(key, GPIO.input(col_pin) == GPIO.LOW, now)
-            GPIO.output(row_pin, GPIO.HIGH)
+            GPIO.setup(row_pin, GPIO.OUT, initial=GPIO.LOW)
+            try:
+                for col_idx, col_pin in enumerate(COL_PINS):
+                    key = KEY_LAYOUT[row_idx][col_idx]
+                    self._update_key(key, GPIO.input(col_pin) == GPIO.LOW, now)
+            finally:
+                GPIO.setup(row_pin, GPIO.IN)
 
     def _scan_loop(self) -> None:
         while not self._stop.is_set():
