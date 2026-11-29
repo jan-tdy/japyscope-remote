@@ -538,6 +538,16 @@ def test_indi_process_status_handles_missing_pgrep(monkeypatch):
     assert webui_app.indi_process_status() == {"indiserver": False, "driver": False}
 
 
+def test_connectors_page_warns_when_visual_astro_refuses_the_link(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        SettingsRepo(conn).set("visual_astro_device_token", "tok")
+        SettingsRepo(conn).set("visual_astro_auth_failed", "1")
+    page = client.get("/connectors").get_data(as_text=True)
+    assert "no longer accepts this device" in page
+    assert "Disconnect" in page
+
+
 def test_visual_astro_connectors_page_shows_connect_when_not_linked(tmp_path):
     client, _ = authenticated_client(tmp_path)
     page = client.get("/connectors").get_data(as_text=True)

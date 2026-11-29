@@ -34,6 +34,16 @@ DEFAULT_ANON_KEY = (
 REQUEST_TIMEOUT_SECONDS = 10
 INGEST_BATCH_SIZE = 25
 
+INGEST_OK = "ok"
+# Visual Astro refused the events themselves; sending them again can't succeed.
+INGEST_REJECTED = "rejected"
+# The device token is revoked or invalid; the owner has to link the device again.
+INGEST_UNAUTHORIZED = "unauthorized"
+# Network failure, 5xx, 408 or 429: keep the events and try again next pass.
+INGEST_RETRY = "retry"
+# Set while Visual Astro refuses the stored device token (Connectors page warns).
+AUTH_FAILED_SETTING = "visual_astro_auth_failed"
+
 
 def _functions_url(project_url: str, name: str) -> str:
     ref = project_url.strip().rstrip("/").split("//", 1)[-1].split(".", 1)[0]
@@ -113,40 +123,90 @@ class VisualAstroClient:
             logger.warning("Visual Astro revoke failed: %s", exc)
             return False
 
-    def ingest(self, device_token: str, events: list[dict]) -> bool:
+    def ingest(self, device_token: str, events: list[dict]) -> str:
+        """One of INGEST_OK / INGEST_REJECTED / INGEST_UNAUTHORIZED / INGEST_RETRY."""
         try:
             response = self._post("telescope-ingest", {"events": events}, bearer=device_token)
-            return response.ok
         except requests.RequestException as exc:
             logger.warning("Visual Astro ingest failed: %s", exc)
-            return False
+            return INGEST_RETRY
+        status = response.status_code
+        if response.ok:
+            return INGEST_OK
+        if status in (401, 403):
+            return INGEST_UNAUTHORIZED
+        if 400 <= status < 500 and status not in (408, 429):
+            logger.warning("Visual Astro ingest rejected (HTTP %s): %s", status, response.text[:200])
+            return INGEST_REJECTED
+        logger.warning("Visual Astro ingest failed (HTTP %s)", status)
+        return INGEST_RETRY
+
+
+def _event_payload(row) -> dict:
+    event: dict = {
+        "event_id": row["event_id"],
+        "object_name": row["object_name"],
+        "started_at": _iso_utc(row["started_at"]),
+        "ended_at": _iso_utc(row["ended_at"]),
+    }
+    if row["ra"]:
+        event["ra"] = row["ra"]
+    if row["dec"]:
+        event["dec"] = row["dec"]
+    return event
 
 
 def flush_outbox(conn, client: VisualAstroClient, device_token: str, batch_size: int = INGEST_BATCH_SIZE) -> int:
-    """Sends one batch of queued events and deletes them from the outbox on
-    success. Returns how many rows were sent (0 means either the outbox was
-    empty or the upload failed -- callers distinguish by checking the
-    outbox's own row count if they care which)."""
-    from shared.db import TelescopeEventOutboxRepo  # local import: avoids a hard import-time dependency for callers that only need the HTTP client
+    """Sends one batch of queued events and removes every row the pass
+    settled: uploaded, rejected by Visual Astro, or unserialisable. Returns
+    how many rows it removed; 0 means the outbox is empty or the upload has
+    to wait for a later pass (network, server or auth failure)."""
+    from shared.db import SettingsRepo, TelescopeEventOutboxRepo  # local import: avoids a hard import-time dependency for callers that only need the HTTP client
 
     repo = TelescopeEventOutboxRepo(conn)
+    settings = SettingsRepo(conn)
     rows = repo.list_batch(batch_size)
     if not rows:
         return 0
-    events = []
+    settled: list[str] = []
+    payloads: list[tuple[str, dict]] = []
     for row in rows:
-        event: dict = {
-            "event_id": row["event_id"],
-            "object_name": row["object_name"],
-            "started_at": _iso_utc(row["started_at"]),
-            "ended_at": _iso_utc(row["ended_at"]),
-        }
-        if row["ra"]:
-            event["ra"] = row["ra"]
-        if row["dec"]:
-            event["dec"] = row["dec"]
-        events.append(event)
-    if not client.ingest(device_token, events):
-        return 0
-    repo.delete_many([row["event_id"] for row in rows])
-    return len(rows)
+        try:
+            payloads.append((row["event_id"], _event_payload(row)))
+        except (OverflowError, OSError, ValueError, TypeError) as exc:
+            logger.error("Dropping unserialisable Visual Astro event %s: %s", row["event_id"], exc)
+            settled.append(row["event_id"])
+
+    if payloads:
+        result = client.ingest(device_token, [event for _, event in payloads])
+        if result == INGEST_REJECTED and len(payloads) > 1:
+            # One bad event refuses the whole batch: send them singly to find and drop it.
+            for event_id, event in payloads:
+                single = client.ingest(device_token, [event])
+                if single == INGEST_REJECTED:
+                    logger.error("Dropping Visual Astro event rejected by the server: %s", event)
+                    settled.append(event_id)
+                elif single == INGEST_OK:
+                    settled.append(event_id)
+                else:
+                    result = single
+                    break
+            else:
+                result = INGEST_OK
+        elif result == INGEST_REJECTED:
+            logger.error("Dropping Visual Astro event rejected by the server: %s", payloads[0][1])
+            settled.append(payloads[0][0])
+            result = INGEST_OK
+        elif result == INGEST_OK:
+            settled.extend(event_id for event_id, _ in payloads)
+
+        if result == INGEST_UNAUTHORIZED:
+            logger.error("Visual Astro refused the device token; the device has to be linked again")
+            if settings.get(AUTH_FAILED_SETTING) != "1":
+                settings.set(AUTH_FAILED_SETTING, "1")
+        elif result == INGEST_OK and settings.get(AUTH_FAILED_SETTING):
+            settings.set(AUTH_FAILED_SETTING, "")
+
+    if settled:
+        repo.delete_many(settled)
+    return len(settled)

@@ -15,7 +15,9 @@
       <div class="connector-info">
         <strong>Visual Astro</strong>
         <span>
-          {% if visual_astro_linked %}
+          {% if visual_astro_auth_failed %}
+            Visual Astro no longer accepts this device's link, so events are queued but not uploaded. Disconnect and connect again.
+          {% elif visual_astro_linked %}
             Connected — observing events are queued here and uploaded automatically.
           {% else %}
             Send observed objects from the telescope to Visual Astro's JapyScope tab.

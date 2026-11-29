@@ -4,7 +4,11 @@ import tempfile
 import pytest
 
 from shared.db import TelescopeEventOutboxRepo, connect, init_db
-from shared.visual_astro import PairFetchResult, PairInitResult, VisualAstroClient, _functions_url, flush_outbox
+from shared.db import SettingsRepo
+from shared.visual_astro import (
+    AUTH_FAILED_SETTING, INGEST_OK, INGEST_REJECTED, INGEST_RETRY, INGEST_UNAUTHORIZED,
+    PairFetchResult, PairInitResult, VisualAstroClient, _functions_url, flush_outbox,
+)
 
 
 @pytest.fixture
@@ -19,10 +23,11 @@ def conn():
 
 
 class FakeResponse:
-    def __init__(self, ok=True, status_code=200, json_data=None):
+    def __init__(self, ok=True, status_code=200, json_data=None, text=""):
         self.ok = ok
         self.status_code = status_code
         self._json_data = json_data or {}
+        self.text = text
 
     def json(self):
         return self._json_data
@@ -90,7 +95,7 @@ def test_ingest_sends_bearer_token(monkeypatch):
 
     monkeypatch.setattr("shared.visual_astro.requests.post", fake_post)
     client = VisualAstroClient()
-    assert client.ingest("device-token", [{"event_id": "e1"}]) is True
+    assert client.ingest("device-token", [{"event_id": "e1"}]) == INGEST_OK
     assert captured["headers"]["Authorization"] == "Bearer device-token"
     assert captured["json"]["events"] == [{"event_id": "e1"}]
 
@@ -105,7 +110,7 @@ def test_flush_outbox_sends_and_removes_rows_on_success(conn, monkeypatch):
     class StubClient:
         def ingest(self, device_token, events):
             sent_events.extend(events)
-            return True
+            return INGEST_OK
 
     sent = flush_outbox(conn, StubClient(), "device-token")
     assert sent == 2
@@ -122,7 +127,7 @@ def test_flush_outbox_keeps_rows_on_failure(conn):
 
     class StubClient:
         def ingest(self, device_token, events):
-            return False
+            return INGEST_RETRY
 
     sent = flush_outbox(conn, StubClient(), "device-token")
     assert sent == 0
@@ -135,3 +140,96 @@ def test_flush_outbox_noop_when_empty(conn):
             raise AssertionError("should not be called with no queued events")
 
     assert flush_outbox(conn, StubClient(), "device-token") == 0
+
+
+@pytest.mark.parametrize("status, expected", [
+    (400, INGEST_REJECTED), (422, INGEST_REJECTED), (401, INGEST_UNAUTHORIZED), (403, INGEST_UNAUTHORIZED),
+    (408, INGEST_RETRY), (429, INGEST_RETRY), (500, INGEST_RETRY), (503, INGEST_RETRY),
+])
+def test_ingest_classifies_http_failures(monkeypatch, status, expected):
+    monkeypatch.setattr(
+        "shared.visual_astro.requests.post",
+        lambda *a, **kw: FakeResponse(ok=False, status_code=status, text="nope"),
+    )
+    assert VisualAstroClient().ingest("device-token", [{"event_id": "e1"}]) == expected
+
+
+def test_ingest_network_failure_is_retried(monkeypatch):
+    import requests
+
+    def fail(*a, **kw):
+        raise requests.ConnectionError("offline")
+
+    monkeypatch.setattr("shared.visual_astro.requests.post", fail)
+    assert VisualAstroClient().ingest("device-token", []) == INGEST_RETRY
+
+
+def test_rejected_batch_drops_only_the_bad_event_and_delivers_the_rest(conn):
+    outbox = TelescopeEventOutboxRepo(conn)
+    outbox.enqueue("bad", "Broken", started_at=1000.0, ended_at=1100.0)
+    outbox.enqueue("good-1", "V445Her", started_at=1200.0, ended_at=1300.0)
+    outbox.enqueue("good-2", "AG Dra", started_at=1400.0, ended_at=1500.0)
+    delivered = []
+
+    class StubClient:
+        def ingest(self, device_token, events):
+            if any(e["event_id"] == "bad" for e in events):
+                return INGEST_REJECTED
+            delivered.extend(e["event_id"] for e in events)
+            return INGEST_OK
+
+    assert flush_outbox(conn, StubClient(), "device-token") == 3
+    assert outbox.count() == 0
+    assert delivered == ["good-1", "good-2"]
+
+
+def test_transient_failure_while_isolating_a_rejection_keeps_the_rest(conn):
+    outbox = TelescopeEventOutboxRepo(conn)
+    outbox.enqueue("bad", "Broken", started_at=1000.0, ended_at=1100.0)
+    outbox.enqueue("later", "V445Her", started_at=1200.0, ended_at=1300.0)
+
+    class StubClient:
+        def ingest(self, device_token, events):
+            if len(events) > 1 or events[0]["event_id"] == "bad":
+                return INGEST_REJECTED
+            return INGEST_RETRY
+
+    assert flush_outbox(conn, StubClient(), "device-token") == 1
+    assert [row["event_id"] for row in outbox.list_batch(10)] == ["later"]
+
+
+def test_unauthorized_keeps_events_and_flags_the_link(conn):
+    outbox = TelescopeEventOutboxRepo(conn)
+    outbox.enqueue("event-1", "V445Her", started_at=1000.0, ended_at=1100.0)
+    settings = SettingsRepo(conn)
+
+    class Unauthorized:
+        def ingest(self, device_token, events):
+            return INGEST_UNAUTHORIZED
+
+    assert flush_outbox(conn, Unauthorized(), "device-token") == 0
+    assert outbox.count() == 1
+    assert settings.get(AUTH_FAILED_SETTING) == "1"
+
+    class Accepted:
+        def ingest(self, device_token, events):
+            return INGEST_OK
+
+    assert flush_outbox(conn, Accepted(), "device-token") == 1
+    assert settings.get(AUTH_FAILED_SETTING) == ""
+
+
+def test_unserialisable_row_is_dropped_without_blocking_the_batch(conn):
+    outbox = TelescopeEventOutboxRepo(conn)
+    outbox.enqueue("huge", "Broken", started_at=1e20, ended_at=1e20)
+    outbox.enqueue("good", "V445Her", started_at=1200.0, ended_at=1300.0)
+    delivered = []
+
+    class StubClient:
+        def ingest(self, device_token, events):
+            delivered.extend(e["event_id"] for e in events)
+            return INGEST_OK
+
+    assert flush_outbox(conn, StubClient(), "device-token") == 2
+    assert outbox.count() == 0
+    assert delivered == ["good"]
