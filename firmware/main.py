@@ -50,6 +50,9 @@ def run_telescope_flush_loop(db_path: str, stop_event: threading.Event) -> None:
                         sent = flush_outbox(conn, client, token)
         except (sqlite3.OperationalError, sqlite3.DatabaseError) as exc:
             logger.warning("telescope event flush skipped: %s", exc)
+        except Exception:
+            # Nothing restarts this daemon thread, so no single bad pass may end it.
+            logger.exception("telescope event flush pass failed")
         stop_event.wait(TELESCOPE_FLUSH_INTERVAL_SECONDS)
 
 

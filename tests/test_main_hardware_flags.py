@@ -210,7 +210,7 @@ def test_run_telescope_flush_loop_drains_outbox_when_linked(monkeypatch):
     def fake_ingest(self, device_token, events):
         assert device_token == "tok-abc"
         sent_event_ids.extend(e["event_id"] for e in events)
-        return True
+        return visual_astro_module.INGEST_OK
 
     monkeypatch.setattr(visual_astro_module.VisualAstroClient, "ingest", fake_ingest)
 
@@ -220,6 +220,29 @@ def test_run_telescope_flush_loop_drains_outbox_when_linked(monkeypatch):
     conn = connect(path)
     assert TelescopeEventOutboxRepo(conn).count() == 0
     conn.close()
+    os.unlink(path)
+
+
+def test_run_telescope_flush_loop_survives_an_unexpected_error(monkeypatch, caplog):
+    settings, conn, path = make_settings()
+    settings.set("visual_astro_device_token", "tok-abc")
+    conn.close()
+    passes = []
+
+    def broken_flush(*args, **kwargs):
+        passes.append(1)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(main_module, "flush_outbox", broken_flush)
+
+    class StopAfterTwoWaits:
+        def __init__(self): self.waits = 0
+        def is_set(self): return self.waits >= 2
+        def wait(self, timeout=None): self.waits += 1
+
+    run_telescope_flush_loop(path, StopAfterTwoWaits())
+    assert len(passes) == 2, "the loop must keep running after a pass raises"
+    assert "telescope event flush pass failed" in caplog.text
     os.unlink(path)
 
 

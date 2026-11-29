@@ -25,7 +25,7 @@ from flask import Flask, Response, abort, flash, jsonify, redirect, render_templ
 from firmware.indi.manager import DEFAULT_DRIVER_BINARY, find_driver_child
 from shared.db import AccessCodeRepo, CatalogRepo, HARDWARE_COMPONENTS, SettingsRepo, StateRepo, TelescopePairingRepo, db_session
 from shared.version import current_version
-from shared.visual_astro import VisualAstroClient
+from shared.visual_astro import AUTH_FAILED_SETTING as VISUAL_ASTRO_AUTH_FAILED_SETTING, VisualAstroClient
 
 logger = logging.getLogger(__name__)
 DEVELOPER_EMAIL = "j44soft@gmail.com"
@@ -657,12 +657,15 @@ def create_app(
     @auth_required
     def connectors():
         with db_session(app.config["DATABASE"]) as conn:
-            linked = bool(SettingsRepo(conn).get("visual_astro_device_token"))
+            settings = SettingsRepo(conn)
+            linked = bool(settings.get("visual_astro_device_token"))
+            auth_failed = linked and settings.get(VISUAL_ASTRO_AUTH_FAILED_SETTING) == "1"
             pairing = TelescopePairingRepo(conn).current()
         remaining = max(0, int(pairing["expires_at"] - time.time())) if pairing is not None else 0
         return render_template(
             "connectors.html",
             visual_astro_linked=linked,
+            visual_astro_auth_failed=auth_failed,
             visual_astro_code=(pairing["code"] if pairing is not None else None),
             visual_astro_remaining=remaining,
         )
@@ -697,6 +700,7 @@ def create_app(
             if result.status == "claimed" and result.device_token:
                 settings.set("visual_astro_device_token", result.device_token)
                 settings.set("visual_astro_linked_at", str(time.time()))
+                settings.set(VISUAL_ASTRO_AUTH_FAILED_SETTING, "")
                 pairing_repo.clear()
                 return jsonify(status="claimed")
             if result.status == "expired":
@@ -717,6 +721,7 @@ def create_app(
                 _visual_astro_client(settings).revoke(token)
             settings.set("visual_astro_device_token", "")
             settings.set("visual_astro_linked_at", "")
+            settings.set(VISUAL_ASTRO_AUTH_FAILED_SETTING, "")
         flash("Visual Astro disconnected.", "ok")
         return redirect(url_for("connectors"))
 

@@ -570,6 +570,16 @@ def test_indi_process_status_handles_missing_pgrep(monkeypatch):
     assert webui_app.indi_process_status() == {"indiserver": False, "driver": False}
 
 
+def test_connectors_page_warns_when_visual_astro_refuses_the_link(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        SettingsRepo(conn).set("visual_astro_device_token", "tok")
+        SettingsRepo(conn).set("visual_astro_auth_failed", "1")
+    page = client.get("/connectors").get_data(as_text=True)
+    assert "no longer accepts this device" in page
+    assert "Disconnect" in page
+
+
 def test_indi_process_status_finds_driver_child_with_long_name(monkeypatch):
     import webui.app as webui_app
     monkeypatch.setattr(
@@ -592,6 +602,8 @@ def test_indi_process_status_without_indiserver_reports_no_driver(monkeypatch):
         lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout=""),
     )
     assert webui_app.indi_process_status() == {"indiserver": False, "driver": False}
+
+
 def _android_app_client(tmp_path, with_files=True):
     app_dir = tmp_path / "android-app"
     if with_files:
