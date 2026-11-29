@@ -143,7 +143,10 @@ def test_flush_outbox_noop_when_empty(conn):
 
 
 @pytest.mark.parametrize("status, expected", [
-    (400, INGEST_REJECTED), (422, INGEST_REJECTED), (401, INGEST_UNAUTHORIZED), (403, INGEST_UNAUTHORIZED),
+    (400, INGEST_REJECTED), (413, INGEST_REJECTED), (422, INGEST_REJECTED),
+    (401, INGEST_UNAUTHORIZED), (403, INGEST_UNAUTHORIZED),
+    # Endpoint-level failures (e.g. telescope-ingest not deployed) must never drop queued events.
+    (404, INGEST_RETRY), (405, INGEST_RETRY),
     (408, INGEST_RETRY), (429, INGEST_RETRY), (500, INGEST_RETRY), (503, INGEST_RETRY),
 ])
 def test_ingest_classifies_http_failures(monkeypatch, status, expected):

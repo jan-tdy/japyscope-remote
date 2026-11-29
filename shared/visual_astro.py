@@ -39,8 +39,9 @@ INGEST_OK = "ok"
 INGEST_REJECTED = "rejected"
 # The device token is revoked or invalid; the owner has to link the device again.
 INGEST_UNAUTHORIZED = "unauthorized"
-# Network failure, 5xx, 408 or 429: keep the events and try again next pass.
+# Network failure, 5xx or any 4xx not about the payload: keep the events and try again next pass.
 INGEST_RETRY = "retry"
+_PAYLOAD_REJECTED_STATUSES = frozenset({400, 413, 422})
 # Set while Visual Astro refuses the stored device token (Connectors page warns).
 AUTH_FAILED_SETTING = "visual_astro_auth_failed"
 
@@ -135,7 +136,9 @@ class VisualAstroClient:
             return INGEST_OK
         if status in (401, 403):
             return INGEST_UNAUTHORIZED
-        if 400 <= status < 500 and status not in (408, 429):
+        # Only statuses that judge the payload itself drop events; an endpoint-level
+        # 4xx (404 undeployed function, 405, ...) keeps them queued until it is fixed.
+        if status in _PAYLOAD_REJECTED_STATUSES:
             logger.warning("Visual Astro ingest rejected (HTTP %s): %s", status, response.text[:200])
             return INGEST_REJECTED
         logger.warning("Visual Astro ingest failed (HTTP %s)", status)
