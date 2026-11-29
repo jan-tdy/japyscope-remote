@@ -131,6 +131,25 @@ def test_sys_970_painted_to_display_on_an_otherwise_unhandled_crash(monkeypatch,
     assert recorder.lines[0] == "SYS-970"
 
 
+class _ControllerUIThatCannotReachIndi:
+    def __init__(self, *args, **kwargs):
+        self.running = True
+
+    def run(self):
+        raise ConnectionError("Could not connect to indiserver at localhost:7624")
+
+
+def test_indi_001_painted_to_display_when_indi_startup_fails(monkeypatch, tmp_path):
+    recorder = _RecordingDisplay()
+    monkeypatch.setattr(main_module, "make_display", lambda simulate: recorder)
+    monkeypatch.setattr(main_module, "ControllerUI", _ControllerUIThatCannotReachIndi)
+
+    rc = main_module.main(["--simulate", "--db", str(tmp_path / "test.db")])
+
+    assert rc == 1
+    assert recorder.lines[0] == "INDI-001"
+
+
 def test_poweroff_runs_sudo_systemctl_poweroff_with_a_bounded_wait(monkeypatch):
     calls = []
     monkeypatch.setattr(
