@@ -103,3 +103,63 @@ def test_simulator_infers_release_after_terminal_repeat_stops(monkeypatch):
     monkeypatch.setattr(module.time, "monotonic", lambda: module._SIMULATED_RELEASE_S)
 
     assert simulator.poll(timeout=0) == key_up("2")
+
+
+class MatrixGPIO:
+    """Electrical model of the diode-less 3x4 matrix, recording output-vs-output shorts."""
+    LOW = 0
+    HIGH = 1
+    IN = "in"
+    OUT = "out"
+    PUD_UP = "pud_up"
+
+    def __init__(self, row_pins, col_pins, pressed):
+        self.row_pins, self.col_pins = row_pins, col_pins
+        self.pressed = pressed  # {(row_pin, col_pin)}
+        self.mode = {}
+        self.level = {}
+        self.shorts = []
+
+    def setup(self, pin, mode, initial=None, pull_up_down=None):
+        self.mode[pin] = mode
+        if mode == self.OUT and initial is not None:
+            self.level[pin] = initial
+
+    def output(self, pin, value):
+        self.level[pin] = value
+
+    def input(self, col_pin):
+        driven = [
+            self.level[row] for row in self.row_pins
+            if (row, col_pin) in self.pressed and self.mode[row] == self.OUT
+        ]
+        if self.LOW in driven and self.HIGH in driven:
+            self.shorts.append(col_pin)
+        return self.LOW if self.LOW in driven else self.HIGH  # column pulled up
+
+
+def test_keypad_scan_never_drives_two_rows_against_each_other(monkeypatch):
+    import firmware.hal.input.keypad as module
+
+    # "2" and "5" share the middle column: both held must not short two outputs.
+    col = module.COL_PINS[1]
+    gpio = MatrixGPIO(module.ROW_PINS, module.COL_PINS, {(module.ROW_PINS[0], col), (module.ROW_PINS[1], col)})
+    keypad = KeypadInput.__new__(KeypadInput)
+    keypad._gpio = gpio
+    keypad._setup_pins()
+    keypad._queue = queue.Queue()
+    keys = [key for row in module.KEY_LAYOUT for key in row]
+    keypad._raw_pressed = {key: False for key in keys}
+    keypad._changed_at = {key: 0.0 for key in keys}
+    keypad._active = {key: False for key in keys}
+    now = [1.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+
+    keypad._scan_matrix()
+    now[0] += module._DEBOUNCE_S + 0.01
+    keypad._scan_matrix()
+
+    assert gpio.shorts == []
+    assert {keypad._queue.get_nowait(), keypad._queue.get_nowait()} == {"2", "5"}
+    assert keypad._queue.empty()
+    assert all(gpio.mode[pin] == gpio.IN for pin in module.ROW_PINS), "rows must idle as inputs"
