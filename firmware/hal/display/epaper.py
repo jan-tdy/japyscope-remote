@@ -485,6 +485,15 @@ class EPaperDisplay(DisplayHAL):
         self._wait_busy(phase="partial refresh", min_expected_s=0.05)
         return True
 
+    def reset_after_error(self) -> None:
+        spi, self._spi = self._spi, None
+        self._loaded_lut = None
+        if spi is not None:
+            try:
+                spi.close()
+            except OSError as exc:
+                logger.warning("Closing SPI after a display error failed: %s", exc)
+
     def sleep(self) -> None:
         """Deep-sleep the panel (SSD1680 datasheet 0x10) — call when the
         controller is idle for a while (e.g. shutdown) so it isn't left

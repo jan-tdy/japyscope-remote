@@ -286,6 +286,20 @@ def test_bring_up_clears_spi_on_init_failure_so_next_draw_retries():
     assert spi.closed
 
 
+def test_reset_after_error_forces_a_full_reinit_on_the_next_draw(monkeypatch):
+    display, _, spi = _wired_display()
+    display._loaded_lut = "partial"
+    display.reset_after_error()
+    assert spi.closed and display._spi is None and display._loaded_lut is None
+    display.reset_after_error()  # idempotent
+
+    brought_up = []
+    monkeypatch.setattr(display, "_ensure_hardware", lambda: brought_up.append(display._spi is None))
+    monkeypatch.setattr(display, "_spi_write_frame", lambda bitmap: None)
+    display.draw_lines(["x"])
+    assert brought_up == [True]
+
+
 def test_sleep_closes_spi_and_is_idempotent():
     display, _, spi = _wired_display()
     display.sleep()
