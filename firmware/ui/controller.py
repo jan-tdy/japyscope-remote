@@ -64,6 +64,9 @@ SLEW_CONFIRM_TIMEOUT_SECONDS = 600
 # to match IndiServerManager.HEALTH_CHECK_INTERVAL_S's own cadence for
 # the same class of "keep trying quietly" recovery.
 MOUNT_RECONNECT_RETRY_SECONDS = 5.0
+# Consecutive failed status reads (one per ~2s tick) before indi_connected
+# is cleared; single indi_getprop timeouts under Pi load are routine.
+INDI_STATUS_FAILURES_BEFORE_DISCONNECTED = 3
 # How long a JapyScope observing event (see _start_japyscope_event()/
 # _close_japyscope_event()) can stay open with no further goto/park before
 # it's closed on its own -- "dlhá nečinnosť" in the JapyScope Remote <->
@@ -328,6 +331,7 @@ class ControllerUI:
         # -- 0 means "try as soon as a disconnect is seen" (see its
         # docstring for why this needs its own cooldown).
         self._mount_reconnect_due_at = 0.0
+        self._status_read_failures = 0
 
     def start(self) -> None:
         self.render()
@@ -712,6 +716,7 @@ class ControllerUI:
         if status is None:
             self._mark_indi_disconnected()
             return
+        self._status_read_failures = 0
         values = {
             "indi_connected": status.connected, "ra": status.ra, "dec": status.dec,
             "alt": status.alt, "az": status.az, "tracking": status.tracking,
@@ -727,9 +732,12 @@ class ControllerUI:
                 continue
 
     def _mark_indi_disconnected(self) -> None:
-        """A failed status read must flip indi_connected to false, not
+        """Repeated failed status reads must flip indi_connected to false, not
         leave the last successful read in place -- _poll_mount_connection()'s
         reconnect retry only fires once this flag actually turns false."""
+        self._status_read_failures += 1
+        if self._status_read_failures < INDI_STATUS_FAILURES_BEFORE_DISCONNECTED:
+            return
         try:
             if self.runtime.get("indi_connected") != "false":
                 self.runtime.set("indi_connected", "false")

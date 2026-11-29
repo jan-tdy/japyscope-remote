@@ -12,7 +12,7 @@ from firmware.hal.input.keys import BKSP, ENC_DOWN, ENC_PUSH, ENC_UP, FN2, JOY_L
 from firmware.indi.client import MountStatus
 from firmware.ui import ControllerUI, SearchResult, SmartSearch
 from firmware.ui import controller as controller_module
-from firmware.ui.controller import MOUNT_RECONNECT_RETRY_SECONDS
+from firmware.ui.controller import INDI_STATUS_FAILURES_BEFORE_DISCONNECTED, MOUNT_RECONNECT_RETRY_SECONDS
 from shared import astro
 from shared.db import CatalogRepo, SettingsRepo, StateRepo, connect, init_db
 
@@ -2688,8 +2688,28 @@ def test_refresh_status_clears_indi_connected_once_status_read_fails():
         assert StateRepo(conn).get("indi_connected") == "true"
 
         ui.indi.get_status = lambda: None
+        for _ in range(INDI_STATUS_FAILURES_BEFORE_DISCONNECTED - 1):
+            ui._refresh_status()
+        assert StateRepo(conn).get("indi_connected") == "true", "a transient failed read must not flip it"
         ui._refresh_status()
         assert StateRepo(conn).get("indi_connected") == "false"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_refresh_status_success_resets_the_failure_count():
+    ui, conn, path = make_ui()
+    try:
+        status = MountStatus(
+            connected=True, ra="1:00:00", dec="+10:00:00", alt=45.0, az=90.0,
+            tracking=True, aligned=True, parked=False,
+        )
+        for _ in range(3):
+            ui.indi.get_status = lambda: None
+            for _ in range(INDI_STATUS_FAILURES_BEFORE_DISCONNECTED - 1):
+                ui._refresh_status()
+            ui.indi.get_status = lambda: status
+            ui._refresh_status()
+        assert StateRepo(conn).get("indi_connected") == "true"
     finally: conn.close(); os.unlink(path)
 
 
@@ -2702,7 +2722,8 @@ def test_refresh_status_clears_indi_connected_on_connection_error():
             raise ConnectionError("indiserver unreachable")
 
         ui.indi.get_status = raising_get_status
-        ui._refresh_status()
+        for _ in range(INDI_STATUS_FAILURES_BEFORE_DISCONNECTED):
+            ui._refresh_status()
         assert StateRepo(conn).get("indi_connected") == "false"
     finally: conn.close(); os.unlink(path)
 
