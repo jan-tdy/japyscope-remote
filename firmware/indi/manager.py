@@ -155,7 +155,7 @@ class IndiServerManager:
             driver_pid = self._driver_check(process.pid)
         except Exception as exc:
             logger.warning("Could not check mount driver process: %s", exc)
-            return False, missing
+            return False, 0
         with self._lock:
             if self._process is not process:
                 return False, 0

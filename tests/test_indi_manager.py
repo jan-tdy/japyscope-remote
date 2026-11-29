@@ -166,6 +166,27 @@ def test_watchdog_does_not_restart_when_driver_check_fails(monkeypatch):
         mgr.stop()
 
 
+def test_failed_driver_check_breaks_a_run_of_misses(monkeypatch):
+    # miss, unknown, miss, unknown... is never two consecutive misses.
+    _fast_watchdog(monkeypatch)
+    calls = itertools.count()
+
+    def flaky_check(pid):
+        if next(calls) % 2:
+            raise OSError("transient /proc scan failure")
+        return None
+
+    mgr = IndiServerManager(command=_FAKE_LONG_RUNNING, driver_check=flaky_check)
+    mgr.start()
+    first = mgr._process
+    try:
+        time.sleep(0.5)
+        assert mgr._process is first
+        assert mgr.restart_count == 1
+    finally:
+        mgr.stop()
+
+
 def test_driver_restarted_by_indiserver_bumps_restart_count(monkeypatch):
     # indiserver restarts a crashed driver itself; the new driver has no
     # mount setup, so ControllerUI must be told even without a respawn here.
