@@ -727,13 +727,9 @@ class ControllerUI:
                 continue
 
     def _mark_indi_disconnected(self) -> None:
-        """A failed status read (get_status() raised, or returned None
-        because a property read failed) must flip indi_connected to
-        false instead of leaving the last successful read in place --
-        otherwise the Web UI's Status page keeps showing "connected"
-        after the driver process has died, and _poll_mount_connection()'s
-        reconnect retry never fires, since it only reacts once this flag
-        actually turns false."""
+        """A failed status read must flip indi_connected to false, not
+        leave the last successful read in place -- _poll_mount_connection()'s
+        reconnect retry only fires once this flag actually turns false."""
         try:
             if self.runtime.get("indi_connected") != "false":
                 self.runtime.set("indi_connected", "false")
