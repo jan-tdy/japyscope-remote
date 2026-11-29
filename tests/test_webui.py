@@ -592,6 +592,33 @@ def test_indi_process_status_without_indiserver_reports_no_driver(monkeypatch):
         lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout=""),
     )
     assert webui_app.indi_process_status() == {"indiserver": False, "driver": False}
+def _android_app_client(tmp_path, with_files=True):
+    app_dir = tmp_path / "android-app"
+    if with_files:
+        app_dir.mkdir()
+        (app_dir / "version.json").write_text('{"versionCode": 52000, "versionName": "0.52.0"}')
+        (app_dir / "japyscope.apk").write_bytes(b"PK\x03\x04fake-apk")
+    app = create_app(str(tmp_path / "web.db"), wifi_configurator=lambda *_: None, action_runner=lambda *_: None)
+    app.config.update(TESTING=True, ANDROID_APP_DIR=str(app_dir))
+    return app.test_client()
+
+
+def test_android_app_version_and_apk_are_served_without_login(tmp_path):
+    client = _android_app_client(tmp_path)
+    version = client.get("/app/version.json")
+    assert version.status_code == 200
+    assert version.get_json() == {"versionCode": 52000, "versionName": "0.52.0"}
+    apk = client.get("/app/latest.apk")
+    assert apk.status_code == 200
+    assert apk.mimetype == "application/vnd.android.package-archive"
+    assert "attachment" in apk.headers["Content-Disposition"]
+    assert apk.data == b"PK\x03\x04fake-apk"
+
+
+def test_android_app_routes_404_when_release_has_no_app(tmp_path):
+    client = _android_app_client(tmp_path, with_files=False)
+    assert client.get("/app/version.json").status_code == 404
+    assert client.get("/app/latest.apk").status_code == 404
 
 
 def test_visual_astro_connectors_page_shows_connect_when_not_linked(tmp_path):

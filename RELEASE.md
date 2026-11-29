@@ -86,6 +86,37 @@ release is still fully installable without it.
      `docs/UPDATE.md` / `docs/TROUBLESHOOTING.md` for the `OTA-00x` error
      codes this can log.
 
+## Android app
+
+`release.yml` also builds the signed Android app for `vMAJOR.MINOR.PATCH`
+tags (versionCode `MAJOR*1000000 + MINOR*1000 + PATCH`). It packs the app
+into the release tarball as `android-app/japyscope.apk` plus
+`android-app/version.json`, and attaches it to the Release as
+`japyscope-remote-<tag>.apk`. Each device's Web UI serves it at
+`/app/latest.apk`, and the app offers the update when it connects to a
+device running a newer release. Without the signing secrets, or for any
+other tag shape, the workflow logs a warning and publishes the device
+release without the app.
+
+One-time setup:
+
+1. Create the release keystore once and keep it backed up. Every later
+   APK must be signed with it, or installed apps refuse the update:
+   ```
+   keytool -genkeypair -v -keystore japyscope-release.jks -alias japyscope \
+     -keyalg RSA -keysize 4096 -validity 10000
+   ```
+2. Add four repository secrets under *Settings → Secrets and variables →
+   Actions*:
+   - `ANDROID_KEYSTORE_BASE64` — the output of `base64 -w0 japyscope-release.jks`
+   - `ANDROID_KEYSTORE_PASSWORD`
+   - `ANDROID_KEY_ALIAS` (`japyscope` above)
+   - `ANDROID_KEY_PASSWORD`
+3. Uninstall any app installed before this setup (debug-signed or
+   self-built), then install `japyscope-remote-<tag>.apk` once by hand.
+   Android rejects an update signed with a different key. Later updates
+   come through the app.
+
 ## If a release is missing its application asset
 
 `gh release view <tag>` lists what's actually attached — if the GitHub

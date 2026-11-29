@@ -24,5 +24,13 @@
     <string name="webui_download_started">Downloading %1$s</string>
     <string name="webui_download_failed">Could not download %1$s</string>
 
+    <string name="update_available_title">App update available</string>
+    <string name="update_available_message">Version %1$s of the JapyScope app is available from this device. Install it now?</string>
+    <string name="update_install">Update</string>
+    <string name="update_later">Later</string>
+    <string name="update_allow_installs">Allow JapyScope to install apps, then tap Update again.</string>
+    <string name="update_downloading">Downloading JapyScope app update…</string>
+    <string name="update_failed">App update failed</string>
+
     <string name="connecting_to">Connecting to %1$s…</string>
 </resources>

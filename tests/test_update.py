@@ -37,6 +37,17 @@ def test_safe_extract_accepts_application_tree(tmp_path):
     assert root.name == "release"
 
 
+def test_safe_extract_keeps_the_bundled_android_app(tmp_path):
+    archive = tmp_path / "release.tar.gz"
+    with tarfile.open(archive, "w:gz") as bundle:
+        for name in ("firmware/main.py", "webui/app.py", "requirements.lock", "requirements-pyindi.lock"):
+            add_file(bundle, f"release/{name}")
+        add_file(bundle, "release/android-app/japyscope.apk", b"PK")
+        add_file(bundle, "release/android-app/version.json", b"{}")
+    root = _safe_extract(archive, tmp_path / "out")
+    assert (root / "android-app" / "japyscope.apk").read_bytes() == b"PK"
+
+
 def test_safe_extract_rejects_traversal(tmp_path):
     archive = tmp_path / "bad.tar.gz"
     with tarfile.open(archive, "w:gz") as bundle: add_file(bundle, "../escape")
