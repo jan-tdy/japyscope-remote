@@ -1191,11 +1191,14 @@ class ControllerUI:
         Returns whether it succeeded, so the caller only marks
         `parked`/advances the screen on success -- same pattern as
         `_unpark()`."""
-        try:
-            latitude = float(self.settings.get("latitude", "0.0"))
-            longitude = float(self.settings.get("longitude", "0.0"))
-        except (TypeError, ValueError):
-            latitude = longitude = 0.0
+        location = self._valid_location()
+        if location is None:
+            # Syncing from a bad site location would teach the driver a wrong sky position.
+            logger.error("INDI-002 boot park-position sync skipped: stored latitude/longitude are invalid")
+            self.state.return_screen = "BOOT_PARK_CHECK"
+            self._devtools_message(["Location invalid", "Fix it in Web UI", "-> Settings"])
+            return False
+        latitude, longitude = location
         alt, az = self._park_alt_az()
         try:
             self.indi.unpark()
@@ -2149,20 +2152,30 @@ class ControllerUI:
         """
         Best-effort, same as _reconnect_mount_interface(): logs and
         continues on failure rather than blocking boot on it."""
-        try:
-            latitude = float(self.settings.get("latitude", "0.0"))
-            longitude = float(self.settings.get("longitude", "0.0"))
-        except (TypeError, ValueError):
-            logger.error("INDI-002 not sending location: latitude/longitude settings are not numbers")
+        location = self._valid_location()
+        if location is None:
+            # The site location itself stays out of the journal (it is personal data).
+            logger.error("INDI-002 not sending location: stored latitude/longitude are invalid")
             return
-        if not (math.isfinite(latitude) and math.isfinite(longitude) and -90.0 <= latitude <= 90.0 and -180.0 <= longitude <= 180.0):
-            logger.error("INDI-002 not sending invalid location lat=%r lon=%r", latitude, longitude)
-            return
+        latitude, longitude = location
         try:
             self.indi.set_location(latitude, longitude)
             self.indi.set_time()
         except (NotImplementedError, ConnectionError) as exc:
             logger.error("INDI-002 setting location/time failed: %s", exc)
+
+    def _valid_location(self) -> Optional[tuple[float, float]]:
+        """Stored (latitude, longitude), or None unless both are finite and in range."""
+        try:
+            latitude = float(self.settings.get("latitude", "0.0"))
+            longitude = float(self.settings.get("longitude", "0.0"))
+        except (TypeError, ValueError):
+            return None
+        if not (math.isfinite(latitude) and math.isfinite(longitude)):
+            return None
+        if not (-90.0 <= latitude <= 90.0 and -180.0 <= longitude <= 180.0):
+            return None
+        return latitude, longitude
 
     def _menu_reconnect(self) -> None:
         """Menu -> Connection -> Reconnect: the same WiFi/app reconnect

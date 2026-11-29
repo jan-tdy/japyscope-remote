@@ -157,6 +157,25 @@ def test_boot_parked_sync_failure_does_not_mark_parked(monkeypatch):
     finally: conn.close(); os.unlink(path)
 
 
+def test_boot_parked_sync_refuses_an_invalid_stored_location(caplog):
+    # A bad site location would teach the driver a wrong sky position; the
+    # location itself must not reach the journal either.
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("latitude", "nan")
+        SettingsRepo(conn).set("longitude", "-5.46493")
+        synced = []
+        ui.indi.sync_alt_az = lambda *args: synced.append(args)
+        ui.start()
+        ui.handle(ENC_PUSH)
+        assert synced == []
+        assert ui.state.screen == "DEV_MESSAGE"
+        assert "Location invalid" in ui.state.dev_message
+        assert StateRepo(conn).get("parked") is None
+        assert "-5.46493" not in caplog.text
+    finally: conn.close(); os.unlink(path)
+
+
 def test_boot_not_parked_walks_a_real_star_sync_before_idle():
     ui, conn, path = make_ui()
     try:
