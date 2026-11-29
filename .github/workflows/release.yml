@@ -83,19 +83,21 @@ jobs:
             echo "version_name=${major}.${minor}.${patch}"
           } >> "$GITHUB_OUTPUT"
 
+      # continue-on-error on every Android step: a broken app build must never cost
+      # devices their release. The runner image already ships the Android SDK (ANDROID_HOME).
       - name: Set up JDK for the Android app
+        id: android_jdk
         if: steps.android.outputs.build == 'true'
+        continue-on-error: true
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up the Android SDK
-        if: steps.android.outputs.build == 'true'
-        uses: android-actions/setup-android@v3
-
       - name: Build the signed Android app
-        if: steps.android.outputs.build == 'true'
+        id: android_build
+        if: steps.android.outputs.build == 'true' && steps.android_jdk.outcome == 'success'
+        continue-on-error: true
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -117,13 +119,17 @@ jobs:
           printf '{"versionCode": %s, "versionName": "%s"}\n' "$VERSION_CODE" "$VERSION_NAME" \
             > "$RUNNER_TEMP/android-app/version.json"
 
+      - name: Warn when the Android app was not built
+        if: steps.android.outputs.build == 'true' && steps.android_build.outcome != 'success'
+        run: echo "::warning::The Android app build failed; publishing the device release without it."
+
       - name: Build release tarball
         run: |
           set -euo pipefail
           TAG="${{ steps.ref.outputs.tag }}"
           ASSET="japyscope-remote-${TAG}.tar.gz"
           git archive --format=tar --prefix="japyscope-remote-${TAG}/" -o "japyscope-remote-${TAG}.tar" "$TAG"
-          if [[ -d "$RUNNER_TEMP/android-app" ]]; then
+          if [[ -f "$RUNNER_TEMP/android-app/japyscope.apk" && -f "$RUNNER_TEMP/android-app/version.json" ]]; then
             # Served by the device's Web UI at /app/latest.apk and /app/version.json.
             tar --append -f "japyscope-remote-${TAG}.tar" --owner=0 --group=0 \
               --transform "s,^,japyscope-remote-${TAG}/android-app/," \
