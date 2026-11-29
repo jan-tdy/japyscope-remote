@@ -9,13 +9,11 @@ set -euo pipefail
 # this script is how it actually gets activated, as well as how either
 # slot gets switched back to later.
 #
-# "primary" is deliberately NOT a profile JapyScope creates, names, or
-# otherwise manages the identity of — it's whatever was already configured
-# before: the /setup flow, Raspberry Pi Imager, raspi-config, or by hand.
-# Switching to it never looks up a connection by name; it just stops
-# overriding with the secondary profile (JapyScope's own) and lets
-# NetworkManager's/wpa_supplicant's own logic fall back to whatever that
-# already-working network was.
+# "primary" is whatever was configured before: the /setup flow (NetworkManager
+# profile 'JapyScope client'), Raspberry Pi Imager, raspi-config, or by hand.
+# Switching to it stops overriding with the secondary profile and re-enables
+# 'JapyScope client' if it exists; any other primary network is left to
+# NetworkManager's/wpa_supplicant's own fallback.
 
 if [[ $EUID -ne 0 || $# -ne 1 || ( $1 != primary && $1 != secondary ) ]]; then
   echo "usage: sudo japyscope-wifi-switch primary|secondary" >&2
@@ -49,11 +47,15 @@ if [[ ${JAPYSCOPE_NETWORK_BACKEND:-} == networkmanager ]]; then
     nmcli connection up id "$con_name" ifname wlan0
     exit 0
   fi
-  # primary: stop overriding with secondary and let NetworkManager fall
-  # back on its own -- see the file-level comment for why this never looks
-  # up a "primary" connection by name.
+  # primary: stop overriding with secondary and let NetworkManager fall back.
   nmcli connection modify "$other_con_name" connection.autoconnect no >/dev/null 2>&1 || true
   nmcli connection down id "$other_con_name" >/dev/null 2>&1 || true
+  # Switching to secondary turned autoconnect off on the /setup flow's profile;
+  # without restoring it wlan0 has no autoconnecting profile left.
+  if nmcli -t -f NAME connection show | grep -Fxq "$con_name"; then
+    nmcli connection modify "$con_name" connection.autoconnect yes
+    nmcli connection up id "$con_name" ifname wlan0
+  fi
   exit 0
 fi
 if [[ ${JAPYSCOPE_NETWORK_BACKEND:-} != wpa_supplicant ]]; then
