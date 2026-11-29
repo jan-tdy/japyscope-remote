@@ -2671,6 +2671,42 @@ def test_refresh_status_skips_a_locked_key_instead_of_crashing(monkeypatch):
     finally: conn.close(); os.unlink(path)
 
 
+def test_refresh_status_clears_indi_connected_once_status_read_fails():
+    # get_status() returns None once the driver process has died (its own
+    # property reads start failing) -- _refresh_status() must flip
+    # indi_connected to false instead of leaving the last successful read
+    # in place, or the Status page keeps showing "connected" forever and
+    # _poll_mount_connection() never notices anything is wrong.
+    ui, conn, path = make_ui()
+    try:
+        status = MountStatus(
+            connected=True, ra="1:00:00", dec="+10:00:00", alt=45.0, az=90.0,
+            tracking=True, aligned=True, parked=False,
+        )
+        ui.indi.get_status = lambda: status
+        ui._refresh_status()
+        assert StateRepo(conn).get("indi_connected") == "true"
+
+        ui.indi.get_status = lambda: None
+        ui._refresh_status()
+        assert StateRepo(conn).get("indi_connected") == "false"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_refresh_status_clears_indi_connected_on_connection_error():
+    ui, conn, path = make_ui()
+    try:
+        StateRepo(conn).set("indi_connected", "true")
+
+        def raising_get_status():
+            raise ConnectionError("indiserver unreachable")
+
+        ui.indi.get_status = raising_get_status
+        ui._refresh_status()
+        assert StateRepo(conn).get("indi_connected") == "false"
+    finally: conn.close(); os.unlink(path)
+
+
 def test_japyscope_event_queued_when_closed_by_next_goto():
     ui, conn, path = make_ui()
     try:
