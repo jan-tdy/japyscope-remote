@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import random
 import socket
@@ -562,6 +563,8 @@ class ControllerUI:
         try:
             threshold = float(self.settings.get("japyscope_min_duration_seconds", "85"))
         except (TypeError, ValueError):
+            threshold = 85.0
+        if not (math.isfinite(threshold) and threshold >= 0):
             threshold = 85.0
         if duration < threshold:
             logger.debug("JapyScope event for %r discarded: %.1fs below %.1fs threshold", event.object_name, duration, threshold)
@@ -1178,9 +1181,15 @@ class ControllerUI:
         if mode == "home":
             return 0.0, 0.0
         try:
-            return float(self.settings.get("park_alt", "45")), float(self.settings.get("park_az", "180"))
+            alt = float(self.settings.get("park_alt", "45"))
+            az = float(self.settings.get("park_az", "180"))
         except (TypeError, ValueError):
             return 45.0, 180.0
+        # Same ranges the Web UI enforces; a stored nan/out-of-range value must never reach the mount.
+        if not (math.isfinite(alt) and math.isfinite(az) and 0.0 <= alt <= 90.0 and 0.0 <= az < 360.0):
+            logger.error("Ignoring invalid custom park position alt=%r az=%r; using 45/180", alt, az)
+            return 45.0, 180.0
+        return alt, az
 
     def _sync_park_position(self) -> bool:
         """BOOT_PARK_CHECK's "Yes — parked": tell the driver it's
@@ -1193,11 +1202,14 @@ class ControllerUI:
         Returns whether it succeeded, so the caller only marks
         `parked`/advances the screen on success -- same pattern as
         `_unpark()`."""
-        try:
-            latitude = float(self.settings.get("latitude", "0.0"))
-            longitude = float(self.settings.get("longitude", "0.0"))
-        except (TypeError, ValueError):
-            latitude = longitude = 0.0
+        location = self._valid_location()
+        if location is None:
+            # Syncing from a bad site location would teach the driver a wrong sky position.
+            logger.error("INDI-002 boot park-position sync skipped: stored latitude/longitude are invalid")
+            self.state.return_screen = "BOOT_PARK_CHECK"
+            self._devtools_message(["Location invalid", "Fix it in Web UI", "-> Settings"])
+            return False
+        latitude, longitude = location
         alt, az = self._park_alt_az()
         try:
             self.indi.unpark()
@@ -2148,16 +2160,33 @@ class ControllerUI:
         """
         Best-effort, same as _reconnect_mount_interface(): logs and
         continues on failure rather than blocking boot on it."""
+        location = self._valid_location()
+        if location is None:
+            # The site location itself stays out of the journal (it is personal data).
+            logger.error("INDI-002 not sending location: stored latitude/longitude are invalid")
+        else:
+            try:
+                self.indi.set_location(*location)
+            except (NotImplementedError, ConnectionError) as exc:
+                logger.error("INDI-002 setting location failed: %s", exc)
+        # Time doesn't depend on the site; the driver needs it either way.
+        try:
+            self.indi.set_time()
+        except (NotImplementedError, ConnectionError) as exc:
+            logger.error("INDI-002 setting time failed: %s", exc)
+
+    def _valid_location(self) -> Optional[tuple[float, float]]:
+        """Stored (latitude, longitude), or None unless both are finite and in range."""
         try:
             latitude = float(self.settings.get("latitude", "0.0"))
             longitude = float(self.settings.get("longitude", "0.0"))
         except (TypeError, ValueError):
-            return
-        try:
-            self.indi.set_location(latitude, longitude)
-            self.indi.set_time()
-        except (NotImplementedError, ConnectionError) as exc:
-            logger.error("INDI-002 setting location/time failed: %s", exc)
+            return None
+        if not (math.isfinite(latitude) and math.isfinite(longitude)):
+            return None
+        if not (-90.0 <= latitude <= 90.0 and -180.0 <= longitude <= 180.0):
+            return None
+        return latitude, longitude
 
     def _menu_reconnect(self) -> None:
         """Menu -> Connection -> Reconnect: the same WiFi/app reconnect

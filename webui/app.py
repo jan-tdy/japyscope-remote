@@ -6,6 +6,7 @@ import csv
 import io
 import ipaddress
 import logging
+import math
 import os
 import re
 import secrets
@@ -19,6 +20,7 @@ import time
 import urllib.parse
 from functools import wraps
 from typing import Callable, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Flask, Response, abort, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
@@ -351,6 +353,46 @@ def _visual_astro_client(settings: SettingsRepo) -> VisualAstroClient:
         project_url=settings.get("visual_astro_project_url", "") or VisualAstroClient().project_url,
         anon_key=settings.get("visual_astro_anon_key", "") or VisualAstroClient().anon_key,
     )
+
+
+PARK_MODES = ("zenith", "home", "custom")
+# (label, min, max, max exclusive). Longitude is this project's -180..180 east-positive
+# convention (shared/astro.py); park alt/az are horizon-up degrees, az clockwise from north.
+SETTINGS_NUMBER_RANGES = {
+    "latitude": ("Latitude", -90.0, 90.0, False),
+    "longitude": ("Longitude", -180.0, 180.0, False),
+    "elevation_m": ("Elevation", -1000.0, 10000.0, False),
+    "park_alt": ("Custom park altitude", 0.0, 90.0, False),
+    "park_az": ("Custom park azimuth", 0.0, 360.0, True),
+    "japyscope_min_duration_seconds": ("Minimum tracked duration", 0.0, 86400.0, False),
+}
+SETTINGS_FIELDS = (*SETTINGS_NUMBER_RANGES, "timezone", "park_mode")
+
+
+def validate_settings_form(form) -> tuple[dict[str, str], list[str]]:
+    """The submitted editable settings (fields left out of the form are not
+    touched) and one error message per invalid field."""
+    values = {key: form[key].strip() for key in SETTINGS_FIELDS if key in form}
+    errors = []
+    for key, (label, low, high, high_exclusive) in SETTINGS_NUMBER_RANGES.items():
+        if key not in values:
+            continue
+        try:
+            number = float(values[key])
+        except ValueError:
+            errors.append(f"{label} must be a number.")
+            continue
+        if not math.isfinite(number) or number < low or (number >= high if high_exclusive else number > high):
+            upper = f"below {high:g}" if high_exclusive else f"at most {high:g}"
+            errors.append(f"{label} must be at least {low:g} and {upper}.")
+    if "park_mode" in values and values["park_mode"] not in PARK_MODES:
+        errors.append(f"Park mode must be one of: {', '.join(PARK_MODES)}.")
+    if "timezone" in values:
+        try:
+            ZoneInfo(values["timezone"])
+        except (ZoneInfoNotFoundError, ValueError):
+            errors.append("Timezone must be an IANA name such as Europe/Madrid or UTC.")
+    return values, errors
 
 
 def indi_process_status() -> dict[str, bool]:
@@ -728,17 +770,20 @@ def create_app(
     @app.route("/settings", methods=["GET", "POST"])
     @auth_required
     def settings():
-        editable = (
-            "latitude", "longitude", "elevation_m", "timezone", "park_mode", "park_alt", "park_az",
-            "japyscope_min_duration_seconds",
-        )
         with db_session(app.config["DATABASE"]) as conn:
             repo = SettingsRepo(conn)
             if request.method == "POST":
-                for key in editable: repo.set(key, request.form.get(key, "").strip())
-                for name in HARDWARE_COMPONENTS:
-                    repo.set(f"hw_sim_{name}", "1" if request.form.get(f"hw_sim_{name}") == "1" else "0")
-                repo.set("joystick_enabled", "1" if request.form.get("joystick_enabled") == "1" else "0")
+                submitted, errors = validate_settings_form(request.form)
+                toggles = {f"hw_sim_{name}": "1" if request.form.get(f"hw_sim_{name}") == "1" else "0" for name in HARDWARE_COMPONENTS}
+                toggles["joystick_enabled"] = "1" if request.form.get("joystick_enabled") == "1" else "0"
+                if errors:
+                    # Nothing is saved; the form comes back with what was typed so it can be fixed.
+                    for message in errors:
+                        flash(message, "error")
+                    values = {**repo.all(), **submitted, **toggles}
+                    return render_template("settings.html", settings=values, hardware_components=HARDWARE_COMPONENTS), 400
+                for key, value in {**submitted, **toggles}.items():
+                    repo.set(key, value)
                 flash("Settings saved. Restart the controller for hardware changes to take effect.", "ok")
                 return redirect(url_for("settings"))
             values = repo.all()

@@ -765,3 +765,41 @@ def test_settings_page_exposes_japyscope_min_duration(tmp_path):
         follow_redirects=True,
     )
     assert 'value="120"' in response.get_data(as_text=True)
+
+
+_VALID_SETTINGS = {
+    "latitude": "38.17687", "longitude": "-5.46493", "elevation_m": "250", "timezone": "Europe/Madrid",
+    "park_mode": "custom", "park_alt": "45", "park_az": "180", "japyscope_min_duration_seconds": "85",
+}
+
+
+def test_settings_saves_a_valid_form(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    response = client.post("/settings", data={"csrf_token": csrf(client), **_VALID_SETTINGS})
+    assert response.status_code == 302
+    with db_session(db_path) as conn:
+        repo = SettingsRepo(conn)
+        assert repo.get("latitude") == "38.17687"
+        assert repo.get("timezone") == "Europe/Madrid"
+        assert repo.get("park_az") == "180"
+
+
+@pytest.mark.parametrize("field, value", [
+    ("latitude", "95"), ("latitude", "nan"), ("latitude", ""), ("longitude", "-181"), ("longitude", "inf"),
+    ("elevation_m", "nan"), ("park_alt", "500"), ("park_alt", "-1"), ("park_az", "360"), ("park_az", "nan"),
+    ("park_mode", "sideways"), ("timezone", "Mars/Olympus"), ("timezone", "../etc/passwd"),
+    ("japyscope_min_duration_seconds", "-5"), ("japyscope_min_duration_seconds", "abc"),
+])
+def test_settings_rejects_an_invalid_value_and_saves_nothing(tmp_path, field, value):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        before = SettingsRepo(conn).all()
+    form = {**_VALID_SETTINGS, field: value, "joystick_enabled": "1"}
+    response = client.post("/settings", data={"csrf_token": csrf(client), **form})
+    assert response.status_code == 400
+    page = response.get_data(as_text=True)
+    assert "Settings saved" not in page
+    assert f'value="{value}"' in page or field in ("park_mode",), "the typed value comes back for fixing"
+    with db_session(db_path) as conn:
+        after = SettingsRepo(conn).all()
+    assert after == before, "no field, not even the valid ones or the checkboxes, may be saved"

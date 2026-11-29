@@ -158,6 +158,25 @@ def test_boot_parked_sync_failure_does_not_mark_parked(monkeypatch):
     finally: conn.close(); os.unlink(path)
 
 
+def test_boot_parked_sync_refuses_an_invalid_stored_location(caplog):
+    # A bad site location would teach the driver a wrong sky position; the
+    # location itself must not reach the journal either.
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("latitude", "nan")
+        SettingsRepo(conn).set("longitude", "-5.46493")
+        synced = []
+        ui.indi.sync_alt_az = lambda *args: synced.append(args)
+        ui.start()
+        ui.handle(ENC_PUSH)
+        assert synced == []
+        assert ui.state.screen == "DEV_MESSAGE"
+        assert "Location invalid" in ui.state.dev_message
+        assert StateRepo(conn).get("parked") is None
+        assert "-5.46493" not in caplog.text
+    finally: conn.close(); os.unlink(path)
+
+
 def test_boot_not_parked_walks_a_real_star_sync_before_idle():
     ui, conn, path = make_ui()
     try:
@@ -1982,6 +2001,31 @@ def test_boot_sends_configured_location_and_time_to_driver():
     finally: conn.close(); os.unlink(path)
 
 
+def test_invalid_stored_location_is_never_sent_to_the_driver():
+    ui, conn, path = make_ui()
+    try:
+        for latitude, longitude in (("95", "0"), ("nan", "0"), ("10", "inf"), ("10", "-181")):
+            SettingsRepo(conn).set("latitude", latitude)
+            SettingsRepo(conn).set("longitude", longitude)
+            ui._sync_indi_location_and_time()
+            assert ui.indi.location is None, (latitude, longitude)
+    finally: conn.close(); os.unlink(path)
+
+
+def test_invalid_stored_custom_park_position_falls_back_to_default():
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("park_mode", "custom")
+        for alt, az in (("500", "180"), ("nan", "180"), ("45", "360"), ("-1", "10"), ("45", "inf")):
+            SettingsRepo(conn).set("park_alt", alt)
+            SettingsRepo(conn).set("park_az", az)
+            assert ui._park_alt_az() == (45.0, 180.0), (alt, az)
+        SettingsRepo(conn).set("park_alt", "30")
+        SettingsRepo(conn).set("park_az", "270")
+        assert ui._park_alt_az() == (30.0, 270.0)
+    finally: conn.close(); os.unlink(path)
+
+
 def test_boot_location_sync_failure_is_logged_not_raised(caplog):
     ui, conn, path = make_ui()
     try:
@@ -1989,7 +2033,18 @@ def test_boot_location_sync_failure_is_logged_not_raised(caplog):
         ui.indi.set_location = fail
         ui.indi_manager = object()
         ui._sync_indi_location_and_time()  # must not raise
-        assert any("INDI-002 setting location/time failed" in r.message for r in caplog.records)
+        assert any("INDI-002 setting location failed" in r.message for r in caplog.records)
+        assert ui.indi.time_set is True, "a failed location write must not skip the time"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_invalid_location_still_sends_time():
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("latitude", "nan")
+        ui._sync_indi_location_and_time()
+        assert ui.indi.location is None
+        assert ui.indi.time_set is True
     finally: conn.close(); os.unlink(path)
 
 
