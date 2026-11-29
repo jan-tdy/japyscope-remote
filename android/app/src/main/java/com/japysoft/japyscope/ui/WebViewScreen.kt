@@ -1,13 +1,26 @@
 package com.japysoft.japyscope.ui
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -148,6 +161,15 @@ private fun JapyWebView(
     onLoadError: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val pendingFileCallback = remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        pendingFileCallback.value?.onReceiveValue(
+            WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data),
+        )
+        pendingFileCallback.value = null
+    }
 
     AndroidView(
         modifier = Modifier.fillMaxSize(),
@@ -160,6 +182,35 @@ private fun JapyWebView(
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.userAgentString = "${settings.userAgentString} $WEBVIEW_USER_AGENT_SUFFIX"
+
+                // Without a WebChromeClient, WebView silently answers confirm() with false,
+                // so every `onsubmit="return confirm(...)"` form (shutdown, update...) never submits.
+                webChromeClient = object : WebChromeClient() {
+                    override fun onShowFileChooser(
+                        view: WebView,
+                        filePathCallback: ValueCallback<Array<Uri>>,
+                        fileChooserParams: FileChooserParams,
+                    ): Boolean {
+                        pendingFileCallback.value?.onReceiveValue(null)
+                        pendingFileCallback.value = filePathCallback
+                        // Not fileChooserParams.createIntent(): it uses accept="" verbatim as the
+                        // MIME type, and ".csv" is not one, so no picker would match.
+                        val intent = Intent(Intent.ACTION_GET_CONTENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("*/*")
+                        try {
+                            fileChooserLauncher.launch(intent)
+                        } catch (e: ActivityNotFoundException) {
+                            pendingFileCallback.value = null
+                            filePathCallback.onReceiveValue(null)
+                        }
+                        return true
+                    }
+                }
+
+                setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                    enqueueDownload(context, url, userAgent, contentDisposition, mimeType)
+                }
 
                 webViewClient = object : WebViewClient() {
                     // onPageFinished still fires after a failed main-frame load, so track
@@ -212,6 +263,37 @@ private fun JapyWebView(
             }
         },
     )
+}
+
+private fun enqueueDownload(
+    context: Context,
+    url: String,
+    userAgent: String,
+    contentDisposition: String?,
+    mimeType: String?,
+) {
+    val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+    val request = DownloadManager.Request(Uri.parse(url)).apply {
+        setMimeType(mimeType)
+        // The log bundle sits behind the Web UI login; DownloadManager has its own HTTP stack.
+        CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
+        addRequestHeader("User-Agent", userAgent)
+        setTitle(fileName)
+        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        // Public Downloads needs WRITE_EXTERNAL_STORAGE below API 29; the app-specific dir never does.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+        } else {
+            setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
+        }
+    }
+    val message = try {
+        context.getSystemService(DownloadManager::class.java).enqueue(request)
+        context.getString(R.string.webui_download_started, fileName)
+    } catch (e: Exception) {
+        context.getString(R.string.webui_download_failed, fileName)
+    }
+    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 }
 
 @Composable

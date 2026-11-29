@@ -12,7 +12,7 @@ from firmware.hal.input.keys import BKSP, ENC_DOWN, ENC_PUSH, ENC_UP, FN2, JOY_L
 from firmware.indi.client import MountStatus
 from firmware.ui import ControllerUI, SearchResult, SmartSearch
 from firmware.ui import controller as controller_module
-from firmware.ui.controller import MOUNT_RECONNECT_RETRY_SECONDS
+from firmware.ui.controller import INDI_STATUS_FAILURES_BEFORE_DISCONNECTED, MOUNT_RECONNECT_RETRY_SECONDS
 from shared import astro
 from shared.db import CatalogRepo, SettingsRepo, StateRepo, connect, init_db
 
@@ -403,6 +403,25 @@ def test_shutdown_actually_calls_power_control():
         assert calls == [True]
         assert ui.running is False
         assert ui.state.screen == "SHUTDOWN"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_failed_power_off_keeps_the_ui_running():
+    fd, path = tempfile.mkstemp(suffix=".db"); os.close(fd)
+    conn = connect(path); init_db(conn)
+
+    def failing_power_off():
+        raise subprocess.CalledProcessError(1, ["sudo", "systemctl", "poweroff"])
+
+    ui = ControllerUI(Display(), Input(), Indi(), conn, backlight=Backlight(), power_control=failing_power_off)
+    try:
+        ui.state.screen = "SYSTEM_CONFIRM"
+        ui.handle(ENC_PUSH)
+        assert ui.running is True
+        assert ui.state.screen == "DEV_MESSAGE"
+        assert "Power off failed" in ui.state.dev_message
+        ui.handle(ENC_PUSH)
+        assert ui.state.screen == "IDLE"
     finally: conn.close(); os.unlink(path)
 
 
@@ -1783,6 +1802,78 @@ def test_poll_mount_connection_does_nothing_before_first_status_read(monkeypatch
     finally: conn.close(); os.unlink(path)
 
 
+class _TrackingManager:
+    """IndiServerManager stand-in that reports a driver PID."""
+    driver_tracking = True
+
+    def __init__(self, pid):
+        self.restart_count = 1
+        self.observed_driver_pid = pid
+        self.pid_now = pid
+
+    def current_driver_pid(self):
+        return self.pid_now
+
+
+def test_poll_indi_restart_replays_setup_when_indiserver_restarts_its_driver(monkeypatch):
+    # indiserver restarts a crashed driver itself: restart_count stays put, but
+    # the new driver PID never got the mount setup and must get a replay.
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("mount_wifi_host", "192.168.4.1")
+        SettingsRepo(conn).set("mount_interface", "wifi")
+        calls = []
+        monkeypatch.setattr(
+            controller_module.subprocess, "run",
+            lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, stdout=""),
+        )
+        manager = _TrackingManager(100)
+        ui.indi_manager = manager
+        ui.start()
+        calls.clear()
+
+        ui._poll_indi_restart()
+        assert calls == [], "same driver as at setup -- nothing to replay"
+
+        manager.observed_driver_pid = manager.pid_now = 200
+        ui._poll_indi_restart()
+        assert calls, "a replaced driver must get the WiFi reconnect replayed"
+        assert ui._setup_driver_pid == 200
+
+        calls.clear()
+        ui._poll_indi_restart()
+        assert calls == [], "the replacement must only be replayed once"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_driver_replaced_during_boot_setup_is_replayed(monkeypatch):
+    # The PID is read before setup is sent: a driver replaced while setup was
+    # going out is treated as not set up, at worst costing one extra replay.
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("mount_wifi_host", "192.168.4.1")
+        SettingsRepo(conn).set("mount_interface", "wifi")
+        manager = _TrackingManager(100)
+
+        def crash_during_setup(cmd, **kw):
+            manager.observed_driver_pid = manager.pid_now = 200
+            return subprocess.CompletedProcess(cmd, 0, stdout="")
+
+        monkeypatch.setattr(controller_module.subprocess, "run", crash_during_setup)
+        ui.indi_manager = manager
+        ui.start()
+        assert ui._setup_driver_pid == 100
+
+        calls = []
+        monkeypatch.setattr(
+            controller_module.subprocess, "run",
+            lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, stdout=""),
+        )
+        ui._poll_indi_restart()
+        assert calls, "the driver that replaced the set-up one must get a replay"
+    finally: conn.close(); os.unlink(path)
+
+
 def test_start_baselines_indi_restart_count():
     ui, conn, path = make_ui()
     try:
@@ -2688,8 +2779,47 @@ def test_refresh_status_clears_indi_connected_once_status_read_fails():
         assert StateRepo(conn).get("indi_connected") == "true"
 
         ui.indi.get_status = lambda: None
+        for _ in range(INDI_STATUS_FAILURES_BEFORE_DISCONNECTED - 1):
+            ui._refresh_status()
+        assert StateRepo(conn).get("indi_connected") == "true", "a transient failed read must not flip it"
         ui._refresh_status()
         assert StateRepo(conn).get("indi_connected") == "false"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_refresh_status_success_resets_the_failure_count():
+    ui, conn, path = make_ui()
+    try:
+        status = MountStatus(
+            connected=True, ra="1:00:00", dec="+10:00:00", alt=45.0, az=90.0,
+            tracking=True, aligned=True, parked=False,
+        )
+        for _ in range(3):
+            ui.indi.get_status = lambda: None
+            for _ in range(INDI_STATUS_FAILURES_BEFORE_DISCONNECTED - 1):
+                ui._refresh_status()
+            ui.indi.get_status = lambda: status
+            ui._refresh_status()
+        assert StateRepo(conn).get("indi_connected") == "true"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_slow_status_reads_do_not_run_back_to_back():
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        reads = []
+
+        def slow_get_status():
+            reads.append(now[0])
+            now[0] += 2.5  # indi_getprop waiting out its property timeout
+            return None
+
+        ui.indi.get_status = slow_get_status
+        ui.tick()
+        ui.tick()
+        assert len(reads) == 1, "the next read must wait 2s after the slow one finished"
     finally: conn.close(); os.unlink(path)
 
 
@@ -2702,7 +2832,8 @@ def test_refresh_status_clears_indi_connected_on_connection_error():
             raise ConnectionError("indiserver unreachable")
 
         ui.indi.get_status = raising_get_status
-        ui._refresh_status()
+        for _ in range(INDI_STATUS_FAILURES_BEFORE_DISCONNECTED):
+            ui._refresh_status()
         assert StateRepo(conn).get("indi_connected") == "false"
     finally: conn.close(); os.unlink(path)
 
