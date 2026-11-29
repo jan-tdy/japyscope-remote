@@ -240,6 +240,22 @@ def test_full_refresh_reloads_full_lut_and_border_after_a_partial_one(monkeypatc
     assert border_index < commands.index(_CMD_WRITE_RAM_BW)
 
 
+def test_lut_loads_never_warn_about_a_fast_busy_clear(monkeypatch, caplog):
+    # Loading a LUT is plain register writes with no MASTER_ACTIVATION, so BUSY
+    # never rises: an instant clear there is correct, not a wiring fault.
+    display, _, _ = _wired_display()
+    monkeypatch.setattr(display, "_ensure_hardware", lambda: None)
+    display._init_controller()
+    caplog.set_level("WARNING", logger="firmware.hal.display.epaper")
+
+    display.draw_bitmap(render(PROFILE_2_13, ["x"]), partial=True)
+    display._spi_write_frame(render(PROFILE_2_13, ["y"]))  # reloads the full LUT
+
+    fast = [r.getMessage() for r in caplog.records if "suspiciously fast" in r.getMessage()]
+    assert not [m for m in fast if "LUT" in m]
+    assert any("refresh" in m for m in fast), "activated refreshes must still flag an instant clear"
+
+
 def test_full_refresh_does_not_reload_lut_when_already_full():
     # The common case (no partial refresh happened since init, or since
     # the last full refresh) shouldn't pay the reload cost every time.
