@@ -1954,7 +1954,18 @@ def test_boot_location_sync_failure_is_logged_not_raised(caplog):
         ui.indi.set_location = fail
         ui.indi_manager = object()
         ui._sync_indi_location_and_time()  # must not raise
-        assert any("INDI-002 setting location/time failed" in r.message for r in caplog.records)
+        assert any("INDI-002 setting location failed" in r.message for r in caplog.records)
+        assert ui.indi.time_set is True, "a failed location write must not skip the time"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_invalid_location_still_sends_time():
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("latitude", "nan")
+        ui._sync_indi_location_and_time()
+        assert ui.indi.location is None
+        assert ui.indi.time_set is True
     finally: conn.close(); os.unlink(path)
 
 

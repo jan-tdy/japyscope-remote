@@ -2156,13 +2156,16 @@ class ControllerUI:
         if location is None:
             # The site location itself stays out of the journal (it is personal data).
             logger.error("INDI-002 not sending location: stored latitude/longitude are invalid")
-            return
-        latitude, longitude = location
+        else:
+            try:
+                self.indi.set_location(*location)
+            except (NotImplementedError, ConnectionError) as exc:
+                logger.error("INDI-002 setting location failed: %s", exc)
+        # Time doesn't depend on the site; the driver needs it either way.
         try:
-            self.indi.set_location(latitude, longitude)
             self.indi.set_time()
         except (NotImplementedError, ConnectionError) as exc:
-            logger.error("INDI-002 setting location/time failed: %s", exc)
+            logger.error("INDI-002 setting time failed: %s", exc)
 
     def _valid_location(self) -> Optional[tuple[float, float]]:
         """Stored (latitude, longitude), or None unless both are finite and in range."""
