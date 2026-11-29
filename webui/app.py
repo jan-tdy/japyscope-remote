@@ -365,6 +365,11 @@ def create_app(
         SECRET_KEY=os.environ.get("JAPYSCOPE_SECRET_KEY") or secrets.token_hex(32),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
+        # release.yml packs the signed Android app into the release tree next to webui/.
+        ANDROID_APP_DIR=os.environ.get(
+            "JAPYSCOPE_ANDROID_APP_DIR",
+            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "android-app"),
+        ),
     )
     attempts: dict[str, dict[str, float]] = {}
     attempts_lock = threading.Lock()
@@ -440,6 +445,21 @@ def create_app(
         with db_session(app.config["DATABASE"]) as conn:
             conn.execute("SELECT 1").fetchone()
         return jsonify(status="ok")
+
+    # Unauthenticated: the Android app checks for its own update before anyone logs in.
+    @app.route("/app/version.json")
+    def android_app_version():
+        response = send_from_directory(app.config["ANDROID_APP_DIR"], "version.json", mimetype="application/json")
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    @app.route("/app/latest.apk")
+    def android_app_apk():
+        return send_from_directory(
+            app.config["ANDROID_APP_DIR"], "japyscope.apk",
+            mimetype="application/vnd.android.package-archive",
+            as_attachment=True, download_name="japyscope.apk",
+        )
 
     @app.route("/sw.js")
     def service_worker():

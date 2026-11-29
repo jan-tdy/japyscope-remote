@@ -133,6 +133,8 @@ fun WebViewScreen(
             }
         }
     }
+
+    AppUpdatePrompt(device)
 }
 
 @SuppressLint("SetJavaScriptEnabled")
