@@ -1,0 +1,90 @@
+package com.japysoft.japyscope.data.api
+
+import org.json.JSONObject
+
+/** Typed wrapper around [ApiClient]'s raw JSON calls -- one instance per connected device,
+ * sharing that device's [ApiClient] (and so its login session). */
+class JapyRepository(private val api: ApiClient) {
+
+    /** For downloads that bypass this class's own HTTP client (DownloadManager), which need the
+     * session cookie attached by hand -- see [ApiClient.cookieHeader]. */
+    val baseUrl: String get() = api.baseUrl
+    fun cookieHeader(): String? = api.cookieHeader()
+
+    suspend fun login(code: String): ApiResult<Unit> = api.login(code)
+    suspend fun logout(): ApiResult<Unit> = api.logout()
+    suspend fun isAuthenticated(): Boolean = api.isAuthenticated()
+
+    suspend fun fetchStatus(): ApiResult<MountStatus> = api.get("/api/v1/status").map(MountStatus::fromJson)
+
+    suspend fun setLiveView(start: Boolean): ApiResult<MountStatus> =
+        api.postJson("/api/v1/status", JSONObject().put("action", if (start) "start" else "stop"))
+            .map(MountStatus::fromJson)
+
+    suspend fun fetchCatalogs(): ApiResult<List<Catalog>> =
+        api.get("/api/v1/catalog").map { json ->
+            val array = json.optJSONArrayOrEmpty("catalogs")
+            buildList { for (i in 0 until array.length()) add(Catalog.fromJson(array.getJSONObject(i))) }
+        }
+
+    suspend fun createCatalog(name: String): ApiResult<Catalog> =
+        api.postJson("/api/v1/catalog", JSONObject().put("name", name)).map(Catalog::fromJson)
+
+    suspend fun renameCatalog(catalogId: Int, name: String): ApiResult<Unit> =
+        api.postJson("/api/v1/catalog/$catalogId/rename", JSONObject().put("name", name)).map { }
+
+    suspend fun deleteCatalog(catalogId: Int): ApiResult<Unit> =
+        api.postEmpty("/api/v1/catalog/$catalogId/delete").map { }
+
+    suspend fun addItem(
+        catalogId: Int, name: String, ra: String, dec: String, type: String, note: String,
+    ): ApiResult<CatalogItem> = api.postJson(
+        "/api/v1/catalog/$catalogId/items",
+        JSONObject().put("name", name).put("ra", ra).put("dec", dec).put("type", type).put("note", note),
+    ).map(CatalogItem::fromJson)
+
+    suspend fun editItem(
+        itemId: Int, name: String, ra: String, dec: String, type: String, note: String,
+    ): ApiResult<CatalogItem> = api.postJson(
+        "/api/v1/catalog/items/$itemId/edit",
+        JSONObject().put("name", name).put("ra", ra).put("dec", dec).put("type", type).put("note", note),
+    ).map(CatalogItem::fromJson)
+
+    suspend fun deleteItem(itemId: Int): ApiResult<Unit> =
+        api.postEmpty("/api/v1/catalog/items/$itemId/delete").map { }
+
+    suspend fun importCsv(catalogId: Int, fileName: String, bytes: ByteArray): ApiResult<Int> =
+        api.postMultipartFile("/api/v1/catalog/$catalogId/import", "file", fileName, bytes)
+            .map { it.optInt("imported", 0) }
+
+    suspend fun fetchConnectors(): ApiResult<VisualAstroState> =
+        api.get("/api/v1/connectors").map(VisualAstroState::fromJson)
+
+    suspend fun startVisualAstroPairing(): ApiResult<Pair<String, Int>> =
+        api.postEmpty("/api/v1/connectors/visual-astro/start")
+            .map { it.getString("code") to it.optInt("remaining", 0) }
+
+    suspend fun pollVisualAstroPairing(): ApiResult<String> =
+        api.postEmpty("/api/v1/connectors/visual-astro/poll").map { it.getString("status") }
+
+    suspend fun disconnectVisualAstro(): ApiResult<Unit> =
+        api.postEmpty("/api/v1/connectors/visual-astro/disconnect").map { }
+
+    suspend fun fetchSettings(): ApiResult<AppSettings> = api.get("/api/v1/settings").map(AppSettings::fromJson)
+
+    /** On validation failure [ApiClient] joins the device's one-message-per-field report into
+     * [ApiResult.Failure.message]. */
+    suspend fun saveSettings(settings: AppSettings): ApiResult<Unit> =
+        api.postJson("/api/v1/settings", settings.toJsonPayload()).map { }
+
+    suspend fun fetchSystem(): ApiResult<SystemState> = api.get("/api/v1/system").map(SystemState::fromJson)
+
+    suspend fun runSystemAction(action: String, params: Map<String, String> = emptyMap()): ApiResult<String> {
+        val payload = JSONObject().put("action", action)
+        for ((key, value) in params) payload.put(key, value)
+        return api.postJson("/api/v1/system", payload).map { it.optString("message", "Done.") }
+    }
+
+    suspend fun fetchDiagnostics(unit: String, lines: Int): ApiResult<Diagnostics> =
+        api.get("/api/v1/diagnostics?unit=$unit&lines=$lines").map(Diagnostics::fromJson)
+}

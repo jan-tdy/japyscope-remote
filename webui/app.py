@@ -367,6 +367,65 @@ SETTINGS_NUMBER_RANGES = {
     "japyscope_min_duration_seconds": ("Minimum tracked duration", 0.0, 86400.0, False),
 }
 SETTINGS_FIELDS = (*SETTINGS_NUMBER_RANGES, "timezone", "park_mode")
+TOGGLE_FIELDS = tuple(f"hw_sim_{name}" for name in HARDWARE_COMPONENTS) + ("joystick_enabled",)
+
+
+def _public_settings(repo: SettingsRepo) -> dict[str, str]:
+    """The JSON API's view of `settings` -- the same fields settings.html
+    actually renders (SETTINGS_FIELDS + TOGGLE_FIELDS), never the full
+    `repo.all()`, which also holds secrets (sudo_password's hash,
+    visual_astro_device_token, ...) that only belong on the server."""
+    return {key: repo.get(key, "") for key in (*SETTINGS_FIELDS, *TOGGLE_FIELDS)}
+
+# Commands system() (and the JSON API's equivalent) may queue. Keyed by the
+# same "action" value the Web UI's System page forms and the Android app's
+# JSON API both submit.
+SYSTEM_COMMANDS = {
+    # The controller's IndiServerManager watchdog respawns indiserver
+    # (and its driver) a few seconds after it dies.
+    "restart-indi": ["pkill", "-x", "indiserver"],
+    "restart-controller": ["sudo", "systemctl", "restart", "japyscope-app.service"],
+    "wifi-setup": ["sudo", "/usr/local/sbin/japyscope-wifi-ap", "--force"],
+    "update-now": ["sudo", "systemctl", "start", "japyscope-update.service"],
+    "reboot": ["sudo", "systemctl", "reboot"],
+    "poweroff": ["sudo", "systemctl", "poweroff"],
+}
+
+# Header the Android app (android/) sends on every mutating JSON API request.
+# Standing in for the HTML pages' csrf_token field, which a JSON caller has no
+# session-backed form to carry: a cross-site page can submit a form without
+# JavaScript, but can't attach a custom header to it, so this still rules out
+# a browser blindly replaying the app's session cookie into these routes.
+ANDROID_API_HEADER = "X-Japyscope-App"
+ANDROID_API_HEADER_VALUE = "android"
+
+
+def _parse_catalog_csv(upload) -> list[tuple[str, str, str, str, str]]:
+    """Parses an uploaded catalog CSV into (name, ra, dec, type, note) rows,
+    raising ValueError with a user-facing message on any problem. Used by
+    both the Web UI's catalog_import() and the JSON API's equivalent."""
+    if upload is None:
+        raise ValueError("Choose a CSV file")
+    try:
+        decoded = upload.read().decode("utf-8-sig", errors="strict")
+        rows = list(csv.reader(io.StringIO(decoded, newline=""), strict=True))
+    except (UnicodeDecodeError, csv.Error):
+        raise ValueError("The upload must be valid UTF-8 CSV")
+    items: list[tuple[str, str, str, str, str]] = []
+    for number, row in enumerate(rows, start=1):
+        if number == 1 and row and row[0].strip().casefold() == "name":
+            continue
+        if not row or all(not value.strip() for value in row):
+            continue
+        if len(row) > 5:
+            raise ValueError(f"CSV row {number} has more than five columns")
+        values = [value.strip() for value in row] + [""] * (5 - len(row))
+        if not values[0] or len(values[0]) > 120:
+            raise ValueError(f"CSV row {number} has an invalid object name")
+        if any(len(value) > 1000 for value in values[1:]):
+            raise ValueError(f"CSV row {number} contains an overlong field")
+        items.append((values[0], values[1], values[2], values[3], values[4]))
+    return items
 
 
 def validate_settings_form(form) -> tuple[dict[str, str], list[str]]:
@@ -445,11 +504,46 @@ def create_app(
     def verify_csrf():
         if request.method != "POST":
             return None
+        if request.path.startswith("/api/v1/"):
+            # JSON requests have no session-backed form to carry csrf_token
+            # in; the Android app's custom header stands in for it instead
+            # (see ANDROID_API_HEADER's docstring above).
+            if request.headers.get(ANDROID_API_HEADER) != ANDROID_API_HEADER_VALUE:
+                abort(400, "Missing app header")
+            return None
         supplied = request.form.get("csrf_token", "")
         expected = session.get("csrf_token", "")
         if not supplied or not expected or not secrets.compare_digest(supplied, expected):
             abort(400, "Invalid CSRF token")
         return None
+
+    def consume_access_code(code: str, address: str) -> tuple[bool, Optional[str], int]:
+        """Validates+consumes a login code under the per-address lockout
+        shared by the HTML login page and the JSON API. Returns
+        (ok, error_message, http_status); error_message is None on success."""
+        now = time.monotonic()
+        with attempts_lock:
+            for stale_address, stale_record in list(attempts.items()):
+                if now - stale_record.get("last_attempt", now) > 600:
+                    del attempts[stale_address]
+            record = attempts.setdefault(address, {"count": 0, "until": 0, "last_attempt": now})
+            record["last_attempt"] = now
+            if record["until"] > now:
+                return False, f"Locked out. Try again in {int(record['until'] - now) + 1}s.", 429
+        with db_session(app.config["DATABASE"]) as conn:
+            codes = AccessCodeRepo(conn)
+            codes.purge_expired()
+            valid = bool(code) and codes.consume(code)
+        with attempts_lock:
+            record = attempts[address]
+            if not valid:
+                record["count"] += 1
+                if record["count"] >= MAX_LOGIN_ATTEMPTS:
+                    record.update(count=0, until=now + LOCKOUT_SECONDS)
+                    return False, "5 wrong attempts — locked out for 30 seconds.", 429
+                return False, f"Wrong or expired code ({record['count']}/5 attempts).", 401
+            record.update(count=0, until=0, last_attempt=now)
+        return True, None, 200
 
     @app.context_processor
     def common_template_values():
@@ -468,32 +562,11 @@ def create_app(
         if request.method == "GET":
             return render_template("login.html")
         address = request.remote_addr or "unknown"
-        now = time.monotonic()
-        with attempts_lock:
-            for stale_address, stale_record in list(attempts.items()):
-                if now - stale_record.get("last_attempt", now) > 600:
-                    del attempts[stale_address]
-            record = attempts.setdefault(address, {"count": 0, "until": 0, "last_attempt": now})
-            record["last_attempt"] = now
-            if record["until"] > now:
-                flash(f"Locked out. Try again in {int(record['until'] - now) + 1}s.", "error")
-                return render_template("login.html"), 429
         code = request.form.get("code", "").strip()
-        with db_session(app.config["DATABASE"]) as conn:
-            codes = AccessCodeRepo(conn)
-            codes.purge_expired()
-            valid = bool(code) and codes.consume(code)
-        with attempts_lock:
-            record = attempts[address]
-            if not valid:
-                record["count"] += 1
-                if record["count"] >= MAX_LOGIN_ATTEMPTS:
-                    record.update(count=0, until=now + LOCKOUT_SECONDS)
-                    flash("5 wrong attempts — locked out for 30 seconds.", "error")
-                    return render_template("login.html"), 429
-                flash(f"Wrong or expired code ({int(record['count'])}/5 attempts).", "error")
-                return render_template("login.html"), 401
-            record.update(count=0, until=0, last_attempt=now)
+        ok, message, status = consume_access_code(code, address)
+        if not ok:
+            flash(message, "error")
+            return render_template("login.html"), status
         session.clear()
         session["authenticated"] = True
         session["csrf_token"] = secrets.token_urlsafe(24)
@@ -667,27 +740,10 @@ def create_app(
     @app.route("/catalog/<int:catalog_id>/import", methods=["POST"])
     @auth_required
     def catalog_import(catalog_id: int):
-        upload = request.files.get("file")
-        if upload is None: abort(400, "Choose a CSV file")
         try:
-            decoded = upload.read().decode("utf-8-sig", errors="strict")
-            rows = list(csv.reader(io.StringIO(decoded, newline=""), strict=True))
-        except (UnicodeDecodeError, csv.Error):
-            abort(400, "The upload must be valid UTF-8 CSV")
-        items: list[tuple[str, str, str, str, str]] = []
-        for number, row in enumerate(rows, start=1):
-            if number == 1 and row and row[0].strip().casefold() == "name":
-                continue
-            if not row or all(not value.strip() for value in row):
-                continue
-            if len(row) > 5:
-                abort(400, f"CSV row {number} has more than five columns")
-            values = [value.strip() for value in row] + [""] * (5 - len(row))
-            if not values[0] or len(values[0]) > 120:
-                abort(400, f"CSV row {number} has an invalid object name")
-            if any(len(value) > 1000 for value in values[1:]):
-                abort(400, f"CSV row {number} contains an overlong field")
-            items.append((values[0], values[1], values[2], values[3], values[4]))
+            items = _parse_catalog_csv(request.files.get("file"))
+        except ValueError as exc:
+            abort(400, str(exc))
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if repo.get_catalog(catalog_id) is None: abort(404)
@@ -852,16 +908,7 @@ def create_app(
     @app.route("/system", methods=["GET", "POST"])
     @auth_required
     def system():
-        commands = {
-            # The controller's IndiServerManager watchdog respawns indiserver
-            # (and its driver) a few seconds after it dies.
-            "restart-indi": ["pkill", "-x", "indiserver"],
-            "restart-controller": ["sudo", "systemctl", "restart", "japyscope-app.service"],
-            "wifi-setup": ["sudo", "/usr/local/sbin/japyscope-wifi-ap", "--force"],
-            "update-now": ["sudo", "systemctl", "start", "japyscope-update.service"],
-            "reboot": ["sudo", "systemctl", "reboot"],
-            "poweroff": ["sudo", "systemctl", "poweroff"],
-        }
+        commands = SYSTEM_COMMANDS
         with db_session(app.config["DATABASE"]) as conn:
             repo = SettingsRepo(conn)
             if request.method == "POST":
@@ -918,6 +965,317 @@ def create_app(
             secondary_ssid=secondary_ssid,
             active_slot=active_slot,
             mount_wifi_host=mount_wifi_host,
+        )
+
+    # ------------------------------------------------------------------
+    # JSON API for the native Android app (android/). Same session-cookie
+    # auth and database as the pages above; see ANDROID_API_HEADER for why
+    # these skip the form csrf_token check instead of requiring one.
+    # ------------------------------------------------------------------
+
+    @app.route("/api/v1/session")
+    def api_session():
+        return jsonify(authenticated=bool(session.get("authenticated")))
+
+    @app.route("/api/v1/login", methods=["POST"])
+    def api_login():
+        payload = request.get_json(silent=True) or {}
+        code = str(payload.get("code", "")).strip()
+        ok, message, status = consume_access_code(code, request.remote_addr or "unknown")
+        if not ok:
+            return jsonify(error=message), status
+        session.clear()
+        session["authenticated"] = True
+        return jsonify(ok=True)
+
+    @app.route("/api/v1/logout", methods=["POST"])
+    @auth_required
+    def api_logout():
+        session.clear()
+        return jsonify(ok=True)
+
+    @app.route("/api/v1/status", methods=["GET", "POST"])
+    @auth_required
+    def api_status():
+        if request.method == "POST":
+            payload = request.get_json(silent=True) or {}
+            session["live_position"] = payload.get("action") == "start"
+        with db_session(app.config["DATABASE"]) as conn:
+            state = StateRepo(conn).all()
+        return jsonify(
+            state=state,
+            indi=indi_process_status(),
+            live=session.get("live_position", False),
+            telemetry=get_system_telemetry(),
+        )
+
+    def _serialize_catalog(conn, row) -> dict:
+        repo = CatalogRepo(conn)
+        return {**dict(row), "items": [dict(item) for item in repo.list_items(row["id"])]}
+
+    @app.route("/api/v1/catalog", methods=["GET", "POST"])
+    @auth_required
+    def api_catalog():
+        with db_session(app.config["DATABASE"]) as conn:
+            repo = CatalogRepo(conn)
+            if request.method == "POST":
+                payload = request.get_json(silent=True) or {}
+                name = str(payload.get("name", "")).strip()
+                if not name or len(name) > 80:
+                    return jsonify(error="Catalog name is required and must be at most 80 characters"), 400
+                try:
+                    catalog_id = repo.create_catalog(name)
+                except sqlite3.IntegrityError:
+                    return jsonify(error="A catalog with that name already exists."), 409
+                return jsonify(_serialize_catalog(conn, repo.get_catalog(catalog_id)))
+            catalogs = [_serialize_catalog(conn, row) for row in repo.list_catalogs()]
+        return jsonify(catalogs=catalogs)
+
+    @app.route("/api/v1/catalog/<int:catalog_id>/rename", methods=["POST"])
+    @auth_required
+    def api_catalog_rename(catalog_id: int):
+        payload = request.get_json(silent=True) or {}
+        name = str(payload.get("name", "")).strip()
+        if not name or len(name) > 80:
+            return jsonify(error="Catalog name is required and must be at most 80 characters"), 400
+        with db_session(app.config["DATABASE"]) as conn:
+            repo = CatalogRepo(conn)
+            if repo.get_catalog(catalog_id) is None:
+                return jsonify(error="Catalog not found"), 404
+            try:
+                repo.rename_catalog(catalog_id, name)
+            except sqlite3.IntegrityError:
+                return jsonify(error="A catalog with that name already exists."), 409
+        return jsonify(ok=True)
+
+    @app.route("/api/v1/catalog/<int:catalog_id>/delete", methods=["POST"])
+    @auth_required
+    def api_catalog_delete(catalog_id: int):
+        with db_session(app.config["DATABASE"]) as conn:
+            repo = CatalogRepo(conn)
+            if repo.get_catalog(catalog_id) is None:
+                return jsonify(error="Catalog not found"), 404
+            repo.delete_catalog(catalog_id)
+        return jsonify(ok=True)
+
+    @app.route("/api/v1/catalog/<int:catalog_id>/items", methods=["POST"])
+    @auth_required
+    def api_item_add(catalog_id: int):
+        payload = request.get_json(silent=True) or {}
+        name = str(payload.get("name", "")).strip()
+        if not name or len(name) > 120:
+            return jsonify(error="Object name is required and must be at most 120 characters"), 400
+        with db_session(app.config["DATABASE"]) as conn:
+            repo = CatalogRepo(conn)
+            if repo.get_catalog(catalog_id) is None:
+                return jsonify(error="Catalog not found"), 404
+            item_id = repo.add_item(
+                catalog_id, name,
+                str(payload.get("ra", "")).strip(), str(payload.get("dec", "")).strip(),
+                str(payload.get("type", "")).strip(), str(payload.get("note", "")).strip(),
+            )
+            item = repo.get_item(item_id)
+        return jsonify(dict(item))
+
+    @app.route("/api/v1/catalog/items/<int:item_id>/edit", methods=["POST"])
+    @auth_required
+    def api_item_edit(item_id: int):
+        payload = request.get_json(silent=True) or {}
+        name = str(payload.get("name", "")).strip()
+        if not name or len(name) > 120:
+            return jsonify(error="Object name is required and must be at most 120 characters"), 400
+        with db_session(app.config["DATABASE"]) as conn:
+            repo = CatalogRepo(conn)
+            if repo.get_item(item_id) is None:
+                return jsonify(error="Object not found"), 404
+            repo.update_item(
+                item_id, name,
+                str(payload.get("ra", "")).strip(), str(payload.get("dec", "")).strip(),
+                str(payload.get("type", "")).strip(), str(payload.get("note", "")).strip(),
+            )
+            item = repo.get_item(item_id)
+        return jsonify(dict(item))
+
+    @app.route("/api/v1/catalog/items/<int:item_id>/delete", methods=["POST"])
+    @auth_required
+    def api_item_delete(item_id: int):
+        with db_session(app.config["DATABASE"]) as conn:
+            repo = CatalogRepo(conn)
+            if repo.get_item(item_id) is None:
+                return jsonify(error="Object not found"), 404
+            repo.delete_item(item_id)
+        return jsonify(ok=True)
+
+    @app.route("/api/v1/catalog/<int:catalog_id>/import", methods=["POST"])
+    @auth_required
+    def api_catalog_import(catalog_id: int):
+        try:
+            items = _parse_catalog_csv(request.files.get("file"))
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        with db_session(app.config["DATABASE"]) as conn:
+            repo = CatalogRepo(conn)
+            if repo.get_catalog(catalog_id) is None:
+                return jsonify(error="Catalog not found"), 404
+            repo.add_items(catalog_id, items)
+        return jsonify(ok=True, imported=len(items))
+
+    @app.route("/api/v1/connectors")
+    @auth_required
+    def api_connectors():
+        with db_session(app.config["DATABASE"]) as conn:
+            settings = SettingsRepo(conn)
+            linked = bool(settings.get("visual_astro_device_token"))
+            auth_failed = linked and settings.get(VISUAL_ASTRO_AUTH_FAILED_SETTING) == "1"
+            pairing = TelescopePairingRepo(conn).current()
+        remaining = max(0, int(pairing["expires_at"] - time.time())) if pairing is not None else 0
+        return jsonify(visual_astro={
+            "linked": linked,
+            "auth_failed": auth_failed,
+            "code": pairing["code"] if pairing is not None else None,
+            "remaining": remaining,
+        })
+
+    @app.route("/api/v1/connectors/visual-astro/start", methods=["POST"])
+    @auth_required
+    def api_visual_astro_pair_start():
+        with db_session(app.config["DATABASE"]) as conn:
+            settings = SettingsRepo(conn)
+            result = _visual_astro_client(settings).pair_init()
+            if result is None:
+                return jsonify(error="Could not reach Visual Astro — check the network and try again."), 502
+            TelescopePairingRepo(conn).start(result.pairing_id, result.code, VISUAL_ASTRO_PAIRING_TTL_SECONDS)
+        return jsonify(code=result.code, remaining=VISUAL_ASTRO_PAIRING_TTL_SECONDS)
+
+    @app.route("/api/v1/connectors/visual-astro/poll", methods=["POST"])
+    @auth_required
+    def api_visual_astro_pair_poll():
+        with db_session(app.config["DATABASE"]) as conn:
+            pairing_repo = TelescopePairingRepo(conn)
+            pairing = pairing_repo.current()
+            if pairing is None:
+                return jsonify(status="expired")
+            settings = SettingsRepo(conn)
+            result = _visual_astro_client(settings).pair_fetch(pairing["pairing_id"])
+            if result.status == "claimed" and result.device_token:
+                settings.set("visual_astro_device_token", result.device_token)
+                settings.set("visual_astro_linked_at", str(time.time()))
+                settings.set(VISUAL_ASTRO_AUTH_FAILED_SETTING, "")
+                pairing_repo.clear()
+                return jsonify(status="claimed")
+            if result.status == "expired":
+                pairing_repo.clear()
+                return jsonify(status="expired")
+        return jsonify(status="pending")
+
+    @app.route("/api/v1/connectors/visual-astro/disconnect", methods=["POST"])
+    @auth_required
+    def api_visual_astro_disconnect():
+        with db_session(app.config["DATABASE"]) as conn:
+            settings = SettingsRepo(conn)
+            token = settings.get("visual_astro_device_token")
+            if token:
+                _visual_astro_client(settings).revoke(token)
+            settings.set("visual_astro_device_token", "")
+            settings.set("visual_astro_linked_at", "")
+            settings.set(VISUAL_ASTRO_AUTH_FAILED_SETTING, "")
+        return jsonify(ok=True)
+
+    @app.route("/api/v1/settings", methods=["GET", "POST"])
+    @auth_required
+    def api_settings():
+        with db_session(app.config["DATABASE"]) as conn:
+            repo = SettingsRepo(conn)
+            if request.method == "POST":
+                payload = request.get_json(silent=True) or {}
+                values_in: dict[str, str] = {}
+                for key in SETTINGS_FIELDS:
+                    if key in payload:
+                        values_in[key] = str(payload[key])
+                for key in TOGGLE_FIELDS:
+                    if key in payload:
+                        values_in[key] = "1" if payload[key] in (True, "1", 1) else "0"
+                submitted, errors = validate_settings_form(values_in)
+                if errors:
+                    return jsonify(errors=errors), 400
+                toggles = {key: values_in.get(key, "0") for key in TOGGLE_FIELDS}
+                for key, value in {**submitted, **toggles}.items():
+                    repo.set(key, value)
+            return jsonify(settings=_public_settings(repo), hardware_components=list(HARDWARE_COMPONENTS))
+
+    @app.route("/api/v1/system", methods=["GET", "POST"])
+    @auth_required
+    def api_system():
+        with db_session(app.config["DATABASE"]) as conn:
+            repo = SettingsRepo(conn)
+            if request.method == "POST":
+                payload = request.get_json(silent=True) or {}
+                action = str(payload.get("action", ""))
+                if action == "configure-wifi-secondary":
+                    ssid = str(payload.get("ssid", "")).strip()
+                    password = str(payload.get("password", ""))
+                    if not ssid or len(ssid.encode("utf-8")) > 32 or len(password) < 8:
+                        return jsonify(error="Enter an SSID (up to 32 bytes) and a password of at least 8 characters."), 400
+                    try:
+                        wifi_configurator(ssid, password, "secondary")
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        logger.error("WIFI-001 secondary Wi-Fi configuration failed: %s", exc)
+                        return jsonify(error="Wi-Fi configuration failed; check Diagnostics."), 502
+                    repo.set("wifi_ssid_secondary", ssid)
+                    return jsonify(ok=True, message=f"Secondary network saved as {ssid}.")
+                if action == "configure-mount-wifi":
+                    host = str(payload.get("mount_wifi_host", "")).strip()
+                    try:
+                        ipaddress.ip_address(host)
+                    except ValueError:
+                        return jsonify(error="Enter a valid IPv4/IPv6 address."), 400
+                    repo.set("mount_wifi_host", host)
+                    return jsonify(ok=True, message=f"Mount WiFi IP saved as {host}.")
+                if action in SYSTEM_COMMANDS:
+                    try:
+                        action_runner(SYSTEM_COMMANDS[action])
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        logger.error("SYS-991 system action %s failed: %s", action, exc)
+                        return jsonify(error=f"System action failed: {action}. Check Diagnostics."), 502
+                    return jsonify(ok=True, message=f"System action queued: {action}.")
+                return jsonify(error="Unknown action"), 400
+            return jsonify(
+                primary_ssid=repo.get("wifi_ssid", ""),
+                secondary_ssid=repo.get("wifi_ssid_secondary", ""),
+                active_slot=repo.get("wifi_active_slot", "primary"),
+                mount_wifi_host=repo.get("mount_wifi_host", ""),
+            )
+
+    @app.route("/api/v1/diagnostics")
+    @auth_required
+    def api_diagnostics():
+        unit_arg = request.args.get("unit", "all").strip().lower()
+        lines_arg = request.args.get("lines", "100").strip()
+        try:
+            lines = max(10, min(1000, int(lines_arg)))
+        except ValueError:
+            lines = 100
+        unit_mapping = {
+            "all": ["japyscope-app", "japyscope-webui", "japyscope-wifi-ap", "japyscope-splash", "japyscope-update"],
+            "app": ["japyscope-app"],
+            "webui": ["japyscope-webui"],
+            "wifi": ["japyscope-wifi-ap"],
+            "splash": ["japyscope-splash"],
+            "update": ["japyscope-update"],
+        }
+        active_units = unit_mapping.get(unit_arg, unit_mapping["all"])
+        log_text, failure_detail = collect_journal(active_units, lines)
+        if not log_text:
+            header = f"-- No log entries found for {' + '.join(active_units)} (last {lines} lines) --"
+            log_text = f"{header}\nLog retrieval failed: {failure_detail}" if failure_detail else \
+                f"{header}\nThe selected services may not have generated journal entries yet."
+        version = current_version() or "dev"
+        return jsonify(
+            entries=list(reversed(parse_journal_entries(log_text))),
+            selected_unit=unit_arg,
+            selected_lines=lines,
+            mailto_url=build_mailto(version, log_text),
+            issue_url=build_issue_url(version),
         )
 
     if os.environ.get("JAPYSCOPE_DEV_MODE") == "1":
