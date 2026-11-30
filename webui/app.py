@@ -369,6 +369,14 @@ SETTINGS_NUMBER_RANGES = {
 SETTINGS_FIELDS = (*SETTINGS_NUMBER_RANGES, "timezone", "park_mode")
 TOGGLE_FIELDS = tuple(f"hw_sim_{name}" for name in HARDWARE_COMPONENTS) + ("joystick_enabled",)
 
+
+def _public_settings(repo: SettingsRepo) -> dict[str, str]:
+    """The JSON API's view of `settings` -- the same fields settings.html
+    actually renders (SETTINGS_FIELDS + TOGGLE_FIELDS), never the full
+    `repo.all()`, which also holds secrets (sudo_password's hash,
+    visual_astro_device_token, ...) that only belong on the server."""
+    return {key: repo.get(key, "") for key in (*SETTINGS_FIELDS, *TOGGLE_FIELDS)}
+
 # Commands system() (and the JSON API's equivalent) may queue. Keyed by the
 # same "action" value the Web UI's System page forms and the Android app's
 # JSON API both submit.
@@ -1193,7 +1201,7 @@ def create_app(
                 toggles = {key: values_in.get(key, "0") for key in TOGGLE_FIELDS}
                 for key, value in {**submitted, **toggles}.items():
                     repo.set(key, value)
-            return jsonify(settings=repo.all(), hardware_components=list(HARDWARE_COMPONENTS))
+            return jsonify(settings=_public_settings(repo), hardware_components=list(HARDWARE_COMPONENTS))
 
     @app.route("/api/v1/system", methods=["GET", "POST"])
     @auth_required
