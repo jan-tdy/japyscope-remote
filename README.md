@@ -4,8 +4,6 @@ JapyScope Remote is a custom Raspberry Pi Zero W hand controller for GoTo
 telescope mounts.
 Can connect via RJ12/Wi-Fi.
 
-<-- TODO: remove or make functional bluetooth -->
-
 To control the mount, it uses INDI.
 
 - **Docs site (wizard + wiki)**: [open the JapyScope documentation](https://jan-tdy.github.io/japyscope-remote/) (published via GitHub Pages/Jekyll)
@@ -17,8 +15,8 @@ To control the mount, it uses INDI.
 
 ## Status
 
-The installer supports 32-bit Raspberry Pi OS Lite on the original Pi Zero W:
-Bullseye, Bookworm, and Trixie. See [installation](docs/INSTALL.md).
+The installer supports 32-bit Raspberry Pi OS Lite on the original Pi Zero W, only Trixie is supproted. See [installation](docs/INSTALL.md).
+Support for Zero 2W is upcoming.
 
 ## Development (testing)
 
