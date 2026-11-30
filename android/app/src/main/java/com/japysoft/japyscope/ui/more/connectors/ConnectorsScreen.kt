@@ -1,5 +1,9 @@
 package com.japysoft.japyscope.ui.more.connectors
 
+import android.annotation.SuppressLint
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -44,11 +49,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.japysoft.japyscope.data.api.ApiResult
 import com.japysoft.japyscope.data.api.JapyRepository
 import com.japysoft.japyscope.data.api.VisualAstroState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** Visual Astro's own web app -- loaded in an embedded WebView (see [EmbeddedWebView]) rather
+ * than handed to an external browser, so pairing doesn't background this app into a second,
+ * heavier process that Android can kill for memory under pressure. */
+private const val VISUAL_ASTRO_WEB_URL = "https://visastro-dev.bombol.space"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,6 +69,7 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
     var remaining by remember { mutableIntStateOf(0) }
     var starting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var showEmbeddedVisualAstro by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     suspend fun refresh() {
@@ -71,6 +83,8 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
     }
 
     LaunchedEffect(Unit) { refresh() }
+
+    LaunchedEffect(pairingCode) { if (pairingCode == null) showEmbeddedVisualAstro = false }
 
     DisposableEffect(pairingCode) {
         val job = scope.launch {
@@ -175,6 +189,16 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                Spacer(Modifier.height(8.dp))
+                                TextButton(onClick = { showEmbeddedVisualAstro = !showEmbeddedVisualAstro }) {
+                                    Text(if (showEmbeddedVisualAstro) "Hide Visual Astro" else "Open Visual Astro here")
+                                }
+                            }
+                        }
+                        if (showEmbeddedVisualAstro) {
+                            Spacer(Modifier.height(4.dp))
+                            Card(Modifier.fillMaxWidth()) {
+                                EmbeddedWebView(url = VISUAL_ASTRO_WEB_URL, modifier = Modifier.fillMaxWidth().height(420.dp))
                             }
                         }
                     }
@@ -233,4 +257,24 @@ private fun ConnectorCard(badge: String, badgeColor: Color, content: @Composable
             content()
         }
     }
+}
+
+/** Visual Astro's web app, embedded in-app (never handed to an external browser -- see
+ * [VISUAL_ASTRO_WEB_URL]). Keeps all navigation inside this same WebView instead of letting
+ * the system open a separate browser for it. */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun EmbeddedWebView(url: String, modifier: Modifier = Modifier) {
+    AndroidView(
+        modifier = modifier,
+        factory = { context ->
+            WebView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                webViewClient = WebViewClient()
+                loadUrl(url)
+            }
+        },
+    )
 }
