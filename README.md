@@ -6,6 +6,11 @@ Can connect via RJ12/Wi-Fi.
 
 To control the mount, it uses INDI.
 
+Status Alpha.
+Testers welcome; in active development.
+Once is in beta (pre-production production) it will move to @japyscope org.
+v1 is planned for mid-2027.
+
 - **Docs site (wizard + wiki)**: [open the JapyScope documentation](https://jan-tdy.github.io/japyscope-remote/) (published via GitHub Pages/Jekyll)
 - **User manual (PDF)**: [docs/JapyScope_Remote_User_Manual.pdf](docs/JapyScope_Remote_User_Manual.pdf)
 - **Architecture, decisions, and current build status**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
