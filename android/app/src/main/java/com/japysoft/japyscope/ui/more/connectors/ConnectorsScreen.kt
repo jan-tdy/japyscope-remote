@@ -276,5 +276,12 @@ private fun EmbeddedWebView(url: String, modifier: Modifier = Modifier) {
                 loadUrl(url)
             }
         },
+        // Hiding the pairing panel (or leaving this screen) removes this AndroidView from
+        // composition; without this, the WebView's native resources would outlive it instead
+        // of being freed right away -- the opposite of why this is embedded in the first place.
+        onRelease = { webView ->
+            webView.stopLoading()
+            webView.destroy()
+        },
     )
 }
