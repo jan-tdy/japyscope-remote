@@ -14,8 +14,8 @@ import com.japysoft.japyscope.data.DeviceStore
 import com.japysoft.japyscope.data.isDeviceReachable
 import com.japysoft.japyscope.discovery.JapyDevice
 import com.japysoft.japyscope.discovery.NsdDeviceDiscovery
+import com.japysoft.japyscope.ui.ConnectedHost
 import com.japysoft.japyscope.ui.DiscoveryScreen
-import com.japysoft.japyscope.ui.WebViewScreen
 import com.japysoft.japyscope.ui.theme.JapyScopeTheme
 import kotlinx.coroutines.launch
 
@@ -79,7 +79,7 @@ class MainActivity : ComponentActivity() {
                         },
                     )
 
-                    is AppScreen.Connected -> WebViewScreen(
+                    is AppScreen.Connected -> ConnectedHost(
                         device = current.device,
                         onSwitchDevice = {
                             scope.launch {

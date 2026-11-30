@@ -1,0 +1,191 @@
+package com.japysoft.japyscope.data.api
+
+import org.json.JSONObject
+
+data class CatalogItem(
+    val id: Int,
+    val name: String,
+    val ra: String,
+    val dec: String,
+    val type: String,
+    val note: String,
+) {
+    companion object {
+        fun fromJson(json: JSONObject) = CatalogItem(
+            id = json.getInt("id"),
+            name = json.getString("name"),
+            ra = json.optString("ra", ""),
+            dec = json.optString("dec", ""),
+            type = json.optString("type", ""),
+            note = json.optString("note", ""),
+        )
+    }
+}
+
+data class Catalog(
+    val id: Int,
+    val name: String,
+    val items: List<CatalogItem>,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): Catalog {
+            val itemsJson = json.optJSONArray("items")
+            val items = buildList {
+                for (i in 0 until (itemsJson?.length() ?: 0)) add(CatalogItem.fromJson(itemsJson!!.getJSONObject(i)))
+            }
+            return Catalog(id = json.getInt("id"), name = json.getString("name"), items = items)
+        }
+    }
+}
+
+data class MountStatus(
+    val state: Map<String, String>,
+    val indiserverRunning: Boolean,
+    val driverRunning: Boolean,
+    val live: Boolean,
+    val telemetry: Map<String, String>,
+) {
+    val indiConnected: String? get() = state["indi_connected"]
+
+    companion object {
+        fun fromJson(json: JSONObject): MountStatus {
+            val stateJson = json.optJSONObject("state") ?: JSONObject()
+            val state = stateJson.keys().asSequence().associateWith { stateJson.getString(it) }
+            val indi = json.optJSONObject("indi") ?: JSONObject()
+            val telemetryJson = json.optJSONObject("telemetry") ?: JSONObject()
+            val telemetry = telemetryJson.keys().asSequence().associateWith { telemetryJson.getString(it) }
+            return MountStatus(
+                state = state,
+                indiserverRunning = indi.optBoolean("indiserver", false),
+                driverRunning = indi.optBoolean("driver", false),
+                live = json.optBoolean("live", false),
+                telemetry = telemetry,
+            )
+        }
+    }
+}
+
+data class VisualAstroState(
+    val linked: Boolean,
+    val authFailed: Boolean,
+    val code: String?,
+    val remainingSeconds: Int,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): VisualAstroState {
+            val va = json.optJSONObject("visual_astro") ?: JSONObject()
+            return VisualAstroState(
+                linked = va.optBoolean("linked", false),
+                authFailed = va.optBoolean("auth_failed", false),
+                // org.json's optString() renders a JSON null value as the literal string "null".
+                code = va.optString("code", "").takeIf { it.isNotBlank() && it != "null" },
+                remainingSeconds = va.optInt("remaining", 0),
+            )
+        }
+    }
+}
+
+data class AppSettings(
+    val latitude: String,
+    val longitude: String,
+    val elevationM: String,
+    val timezone: String,
+    val parkMode: String,
+    val parkAlt: String,
+    val parkAz: String,
+    val minDurationSeconds: String,
+    val joystickEnabled: Boolean,
+    val hardwareSim: Map<String, Boolean>,
+    val hardwareComponents: List<String>,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): AppSettings {
+            val s = json.optJSONObject("settings") ?: JSONObject()
+            val componentsJson = json.optJSONArray("hardware_components")
+            val components = buildList {
+                for (i in 0 until (componentsJson?.length() ?: 0)) add(componentsJson!!.getString(i))
+            }
+            val sim = components.associateWith { s.optString("hw_sim_$it", "0") == "1" }
+            return AppSettings(
+                latitude = s.optString("latitude", ""),
+                longitude = s.optString("longitude", ""),
+                elevationM = s.optString("elevation_m", ""),
+                timezone = s.optString("timezone", "UTC"),
+                parkMode = s.optString("park_mode", "zenith"),
+                parkAlt = s.optString("park_alt", ""),
+                parkAz = s.optString("park_az", ""),
+                minDurationSeconds = s.optString("japyscope_min_duration_seconds", ""),
+                joystickEnabled = s.optString("joystick_enabled", "0") == "1",
+                hardwareSim = sim,
+                hardwareComponents = components,
+            )
+        }
+    }
+
+    fun toJsonPayload(): JSONObject = JSONObject().apply {
+        put("latitude", latitude)
+        put("longitude", longitude)
+        put("elevation_m", elevationM)
+        put("timezone", timezone)
+        put("park_mode", parkMode)
+        put("park_alt", parkAlt)
+        put("park_az", parkAz)
+        put("japyscope_min_duration_seconds", minDurationSeconds)
+        put("joystick_enabled", joystickEnabled)
+        for (component in hardwareComponents) put("hw_sim_$component", hardwareSim[component] == true)
+    }
+}
+
+data class SystemState(
+    val primarySsid: String,
+    val secondarySsid: String,
+    val activeSlot: String,
+    val mountWifiHost: String,
+) {
+    companion object {
+        fun fromJson(json: JSONObject) = SystemState(
+            primarySsid = json.optString("primary_ssid", ""),
+            secondarySsid = json.optString("secondary_ssid", ""),
+            activeSlot = json.optString("active_slot", "primary"),
+            mountWifiHost = json.optString("mount_wifi_host", ""),
+        )
+    }
+}
+
+data class LogEntry(
+    val timestamp: String,
+    val unit: String,
+    val level: String,
+    val message: String,
+    val raw: String,
+) {
+    companion object {
+        fun fromJson(json: JSONObject) = LogEntry(
+            timestamp = json.optString("timestamp", ""),
+            unit = json.optString("unit", ""),
+            level = json.optString("level", "info"),
+            message = json.optString("message", ""),
+            raw = json.optString("raw", ""),
+        )
+    }
+}
+
+data class Diagnostics(
+    val entries: List<LogEntry>,
+    val mailtoUrl: String,
+    val issueUrl: String,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): Diagnostics {
+            val entriesJson = json.optJSONArray("entries")
+            val entries = buildList {
+                for (i in 0 until (entriesJson?.length() ?: 0)) add(LogEntry.fromJson(entriesJson!!.getJSONObject(i)))
+            }
+            return Diagnostics(
+                entries = entries,
+                mailtoUrl = json.optString("mailto_url", ""),
+                issueUrl = json.optString("issue_url", ""),
+            )
+        }
+    }
+}

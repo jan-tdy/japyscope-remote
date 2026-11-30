@@ -8,7 +8,7 @@ import pytest
 
 from shared.db import AccessCodeRepo, CatalogRepo, SettingsRepo, StateRepo, TelescopePairingRepo, db_session
 from shared.visual_astro import PairFetchResult, PairInitResult
-from webui.app import create_app
+from webui.app import ANDROID_API_HEADER, ANDROID_API_HEADER_VALUE, create_app
 
 
 def test_gen_code_cli_requires_dev_mode(tmp_path, monkeypatch):
@@ -803,3 +803,153 @@ def test_settings_rejects_an_invalid_value_and_saves_nothing(tmp_path, field, va
     with db_session(db_path) as conn:
         after = SettingsRepo(conn).all()
     assert after == before, "no field, not even the valid ones or the checkboxes, may be saved"
+
+
+# -------------------------------------------------------------------------
+# JSON API for the native Android app (android/) -- /api/v1/*
+# -------------------------------------------------------------------------
+
+API_HEADERS = {ANDROID_API_HEADER: ANDROID_API_HEADER_VALUE}
+
+
+def api_authenticated_client(tmp_path):
+    db_path = str(tmp_path / "web.db")
+    with db_session(db_path) as conn: AccessCodeRepo(conn).issue("123456", 60)
+    app = create_app(db_path, wifi_configurator=lambda *_: None, action_runner=lambda *_: None)
+    app.config.update(TESTING=True)
+    client = app.test_client()
+    response = client.post("/api/v1/login", json={"code": "123456"}, headers=API_HEADERS)
+    assert response.status_code == 200
+    return client, db_path
+
+
+def test_api_mutations_require_the_app_header(tmp_path):
+    app = create_app(str(tmp_path / "web.db"))
+    app.config.update(TESTING=True)
+    response = app.test_client().post("/api/v1/login", json={"code": "123456"})
+    assert response.status_code == 400
+
+
+def test_api_login_reports_session_state_and_lockout(tmp_path):
+    db_path = str(tmp_path / "web.db")
+    with db_session(db_path) as conn: AccessCodeRepo(conn).issue("123456", 60)
+    app = create_app(db_path)
+    app.config.update(TESTING=True)
+    client = app.test_client()
+    assert client.get("/api/v1/session").get_json() == {"authenticated": False}
+    for _ in range(4):
+        assert client.post("/api/v1/login", json={"code": "000000"}, headers=API_HEADERS).status_code == 401
+    assert client.post("/api/v1/login", json={"code": "000000"}, headers=API_HEADERS).status_code == 429
+    response = client.post("/api/v1/login", json={"code": "123456"}, headers=API_HEADERS)
+    assert response.status_code == 429, "still inside the lockout window"
+    assert client.get("/api/v1/session").get_json() == {"authenticated": False}
+
+
+def test_api_status_reports_state_and_toggles_live(tmp_path):
+    client, db_path = api_authenticated_client(tmp_path)
+    with db_session(db_path) as conn: StateRepo(conn).set("ra", "10:00:00")
+    data = client.get("/api/v1/status").get_json()
+    assert data["state"]["ra"] == "10:00:00" and data["live"] is False
+    data = client.post("/api/v1/status", json={"action": "start"}, headers=API_HEADERS).get_json()
+    assert data["live"] is True
+
+
+def test_api_catalog_crud_and_csv_import(tmp_path):
+    client, db_path = api_authenticated_client(tmp_path)
+    created = client.post("/api/v1/catalog", json={"name": "Variables"}, headers=API_HEADERS).get_json()
+    catalog_id = created["id"]
+    assert client.post("/api/v1/catalog", json={"name": "Variables"}, headers=API_HEADERS).status_code == 409
+
+    item = client.post(
+        f"/api/v1/catalog/{catalog_id}/items", json={"name": "V445 Her", "ra": "18:24"}, headers=API_HEADERS,
+    ).get_json()
+    listing = client.get("/api/v1/catalog").get_json()
+    assert listing["catalogs"][0]["items"][0]["name"] == "V445 Her"
+
+    edited = client.post(
+        f"/api/v1/catalog/items/{item['id']}/edit", json={"name": "V445 Her", "note": "variable star"},
+        headers=API_HEADERS,
+    ).get_json()
+    assert edited["note"] == "variable star"
+
+    response = client.post(
+        f"/api/v1/catalog/{catalog_id}/import",
+        data={"file": (io.BytesIO(b"name,ra\nM31,00:42:44\n"), "objects.csv")},
+        headers=API_HEADERS,
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200 and response.get_json()["imported"] == 1
+
+    assert client.post(f"/api/v1/catalog/items/{item['id']}/delete", headers=API_HEADERS).get_json() == {"ok": True}
+    assert client.post(f"/api/v1/catalog/{catalog_id}/delete", headers=API_HEADERS).get_json() == {"ok": True}
+    with db_session(db_path) as conn: assert CatalogRepo(conn).get_catalog(catalog_id) is None
+
+
+def test_api_connectors_visual_astro_start_and_poll(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(
+        webui_app.VisualAstroClient, "pair_init",
+        lambda self: PairInitResult(pairing_id="pairing-1", code="123456"),
+    )
+    client, db_path = api_authenticated_client(tmp_path)
+    started = client.post("/api/v1/connectors/visual-astro/start", headers=API_HEADERS).get_json()
+    assert started["code"] == "123456"
+
+    monkeypatch.setattr(
+        webui_app.VisualAstroClient, "pair_fetch",
+        lambda self, pairing_id: PairFetchResult(status="claimed", device_token="tok-abc"),
+    )
+    polled = client.post("/api/v1/connectors/visual-astro/poll", headers=API_HEADERS).get_json()
+    assert polled == {"status": "claimed"}
+    state = client.get("/api/v1/connectors").get_json()
+    assert state["visual_astro"]["linked"] is True
+
+    client.post("/api/v1/connectors/visual-astro/disconnect", headers=API_HEADERS)
+    with db_session(db_path) as conn:
+        assert not SettingsRepo(conn).get("visual_astro_device_token")
+
+
+def test_api_settings_get_set_and_rejects_invalid(tmp_path):
+    client, db_path = api_authenticated_client(tmp_path)
+    response = client.post("/api/v1/settings", json=_VALID_SETTINGS, headers=API_HEADERS)
+    assert response.status_code == 200
+    with db_session(db_path) as conn: assert SettingsRepo(conn).get("latitude") == "38.17687"
+
+    response = client.post("/api/v1/settings", json={**_VALID_SETTINGS, "latitude": "95"}, headers=API_HEADERS)
+    assert response.status_code == 400 and "errors" in response.get_json()
+    with db_session(db_path) as conn: assert SettingsRepo(conn).get("latitude") == "38.17687"
+
+
+def test_api_system_queues_action_and_rejects_unknown(tmp_path):
+    triggered = []
+    db_path = str(tmp_path / "web.db")
+    with db_session(db_path) as conn: AccessCodeRepo(conn).issue("123456", 60)
+    app = create_app(db_path, wifi_configurator=lambda *_: None, action_runner=triggered.append)
+    app.config.update(TESTING=True)
+    client = app.test_client()
+    client.post("/api/v1/login", json={"code": "123456"}, headers=API_HEADERS)
+
+    response = client.post("/api/v1/system", json={"action": "update-now"}, headers=API_HEADERS)
+    assert response.status_code == 200 and response.get_json()["ok"] is True
+    assert triggered == [["sudo", "systemctl", "start", "japyscope-update.service"]]
+
+    assert client.post("/api/v1/system", json={"action": "not-a-real-action"}, headers=API_HEADERS).status_code == 400
+
+
+def test_api_diagnostics_returns_structured_entries(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(
+        webui_app, "collect_journal",
+        lambda units, lines: ("Sep 20 12:00:01 pi japyscope-app[1]: ERROR: mount disconnected", ""),
+    )
+    client, _ = api_authenticated_client(tmp_path)
+    data = client.get("/api/v1/diagnostics?unit=app&lines=50").get_json()
+    assert data["entries"][0]["level"] == "error"
+    assert data["mailto_url"].startswith("mailto:")
+    assert "issues/new" in data["issue_url"]
+
+
+def test_api_logout_ends_the_session(tmp_path):
+    client, _ = api_authenticated_client(tmp_path)
+    assert client.post("/api/v1/logout", headers=API_HEADERS).get_json() == {"ok": True}
+    assert client.get("/api/v1/status").status_code in (302, 401)

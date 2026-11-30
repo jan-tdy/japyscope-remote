@@ -13,24 +13,34 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-// Brand color, matches webui/static/manifest.json theme_color (#0969da).
-val BrandPrimary = Color(0xFF0969DA)
-val BrandPrimaryDark = Color(0xFF55A6F7)
-val BrandBackgroundLight = Color(0xFFF6F8FA)
-val BrandBackgroundDark = Color(0xFF0D1117)
+// Native app's own brand purple (distinct from the browser webui's blue, which keeps
+// webui/static/manifest.json's #0969da -- the two surfaces no longer share one WebView, so
+// there's no UI-consistency reason to also share a color scheme).
+val BrandPrimary = Color(0xFF6C4FBE)
+val BrandPrimaryDark = Color(0xFFCABBFF)
+val BrandBackgroundLight = Color(0xFFF7F3ED)
+val BrandBackgroundDark = Color(0xFF17151D)
 
 private val LightColors = lightColorScheme(
     primary = BrandPrimary,
     onPrimary = Color.White,
+    primaryContainer = Color(0xFFE6DEFF),
+    onPrimaryContainer = Color(0xFF261554),
+    secondaryContainer = Color(0xFFEAE1FF),
     background = BrandBackgroundLight,
-    surface = Color.White,
+    surface = Color(0xFFFCFAF7),
+    surfaceVariant = Color(0xFFEDE6F9),
 )
 
 private val DarkColors = darkColorScheme(
     primary = BrandPrimaryDark,
-    onPrimary = Color.Black,
+    onPrimary = Color(0xFF362876),
+    primaryContainer = Color(0xFF4A3896),
+    onPrimaryContainer = Color(0xFFE6DEFF),
+    secondaryContainer = Color(0xFF342A52),
     background = BrandBackgroundDark,
-    surface = Color(0xFF161B22),
+    surface = Color(0xFF201D28),
+    surfaceVariant = Color(0xFF2B2735),
 )
 
 @Composable

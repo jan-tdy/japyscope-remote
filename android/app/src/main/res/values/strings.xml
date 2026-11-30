@@ -15,15 +15,6 @@
     <string name="discovery_manual_toggle">Enter address manually</string>
     <string name="discovery_device_subtitle">%1$s:%2$d</string>
 
-    <string name="webui_menu_action">Open menu</string>
-    <string name="webui_switch_device_action">Switch device</string>
-    <string name="webui_connection_lost_title">Connection lost</string>
-    <string name="webui_connection_lost_reason">Couldn\'t reach %1$s. %2$s</string>
-    <string name="webui_retry">Retry</string>
-    <string name="webui_switch_device">Switch device</string>
-    <string name="webui_download_started">Downloading %1$s</string>
-    <string name="webui_download_failed">Could not download %1$s</string>
-
     <string name="update_available_title">App update available</string>
     <string name="update_available_message">Version %1$s of the JapyScope app is available from this device. Install it now?</string>
     <string name="update_install">Update</string>
