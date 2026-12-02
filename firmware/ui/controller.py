@@ -68,6 +68,11 @@ SLEW_CONFIRM_TIMEOUT_SECONDS = 600
 # to match IndiServerManager.HEALTH_CHECK_INTERVAL_S's own cadence for
 # the same class of "keep trying quietly" recovery.
 MOUNT_RECONNECT_RETRY_SECONDS = 5.0
+# How stale an external "wake_access_code" request (webui/app.py, written to
+# `state` when someone hits the login page) can be and still be honored once
+# the screen actually goes idle -- a request that sat behind a long slew or
+# menu session no longer matches anyone still waiting on the login page.
+WAKE_ACCESS_CODE_MAX_AGE_SECONDS = 60
 # Consecutive failed status reads (one per ~2s tick) before indi_connected
 # is cleared; single indi_getprop timeouts under Pi load are routine.
 INDI_STATUS_FAILURES_BEFORE_DISCONNECTED = 3
@@ -408,6 +413,7 @@ class ControllerUI:
                 s.access_last_remaining = remaining
                 self.render(coalesce=True)
         self._poll_update_status()
+        self._poll_wake_access_code()
         self._poll_parking()
         self._poll_slew()
         self._poll_indi_restart()
@@ -735,6 +741,31 @@ class ControllerUI:
                     self.runtime.delete(key)
                 s.update_dismissed = False
                 self._set("IDLE")
+
+    def _poll_wake_access_code(self) -> None:
+        """Mirrors `_poll_update_status()`'s own caution: `wake_access_code`
+        (webui/app.py, written when someone hits the login page without a
+        session yet) only ever takes over an already-idle screen, never
+        interrupting TRACK, an in-progress slew/alignment, or anything else
+        actually going on -- it just waits, same as a pending update does,
+        until the screen goes idle on its own. Dropped once it's too stale
+        to still matter (WAKE_ACCESS_CODE_MAX_AGE_SECONDS), e.g. a request
+        left behind by a long alignment session."""
+        requested_at = self.runtime.get("wake_access_code")
+        if requested_at is None:
+            return
+        try:
+            stale = self.clock() - float(requested_at) > WAKE_ACCESS_CODE_MAX_AGE_SECONDS
+        except ValueError:
+            stale = True
+        if stale:
+            self.runtime.delete("wake_access_code")
+            return
+        if self.state.screen != "IDLE":
+            return
+        self.runtime.delete("wake_access_code")
+        self._mint_or_reuse_access_code()
+        self._set("WIFI_ACCESS")
 
     def _refresh_status(self) -> None:
         get_status = getattr(self.indi, "get_status", None)
@@ -1717,6 +1748,19 @@ class ControllerUI:
         s.access_expires = self.clock() + 600
         self.codes.issue(s.access_code, 600)
 
+    def _mint_or_reuse_access_code(self) -> None:
+        """Only mint a fresh code (and restart the 10-minute countdown) when
+        the current one is gone or expired -- reused by both the menu's
+        WIFI_ACCESS entry and `_poll_wake_access_code()`'s external trigger,
+        so glancing at a still-valid, already-in-use code never invalidates
+        it early. A deliberate new one is a push on the WIFI_ACCESS screen
+        itself, which calls `_issue_access_code()` directly and revokes the
+        old code."""
+        s = self.state
+        if not s.access_code or self.clock() >= s.access_expires:
+            self._issue_access_code()
+        s.access_last_remaining = -1
+
     def _select_menu(self) -> None:
         s = self.state
         if s.index == 0: self._set("TIME_SYNC")
@@ -1732,14 +1776,7 @@ class ControllerUI:
                 if self._unpark(): self._set("IDLE")
             else: self._set("PARK_CONFIRM")
         elif s.index == 3:
-            # Only mint a fresh code (and restart the 10-minute countdown)
-            # when the current one is gone or expired — just reopening this
-            # menu entry to glance at the remaining time used to invalidate
-            # a still-valid, already-in-use code every time. A deliberate
-            # new one is a push on the WIFI_ACCESS screen itself.
-            if not s.access_code or self.clock() >= s.access_expires:
-                self._issue_access_code()
-            s.access_last_remaining = -1
+            self._mint_or_reuse_access_code()
             self._set("WIFI_ACCESS")
         elif s.index == 4: self._set("LOCATION")
         elif s.index == 5: self._set("BACKLIGHT")
