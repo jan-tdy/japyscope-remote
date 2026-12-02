@@ -59,15 +59,17 @@
       </tr>
       <tr id="edit-item-{{ item.id }}" hidden class="edit-row">
         <td colspan="6">
-          <form method="post" action="{{ url_for('item_edit', item_id=item.id) }}" class="inline-edit-form">
+          <form method="post" action="{{ url_for('item_edit', item_id=item.id) }}" class="inline-edit-form catalog-lookup-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input name="name" value="{{ item.name }}" required placeholder="Name">
             <input name="ra" value="{{ item.ra }}" placeholder="RA">
             <input name="dec" value="{{ item.dec }}" placeholder="Dec">
             <input name="type" value="{{ item.type }}" placeholder="Type">
             <input name="note" value="{{ item.note }}" placeholder="Note">
+            <button type="button" class="catalog-lookup-btn">Look up online</button>
             <button type="submit" class="primary">Save</button>
             <button type="button" onclick="document.getElementById('edit-item-{{ item.id }}').hidden = true;">Cancel</button>
+            <span class="catalog-lookup-status muted"></span>
           </form>
         </td>
       </tr>
@@ -82,7 +84,7 @@
   <div class="grid-cols-2" style="margin-top: 1rem;">
     <div>
       <h4>Add object</h4>
-      <form method="post" action="{{ url_for('item_add', catalog_id=catalog.id) }}">
+      <form method="post" action="{{ url_for('item_add', catalog_id=catalog.id) }}" class="catalog-lookup-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label>Name</label>
         <input name="name" placeholder="Object name (e.g. M31)" required>
@@ -95,7 +97,9 @@
         <label>Note</label>
         <input name="note" placeholder="Optional notes">
         <div style="margin-top: 0.75rem;">
+          <button type="button" class="catalog-lookup-btn">Look up online</button>
           <button type="submit" class="primary">Add object</button>
+          <span class="catalog-lookup-status muted"></span>
         </div>
       </form>
     </div>
@@ -118,4 +122,38 @@
 {% else %}
 <p class="muted">No custom catalogs yet. Create one above to get started.</p>
 {% endfor %}
+
+<script>
+document.querySelectorAll('.catalog-lookup-form').forEach(function (form) {
+  var button = form.querySelector('.catalog-lookup-btn');
+  if (!button) return;
+  var status = form.querySelector('.catalog-lookup-status');
+  button.addEventListener('click', function () {
+    var name = form.querySelector('[name="name"]').value.trim();
+    if (!name) {
+      if (status) status.textContent = 'Enter a name first.';
+      return;
+    }
+    button.disabled = true;
+    if (status) status.textContent = 'Looking up…';
+    fetch('{{ url_for("catalog_lookup") }}?name=' + encodeURIComponent(name))
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (data.error) {
+          if (status) status.textContent = data.error;
+          return;
+        }
+        form.querySelector('[name="ra"]').value = data.ra;
+        form.querySelector('[name="dec"]').value = data.dec;
+        var typeField = form.querySelector('[name="type"]');
+        if (typeField && !typeField.value && data.type) typeField.value = data.type;
+        if (status) status.textContent = 'Filled from ' + data.name + '.';
+      })
+      .catch(function () {
+        if (status) status.textContent = 'Lookup failed -- check the network.';
+      })
+      .finally(function () { button.disabled = false; });
+  });
+});
+</script>
 {% endblock %}
