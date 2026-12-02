@@ -471,6 +471,30 @@ def indi_process_status() -> dict[str, bool]:
     return {"indiserver": bool(pids), "driver": driver}
 
 
+# "wake_access_code" (shared.db.StateRepo) asks firmware/ui/controller.py to
+# wake the e-ink display and show the current Wi-Fi/Web access code, so
+# nobody has to walk over to the device just to read it off before logging
+# in. Rate-limited to this one shared window regardless of how many clients
+# or IPs ask -- a script hammering the login page from the LAN must not be
+# able to keep forcing the display to refresh (docs/CODES.md's access-code
+# section: a deterrent-level control, not something worth a per-request
+# cryptographic check).
+WAKE_ACCESS_CODE_INTERVAL_SECONDS = 600
+
+
+def request_access_code_wake(conn: sqlite3.Connection) -> None:
+    runtime = StateRepo(conn)
+    last = runtime.get("wake_access_code")
+    now = time.time()
+    if last is not None:
+        try:
+            if now - float(last) < WAKE_ACCESS_CODE_INTERVAL_SECONDS:
+                return
+        except ValueError:
+            pass
+    runtime.set("wake_access_code", str(now))
+
+
 def create_app(
     db_path: Optional[str] = None,
     wifi_configurator: Callable[..., None] = _default_wifi_configurator,
@@ -560,6 +584,9 @@ def create_app(
     @app.route("/", methods=["GET", "POST"])
     def login():
         if request.method == "GET":
+            if not session.get("authenticated"):
+                with db_session(app.config["DATABASE"]) as conn:
+                    request_access_code_wake(conn)
             return render_template("login.html")
         address = request.remote_addr or "unknown"
         code = request.form.get("code", "").strip()
@@ -975,7 +1002,11 @@ def create_app(
 
     @app.route("/api/v1/session")
     def api_session():
-        return jsonify(authenticated=bool(session.get("authenticated")))
+        authenticated = bool(session.get("authenticated"))
+        if not authenticated:
+            with db_session(app.config["DATABASE"]) as conn:
+                request_access_code_wake(conn)
+        return jsonify(authenticated=authenticated)
 
     @app.route("/api/v1/login", methods=["POST"])
     def api_login():

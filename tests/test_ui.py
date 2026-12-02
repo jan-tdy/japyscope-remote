@@ -991,6 +991,85 @@ def test_update_finished_without_restart_returns_to_idle_and_clears_state():
     finally: conn.close(); os.unlink(path)
 
 
+def test_wake_access_code_shows_wifi_access_from_idle_and_consumes_flag():
+    # webui/app.py writes this when someone hits the login page without a
+    # session -- the device should wake and show the code without the
+    # owner having to walk over and open the menu by hand.
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui.state.screen = "IDLE"
+        StateRepo(conn).set("wake_access_code", str(now[0]))
+        ui.tick()
+        assert ui.state.screen == "WIFI_ACCESS"
+        assert ui.state.access_code
+        assert StateRepo(conn).get("wake_access_code") is None  # consumed, won't re-trigger
+    finally: conn.close(); os.unlink(path)
+
+
+def test_wake_access_code_reuses_a_still_valid_existing_code():
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui.state.screen = "IDLE"
+        ui.state.access_code = "654321"
+        ui.state.access_expires = now[0] + 500
+        StateRepo(conn).set("wake_access_code", str(now[0]))
+        ui.tick()
+        assert ui.state.screen == "WIFI_ACCESS"
+        assert ui.state.access_code == "654321"  # not invalidated just because it was glanced at again
+    finally: conn.close(); os.unlink(path)
+
+
+def test_wake_access_code_does_not_interrupt_tracking():
+    # Same caution as _poll_update_status(): never jump to a new screen
+    # over whatever the owner is actually doing.
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui.state.screen = "TRACK"
+        StateRepo(conn).set("wake_access_code", str(now[0]))
+        ui.tick()
+        assert ui.state.screen == "TRACK"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_wake_access_code_fires_once_screen_returns_to_idle():
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui.state.screen = "TRACK"
+        StateRepo(conn).set("wake_access_code", str(now[0]))
+        ui.tick()
+        assert ui.state.screen == "TRACK"
+
+        now[0] += 5
+        ui.state.screen = "IDLE"
+        ui.tick()
+        assert ui.state.screen == "WIFI_ACCESS"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_stale_wake_access_code_never_fires_once_idle():
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui.state.screen = "TRACK"
+        StateRepo(conn).set("wake_access_code", str(now[0]))
+
+        now[0] += controller_module.WAKE_ACCESS_CODE_MAX_AGE_SECONDS + 1
+        ui.state.screen = "IDLE"
+        ui.tick()
+        assert ui.state.screen == "IDLE"
+        assert StateRepo(conn).get("wake_access_code") is None
+    finally: conn.close(); os.unlink(path)
+
+
 def test_boot_shows_update_result_then_continues_to_park_check():
     ui, conn, path = make_ui()
     try:

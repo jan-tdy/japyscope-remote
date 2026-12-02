@@ -158,6 +158,60 @@ def test_login_locks_after_five_failures(tmp_path):
     assert client.post("/", data={"code": "000000", "csrf_token": token}).status_code == 429
 
 
+def test_login_page_requests_access_code_wake_once_per_ten_minutes(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "wake.db")
+    app = create_app(db_path)
+    app.config.update(TESTING=True)
+    client = app.test_client()
+
+    now = [1_000_000.0]
+    monkeypatch.setattr("webui.app.time.time", lambda: now[0])
+
+    client.get("/"); client.get("/"); client.get("/")
+    with db_session(db_path) as conn:
+        assert StateRepo(conn).get("wake_access_code") == str(now[0])
+
+    now[0] += 599  # still inside the 10-minute window
+    client.get("/")
+    with db_session(db_path) as conn:
+        assert StateRepo(conn).get("wake_access_code") == "1000000.0"
+
+    now[0] += 2  # window has now elapsed
+    client.get("/")
+    with db_session(db_path) as conn:
+        assert StateRepo(conn).get("wake_access_code") == str(now[0])
+
+
+def test_login_page_does_not_wake_access_code_once_authenticated(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        StateRepo(conn).delete("wake_access_code")
+    client.get("/")
+    with db_session(db_path) as conn:
+        assert StateRepo(conn).get("wake_access_code") is None
+
+
+def test_api_session_requests_access_code_wake_when_unauthenticated(tmp_path):
+    db_path = str(tmp_path / "api_wake.db")
+    app = create_app(db_path)
+    app.config.update(TESTING=True)
+    client = app.test_client()
+    response = client.get("/api/v1/session")
+    assert response.json == {"authenticated": False}
+    with db_session(db_path) as conn:
+        assert StateRepo(conn).get("wake_access_code") is not None
+
+
+def test_api_session_does_not_wake_access_code_once_authenticated(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        StateRepo(conn).delete("wake_access_code")
+    response = client.get("/api/v1/session")
+    assert response.json == {"authenticated": True}
+    with db_session(db_path) as conn:
+        assert StateRepo(conn).get("wake_access_code") is None
+
+
 def test_parse_journal_entries_keeps_raw_multiline_text_and_levels():
     from webui.app import parse_journal_entries
 

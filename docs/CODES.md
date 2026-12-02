@@ -86,6 +86,7 @@ Type the four digits on the keypad: every key 0–9 is a literal digit here (so 
 
 - Dynamic, generated from the controller's Menu → Wi-Fi / Web Access screen, shown on the e-ink display with a countdown.
 - Entered on the Web UI's login page (`/`) to gain access.
+- Opening the Web UI's or Android app's login screen while logged out also wakes the display and shows/refreshes the code on its own (`webui/app.py` writes `wake_access_code` to the shared `state` table; `firmware/ui/controller.py`'s `tick()` picks it up), so walking over to the device and opening the menu by hand is optional. Rate-limited to once per 10 minutes total, regardless of how many clients ask, and deferred (never interrupting) if the device isn't on an idle screen.
 - 5 wrong attempts → 30s lockout (see mockup `login-msg` flow, to be ported to `webui/app.py`).
 - Deliberately not high-security — same LAN-only, deterrent-level design as the sudo password.
 
