@@ -78,6 +78,9 @@ WAKE_ACCESS_CODE_MAX_AGE_SECONDS = 60
 INDI_STATUS_FAILURES_BEFORE_DISCONNECTED = 3
 # Retry delay for a driver-change setup replay whose indiserver wait failed.
 DRIVER_REPLAY_RETRY_SECONDS = 60.0
+# GEOGRAPHIC_COORD/TIME_UTC read-back is diagnostic only (see
+# IndiClient.get_diagnostics()), not needed at get_status()'s 2s cadence.
+DIAGNOSTICS_POLL_SECONDS = 30.0
 # How long a JapyScope observing event (see _start_japyscope_event()/
 # _close_japyscope_event()) can stay open with no further goto/park before
 # it's closed on its own -- "dlhá nečinnosť" in the JapyScope Remote <->
@@ -232,6 +235,7 @@ class UIState:
     jog_ns: "JogAxisState" = field(default_factory=lambda: JogAxisState())
     jog_we: "JogAxisState" = field(default_factory=lambda: JogAxisState())
     last_status_at: float = 0.0
+    last_diagnostics_at: float = 0.0
     error_message: str = ""
     backlight: list[int] = field(default_factory=lambda: [1, 0, 0])
     dev_scripts: list[str] = field(default_factory=list)
@@ -403,6 +407,9 @@ class ControllerUI:
             self._refresh_status()
             # From when the read finished, so slow (timing-out) reads can't run back-to-back.
             s.last_status_at = self.clock()
+        if now - s.last_diagnostics_at >= DIAGNOSTICS_POLL_SECONDS:
+            self._refresh_diagnostics()
+            s.last_diagnostics_at = self.clock()
         if s.transition_at and now >= s.transition_at and s.screen not in ("PARKING", "SLEW"):
             s.transition_at = 0
             if s.screen == "ALIGN_SAVE": self._set("IDLE")
@@ -792,6 +799,35 @@ class ControllerUI:
                     self.runtime.set(key, encoded)
             except sqlite3.OperationalError as exc:
                 logger.warning("Skipping status write for %s: %s", key, exc)
+                continue
+
+    def _refresh_diagnostics(self) -> None:
+        """Surfaces what the driver currently holds for GEOGRAPHIC_COORD/
+        TIME_UTC on the Web UI's Status page, so a stale or never-applied
+        value is visible without a repo investigation. Best-effort and
+        independent of _refresh_status(): a failed/partial read here must
+        not touch indi_connected or anything _refresh_status() owns."""
+        get_diagnostics = getattr(self.indi, "get_diagnostics", None)
+        if get_diagnostics is None:
+            return
+        try:
+            diagnostics = get_diagnostics()
+        except (NotImplementedError, ConnectionError) as exc:
+            logger.debug("INDI diagnostics not available: %s", exc)
+            return
+        values = {
+            "indi_latitude": "" if diagnostics.latitude is None else str(diagnostics.latitude),
+            "indi_longitude": "" if diagnostics.longitude is None else str(diagnostics.longitude),
+            "indi_elevation": "" if diagnostics.elevation is None else str(diagnostics.elevation),
+            "indi_time_utc": diagnostics.time_utc,
+            "indi_time_offset": diagnostics.time_offset,
+        }
+        for key, value in values.items():
+            try:
+                if self.runtime.get(key) != value:
+                    self.runtime.set(key, value)
+            except sqlite3.OperationalError as exc:
+                logger.warning("Skipping diagnostics write for %s: %s", key, exc)
                 continue
 
     def _mark_indi_disconnected(self) -> None:
