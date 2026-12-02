@@ -152,6 +152,52 @@ data class SystemState(
     }
 }
 
+data class ControlLanguage(val code: String, val label: String)
+
+data class ControlTheme(val key: String, val label: String)
+
+data class ControlsState(
+    val language: String,
+    val languages: List<ControlLanguage>,
+    val theme: String,
+    val themes: List<ControlTheme>,
+    val sudoPasswordIsDefault: Boolean,
+    val customScripts: List<String>,
+    val officialScripts: List<String>,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): ControlsState {
+            val languages = buildList {
+                val array = json.optJSONArrayOrEmpty("languages")
+                for (i in 0 until array.length()) {
+                    val item = array.getJSONObject(i)
+                    add(ControlLanguage(item.getString("code"), item.getString("label")))
+                }
+            }
+            val themes = buildList {
+                val array = json.optJSONArrayOrEmpty("themes")
+                for (i in 0 until array.length()) {
+                    val item = array.getJSONObject(i)
+                    add(ControlTheme(item.getString("key"), item.getString("label")))
+                }
+            }
+            fun stringList(key: String) = buildList {
+                val array = json.optJSONArrayOrEmpty(key)
+                for (i in 0 until array.length()) add(array.getString(i))
+            }
+            return ControlsState(
+                language = json.optString("language", "en"),
+                languages = languages,
+                theme = json.optString("theme", "arrow"),
+                themes = themes,
+                sudoPasswordIsDefault = json.optBoolean("sudo_password_is_default", false),
+                customScripts = stringList("custom_scripts"),
+                officialScripts = stringList("official_scripts"),
+            )
+        }
+    }
+}
+
 data class LogEntry(
     val timestamp: String,
     val unit: String,

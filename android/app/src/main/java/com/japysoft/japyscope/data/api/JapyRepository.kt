@@ -87,4 +87,12 @@ class JapyRepository(private val api: ApiClient) {
 
     suspend fun fetchDiagnostics(unit: String, lines: Int): ApiResult<Diagnostics> =
         api.get("/api/v1/diagnostics?unit=$unit&lines=$lines").map(Diagnostics::fromJson)
+
+    suspend fun fetchControls(): ApiResult<ControlsState> = api.get("/api/v1/controls").map(ControlsState::fromJson)
+
+    suspend fun runControlsAction(action: String, params: Map<String, String> = emptyMap()): ApiResult<ControlsState> {
+        val payload = JSONObject().put("action", action)
+        for ((key, value) in params) payload.put(key, value)
+        return api.postJson("/api/v1/controls", payload).map(ControlsState::fromJson)
+    }
 }

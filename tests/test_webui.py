@@ -936,6 +936,115 @@ def test_api_system_queues_action_and_rejects_unknown(tmp_path):
     assert client.post("/api/v1/system", json={"action": "not-a-real-action"}, headers=API_HEADERS).status_code == 400
 
 
+def _controls_client(tmp_path, triggered):
+    db_path = str(tmp_path / "web.db")
+    with db_session(db_path) as conn: AccessCodeRepo(conn).issue("123456", 60)
+    app = create_app(db_path, action_runner=triggered.append)
+    app.config.update(TESTING=True)
+    client = app.test_client()
+    client.post("/api/v1/login", json={"code": "123456"}, headers=API_HEADERS)
+    return client, db_path
+
+
+def test_api_controls_reports_languages_themes_and_scripts(tmp_path, monkeypatch):
+    scripts_dir = tmp_path / "custom"; scripts_dir.mkdir()
+    (scripts_dir / "b.sh").write_text("#!/bin/sh\n")
+    (scripts_dir / "a.sh").write_text("#!/bin/sh\n")
+    monkeypatch.setenv("JAPYSCOPE_CUSTOM_SCRIPTS_DIR", str(scripts_dir))
+    import webui.app as webui_app
+    monkeypatch.setattr(webui_app, "list_official_scripts", lambda: ["cleanup-old-rollbacks.sh"])
+
+    client, _ = _controls_client(tmp_path, [])
+    data = client.get("/api/v1/controls").get_json()
+    assert data["language"] == "en" and {"code": "sk", "label": "Slovenčina"} in data["languages"]
+    assert data["theme"] == "arrow" and any(t["key"] == "invert" for t in data["themes"])
+    assert data["sudo_password_is_default"] is True, "a fresh install starts with a random default password"
+    assert data["custom_scripts"] == ["a.sh", "b.sh"]
+    assert data["official_scripts"] == ["cleanup-old-rollbacks.sh"]
+
+
+def test_api_controls_official_scripts_unavailable_reports_empty(tmp_path, monkeypatch):
+    import webui.app as webui_app
+
+    def fail():
+        raise subprocess.CalledProcessError(1, ["sudo"], stderr="offline")
+
+    monkeypatch.setattr(webui_app, "list_official_scripts", fail)
+    client, _ = _controls_client(tmp_path, [])
+    assert client.get("/api/v1/controls").get_json()["official_scripts"] == []
+
+
+def test_api_controls_sets_language_and_theme(tmp_path):
+    client, db_path = _controls_client(tmp_path, [])
+    response = client.post("/api/v1/controls", json={"action": "set-language", "language": "sk"}, headers=API_HEADERS)
+    assert response.status_code == 200 and response.get_json()["language"] == "sk"
+    with db_session(db_path) as conn: assert SettingsRepo(conn).get("language") == "sk"
+
+    assert client.post("/api/v1/controls", json={"action": "set-language", "language": "xx"}, headers=API_HEADERS).status_code == 400
+
+    response = client.post("/api/v1/controls", json={"action": "set-theme", "theme": "invert"}, headers=API_HEADERS)
+    assert response.status_code == 200 and response.get_json()["theme"] == "invert"
+    assert client.post("/api/v1/controls", json={"action": "set-theme", "theme": "neon"}, headers=API_HEADERS).status_code == 400
+
+
+@pytest.mark.parametrize("code", ["123", "12345", "abcd", ""])
+def test_api_controls_rejects_invalid_sudo_password(tmp_path, code):
+    client, db_path = _controls_client(tmp_path, [])
+    with db_session(db_path) as conn: before = SettingsRepo(conn).get("sudo_password")
+    assert client.post("/api/v1/controls", json={"action": "set-sudo-password", "code": code}, headers=API_HEADERS).status_code == 400
+    with db_session(db_path) as conn: assert SettingsRepo(conn).get("sudo_password") == before
+
+
+def test_api_controls_sets_sudo_password(tmp_path):
+    client, db_path = _controls_client(tmp_path, [])
+    with db_session(db_path) as conn:
+        StateRepo(conn).set("sudo_password_first_boot", "1")
+        SettingsRepo(conn).set("sudo_password_is_default", "1")
+
+    response = client.post("/api/v1/controls", json={"action": "set-sudo-password", "code": "4821"}, headers=API_HEADERS)
+    assert response.status_code == 200 and response.get_json()["sudo_password_is_default"] is False
+    with db_session(db_path) as conn:
+        repo = SettingsRepo(conn)
+        assert repo.verify_password("sudo_password", "4821")
+        assert repo.get("sudo_password_is_default") == "0"
+        assert StateRepo(conn).get("sudo_password_first_boot") is None
+
+
+def test_api_controls_runs_custom_script_from_the_configured_list_only(tmp_path, monkeypatch):
+    scripts_dir = tmp_path / "custom"; scripts_dir.mkdir()
+    (scripts_dir / "a.sh").write_text("#!/bin/sh\n")
+    monkeypatch.setenv("JAPYSCOPE_CUSTOM_SCRIPTS_DIR", str(scripts_dir))
+    triggered = []
+    client, _ = _controls_client(tmp_path, triggered)
+
+    response = client.post("/api/v1/controls", json={"action": "run-custom-script", "name": "a.sh"}, headers=API_HEADERS)
+    assert response.status_code == 200
+    assert triggered == [["/bin/sh", str(scripts_dir / "a.sh")]]
+
+    response = client.post(
+        "/api/v1/controls", json={"action": "run-custom-script", "name": "../../etc/passwd"}, headers=API_HEADERS,
+    )
+    assert response.status_code == 400 and len(triggered) == 1, "only a script already on disk may run"
+
+
+def test_api_controls_runs_official_script_from_the_verified_list_only(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(webui_app, "list_official_scripts", lambda: ["cleanup-old-rollbacks.sh"])
+    triggered = []
+    client, _ = _controls_client(tmp_path, triggered)
+
+    response = client.post(
+        "/api/v1/controls", json={"action": "run-official-script", "name": "cleanup-old-rollbacks.sh"}, headers=API_HEADERS,
+    )
+    assert response.status_code == 200
+    assert triggered == [["sudo", "/usr/local/sbin/japyscope-run-official-script", "run", "cleanup-old-rollbacks.sh"]]
+
+    response = client.post(
+        "/api/v1/controls", json={"action": "run-official-script", "name": "not-a-real-script.sh"}, headers=API_HEADERS,
+    )
+    assert response.status_code == 400 and len(triggered) == 1
+
+
 def test_api_diagnostics_returns_structured_entries(tmp_path, monkeypatch):
     import webui.app as webui_app
     monkeypatch.setattr(
