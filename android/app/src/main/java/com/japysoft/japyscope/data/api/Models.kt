@@ -22,6 +22,22 @@ data class CatalogItem(
     }
 }
 
+data class LookupResult(
+    val name: String,
+    val ra: String,
+    val dec: String,
+    val type: String,
+) {
+    companion object {
+        fun fromJson(json: JSONObject) = LookupResult(
+            name = json.getString("name"),
+            ra = json.getString("ra"),
+            dec = json.getString("dec"),
+            type = json.optString("type", ""),
+        )
+    }
+}
+
 data class Catalog(
     val id: Int,
     val name: String,

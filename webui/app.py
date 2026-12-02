@@ -22,9 +22,13 @@ from functools import wraps
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import requests
+from defusedxml.common import DefusedXmlException
 from flask import Flask, Response, abort, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
+from xml.etree.ElementTree import ParseError
 
 from firmware.indi.manager import DEFAULT_DRIVER_BINARY, find_driver_child
+from firmware.ui.search import SmartSearch
 from shared.db import AccessCodeRepo, CatalogRepo, HARDWARE_COMPONENTS, SettingsRepo, StateRepo, TelescopePairingRepo, db_session
 from shared.version import current_version
 from shared.visual_astro import AUTH_FAILED_SETTING as VISUAL_ASTRO_AUTH_FAILED_SETTING, VisualAstroClient
@@ -443,6 +447,21 @@ def _parse_catalog_csv(upload) -> list[tuple[str, str, str, str, str]]:
     return items
 
 
+def _catalog_lookup(name: str) -> tuple[dict[str, str], int]:
+    """Resolves `name` to RA/Dec via CDS Sesame, reusing the same
+    firmware/ui/search.py SmartSearch the on-device SmartSearch feature
+    uses, for prefilling the catalog item add/edit forms. Returns either
+    ({"name", "ra", "dec", "type"}, 200) or ({"error"}, 404/502)."""
+    try:
+        result = SmartSearch().resolve_online(name)
+    except (requests.RequestException, ParseError, DefusedXmlException, ValueError) as exc:
+        logger.warning("CATALOG-LOOKUP-001 online lookup failed for %r: %s", name, exc)
+        return {"error": "Online lookup failed -- check the device's network connection."}, 502
+    if result is None:
+        return {"error": f'No match found for "{name}".'}, 404
+    return {"name": result.name, "ra": result.ra, "dec": result.dec, "type": result.type}, 200
+
+
 def validate_settings_form(form) -> tuple[dict[str, str], list[str]]:
     """The submitted editable settings (fields left out of the form are not
     touched) and one error message per invalid field."""
@@ -737,6 +756,15 @@ def create_app(
             if repo.get_item(item_id) is None: abort(404)
             repo.update_item(item_id, name, request.form.get("ra", "").strip(), request.form.get("dec", "").strip(), request.form.get("type", "").strip(), request.form.get("note", "").strip())
         return redirect(url_for("catalog"))
+
+    @app.route("/catalog/lookup")
+    @auth_required
+    def catalog_lookup():
+        name = request.args.get("name", "").strip()
+        if not name or len(name) > 120:
+            return jsonify(error="Enter an object name to look up"), 400
+        payload, status = _catalog_lookup(name)
+        return jsonify(payload), status
 
     @app.route("/catalog/import-template")
     @auth_required
@@ -1122,6 +1150,15 @@ def create_app(
                 return jsonify(error="Object not found"), 404
             repo.delete_item(item_id)
         return jsonify(ok=True)
+
+    @app.route("/api/v1/catalog/lookup")
+    @auth_required
+    def api_catalog_lookup():
+        name = request.args.get("name", "").strip()
+        if not name or len(name) > 120:
+            return jsonify(error="Enter an object name to look up"), 400
+        payload, status = _catalog_lookup(name)
+        return jsonify(payload), status
 
     @app.route("/api/v1/catalog/<int:catalog_id>/import", methods=["POST"])
     @auth_required

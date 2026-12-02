@@ -302,6 +302,8 @@ private fun CatalogDetailScreen(
         ItemDialog(
             title = "Add object",
             initial = null,
+            repository = repository,
+            snackbar = snackbar,
             onDismiss = { showAddDialog = false },
             onConfirm = { name, ra, dec, type, note ->
                 scope.launch {
@@ -318,6 +320,8 @@ private fun CatalogDetailScreen(
         ItemDialog(
             title = "Edit object",
             initial = item,
+            repository = repository,
+            snackbar = snackbar,
             onDismiss = { editTarget = null },
             onConfirm = { name, ra, dec, type, note ->
                 scope.launch {
@@ -367,6 +371,8 @@ private fun ItemRow(item: CatalogItem, onEdit: () -> Unit, onDelete: () -> Unit)
 private fun ItemDialog(
     title: String,
     initial: CatalogItem?,
+    repository: JapyRepository,
+    snackbar: SnackbarHostState,
     onDismiss: () -> Unit,
     onConfirm: (name: String, ra: String, dec: String, type: String, note: String) -> Unit,
 ) {
@@ -375,6 +381,8 @@ private fun ItemDialog(
     var dec by remember { mutableStateOf(initial?.dec ?: "") }
     var type by remember { mutableStateOf(initial?.type ?: "") }
     var note by remember { mutableStateOf(initial?.note ?: "") }
+    var lookingUp by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -382,6 +390,25 @@ private fun ItemDialog(
         text = {
             Column {
                 OutlinedTextField(name, { name = it }, label = { Text("Name (e.g. M31)") }, singleLine = true)
+                Spacer(Modifier.height(8.dp))
+                TextButton(
+                    enabled = !lookingUp && name.isNotBlank(),
+                    onClick = {
+                        val query = name.trim()
+                        lookingUp = true
+                        scope.launch {
+                            when (val result = repository.lookupObject(query)) {
+                                is ApiResult.Success -> {
+                                    ra = result.value.ra
+                                    dec = result.value.dec
+                                    if (type.isBlank()) type = result.value.type
+                                }
+                                is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+                            }
+                            lookingUp = false
+                        }
+                    },
+                ) { Text(if (lookingUp) "Looking up…" else "Look up online") }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(ra, { ra = it }, label = { Text("RA (HH:MM:SS or deg)") }, singleLine = true)
                 Spacer(Modifier.height(8.dp))

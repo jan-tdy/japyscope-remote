@@ -5,7 +5,9 @@ import sys
 import time
 
 import pytest
+import requests
 
+from firmware.ui.search import SearchResult
 from shared.db import AccessCodeRepo, CatalogRepo, SettingsRepo, StateRepo, TelescopePairingRepo, db_session
 from shared.visual_astro import PairFetchResult, PairInitResult
 from webui.app import ANDROID_API_HEADER, ANDROID_API_HEADER_VALUE, create_app
@@ -77,6 +79,42 @@ def test_multi_catalog_create_and_item_add(tmp_path):
     client.post(f"/catalog/{catalog_id}/items", data={"csrf_token": csrf(client), "name": "V445 Her", "ra": "18:24"})
     response = client.get("/catalog")
     assert b"Variables" in response.data and b"V445 Her" in response.data
+
+
+def test_catalog_lookup_fills_ra_dec(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(
+        webui_app.SmartSearch, "resolve_online",
+        lambda self, query: SearchResult(name="M31", ra="10.6847", dec="41.269", type="G", source="sesame"),
+    )
+    client, _ = authenticated_client(tmp_path)
+    response = client.get("/catalog/lookup?name=M31")
+    assert response.get_json() == {"name": "M31", "ra": "10.6847", "dec": "41.269", "type": "G"}
+
+
+def test_catalog_lookup_reports_no_match(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(webui_app.SmartSearch, "resolve_online", lambda self, query: None)
+    client, _ = authenticated_client(tmp_path)
+    response = client.get("/catalog/lookup?name=not-a-real-object")
+    assert response.status_code == 404
+    assert "No match found" in response.get_json()["error"]
+
+
+def test_catalog_lookup_reports_network_failure(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    def raise_offline(self, query):
+        raise requests.ConnectionError("offline")
+    monkeypatch.setattr(webui_app.SmartSearch, "resolve_online", raise_offline)
+    client, _ = authenticated_client(tmp_path)
+    response = client.get("/catalog/lookup?name=M31")
+    assert response.status_code == 502
+    assert "Online lookup failed" in response.get_json()["error"]
+
+
+def test_catalog_lookup_requires_a_name(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    assert client.get("/catalog/lookup?name=").status_code == 400
 
 
 def test_duplicate_catalog_rename_returns_message(tmp_path):
@@ -893,6 +931,17 @@ def test_api_catalog_crud_and_csv_import(tmp_path):
     assert client.post(f"/api/v1/catalog/items/{item['id']}/delete", headers=API_HEADERS).get_json() == {"ok": True}
     assert client.post(f"/api/v1/catalog/{catalog_id}/delete", headers=API_HEADERS).get_json() == {"ok": True}
     with db_session(db_path) as conn: assert CatalogRepo(conn).get_catalog(catalog_id) is None
+
+
+def test_api_catalog_lookup_fills_ra_dec(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(
+        webui_app.SmartSearch, "resolve_online",
+        lambda self, query: SearchResult(name="M31", ra="10.6847", dec="41.269", type="G", source="sesame"),
+    )
+    client, _ = api_authenticated_client(tmp_path)
+    response = client.get("/api/v1/catalog/lookup?name=M31")
+    assert response.get_json() == {"name": "M31", "ra": "10.6847", "dec": "41.269", "type": "G"}
 
 
 def test_api_connectors_visual_astro_start_and_poll(tmp_path, monkeypatch):
