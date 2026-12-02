@@ -29,8 +29,11 @@ from flask import Flask, Response, abort, flash, jsonify, redirect, render_templ
 from xml.etree.ElementTree import ParseError
 
 from firmware.indi.manager import DEFAULT_DRIVER_BINARY, find_driver_child
+from firmware.ui.i18n import DEFAULT_LANGUAGE, LANGUAGES
 from firmware.ui.search import SmartSearch
+from firmware.ui.themes import DEFAULT_THEME, THEMES
 from shared.db import AccessCodeRepo, CatalogRepo, HARDWARE_COMPONENTS, SettingsRepo, StateRepo, TelescopePairingRepo, db_session
+from shared.scripts import custom_scripts_dir, list_custom_scripts, list_official_scripts
 from shared.version import current_version
 from shared.visual_astro import AUTH_FAILED_SETTING as VISUAL_ASTRO_AUTH_FAILED_SETTING, VisualAstroClient
 
@@ -396,6 +399,32 @@ def _public_settings(repo: SettingsRepo) -> dict[str, str]:
     `repo.all()`, which also holds secrets (sudo_password's hash,
     visual_astro_device_token, ...) that only belong on the server."""
     return {key: repo.get(key, "") for key in (*SETTINGS_FIELDS, *TOGGLE_FIELDS)}
+
+
+def _safe_list_official_scripts() -> list[str]:
+    try:
+        return list_official_scripts()
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("CTRL-002 could not list official scripts: %s", exc)
+        return []
+
+
+def _controls_state(repo: SettingsRepo) -> dict:
+    """The Android app's Controls tab -- physical-controller-only settings
+    (display language/theme, sudo password, maintenance scripts) that have
+    no other HTTP exposure. Excludes backlight and mount
+    interface/Bluetooth pairing: those live entirely in the controller
+    process's own runtime state (hardware HAL, live INDI connection), which
+    this Flask process has no handle on."""
+    return {
+        "language": repo.get("language", DEFAULT_LANGUAGE),
+        "languages": [{"code": code, "label": label} for label, code in LANGUAGES],
+        "theme": repo.get("ui_theme", DEFAULT_THEME),
+        "themes": [{"key": theme.key, "label": theme.label} for theme in THEMES],
+        "sudo_password_is_default": repo.get("sudo_password_is_default") == "1",
+        "custom_scripts": list_custom_scripts(),
+        "official_scripts": _safe_list_official_scripts(),
+    }
 
 # Commands system() (and the JSON API's equivalent) may queue. Keyed by the
 # same "action" value the Web UI's System page forms and the Android app's
@@ -1310,6 +1339,53 @@ def create_app(
                 active_slot=repo.get("wifi_active_slot", "primary"),
                 mount_wifi_host=repo.get("mount_wifi_host", ""),
             )
+
+    @app.route("/api/v1/controls", methods=["GET", "POST"])
+    @auth_required
+    def api_controls():
+        with db_session(app.config["DATABASE"]) as conn:
+            repo = SettingsRepo(conn)
+            if request.method == "POST":
+                payload = request.get_json(silent=True) or {}
+                action = str(payload.get("action", ""))
+                if action == "set-language":
+                    language = str(payload.get("language", ""))
+                    if language not in (code for _, code in LANGUAGES):
+                        return jsonify(error="Unknown language."), 400
+                    repo.set("language", language)
+                elif action == "set-theme":
+                    theme = str(payload.get("theme", ""))
+                    if theme not in (t.key for t in THEMES):
+                        return jsonify(error="Unknown theme."), 400
+                    repo.set("ui_theme", theme)
+                elif action == "set-sudo-password":
+                    code = str(payload.get("code", ""))
+                    if not (code.isdigit() and len(code) == 4):
+                        return jsonify(error="Enter a 4-digit code."), 400
+                    repo.set_password("sudo_password", code)
+                    repo.set("sudo_password_is_default", "0")
+                    StateRepo(conn).delete("sudo_password_first_boot")
+                elif action == "run-custom-script":
+                    name = str(payload.get("name", ""))
+                    if name not in list_custom_scripts():
+                        return jsonify(error="Unknown script."), 400
+                    try:
+                        action_runner(["/bin/sh", str(custom_scripts_dir() / name)])
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        logger.error("CTRL-001 custom script %s failed: %s", name, exc)
+                        return jsonify(error=f"Script failed: {name}. Check Diagnostics."), 502
+                elif action == "run-official-script":
+                    name = str(payload.get("name", ""))
+                    if name not in _safe_list_official_scripts():
+                        return jsonify(error="Unknown script, or the official script list is currently unavailable."), 400
+                    try:
+                        action_runner(["sudo", "/usr/local/sbin/japyscope-run-official-script", "run", name])
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        logger.error("CTRL-002 official script %s failed: %s", name, exc)
+                        return jsonify(error=f"Script failed: {name}. Check Diagnostics."), 502
+                else:
+                    return jsonify(error="Unknown action"), 400
+            return jsonify(_controls_state(repo))
 
     @app.route("/api/v1/diagnostics")
     @auth_required

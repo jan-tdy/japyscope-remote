@@ -21,7 +21,7 @@ from firmware.hal.backlight.simulator import SimulatorBacklight
 from firmware.hal.display.base import DisplayHAL
 from firmware.hal.input.base import InputHAL, released_key, tapped_key
 from firmware.hal.input.keys import BKSP, DIGITS, ENC_DOWN, ENC_PUSH, ENC_UP, FN2, JOY_LEFT, JOY_RIGHT
-from shared import astro
+from shared import astro, scripts
 from shared.db import AccessCodeRepo, CatalogRepo, SettingsRepo, StateRepo, TelescopeEventOutboxRepo
 from shared.version import current_version
 
@@ -2320,18 +2320,11 @@ class ControllerUI:
         finally:
             sock.close()
 
-    @staticmethod
-    def _custom_scripts_dir() -> Path:
-        return Path(os.environ.get("JAPYSCOPE_CUSTOM_SCRIPTS_DIR", str(Path.home() / "custom")))
-
     def _list_custom_scripts(self) -> list[str]:
-        try:
-            return sorted(p.name for p in self._custom_scripts_dir().glob("*.sh") if p.is_file())
-        except OSError:
-            return []
+        return scripts.list_custom_scripts()
 
     def _run_custom_script(self, name: str) -> None:
-        path = self._custom_scripts_dir() / name
+        path = scripts.custom_scripts_dir() / name
         try:
             subprocess.Popen(["/bin/sh", str(path)], cwd=str(path.parent))
             self._devtools_message([f"Running {name}", "", "(started in background)"])
@@ -2340,20 +2333,13 @@ class ControllerUI:
             self._devtools_message([f"Failed to run {name}", str(exc)[:32]])
 
     def _list_official_scripts(self) -> list[str]:
-        """Dev Tools code 9956 — unlike 9955's local ~/custom scripts,
-        these are fetched from github.com/japyscope/scripts and only ever
-        run after their checksum is verified against that repo's own
-        SHA256SUMS (install/official-script-runner.sh does both the
-        listing and the verification — this just asks it what's there)."""
+        """Dev Tools code 9956 — see shared.scripts.list_official_scripts
+        for what these are and how they're verified."""
         try:
-            result = subprocess.run(
-                ["sudo", "/usr/local/sbin/japyscope-run-official-script", "list"],
-                capture_output=True, text=True, check=True, timeout=15,
-            )
+            return scripts.list_official_scripts()
         except (OSError, subprocess.SubprocessError) as exc:
             logger.warning("Dev Tools: could not list official scripts: %s", exc)
             return []
-        return sorted(line.strip() for line in result.stdout.splitlines() if line.strip())
 
     def _run_official_script(self, name: str) -> None:
         # Fire-and-forget, same as _run_custom_script — the privileged
