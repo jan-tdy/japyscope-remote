@@ -361,6 +361,40 @@ def test_set_location_converts_west_negative_longitude_to_indi_east_0_360(monkey
     ]]
 
 
+def test_get_diagnostics_reads_location_and_time_properties(monkeypatch):
+    responses = {
+        "Skywatcher Alt-Az.GEOGRAPHIC_COORD.LAT": "38.176870",
+        "Skywatcher Alt-Az.GEOGRAPHIC_COORD.LONG": "354.535070",
+        "Skywatcher Alt-Az.GEOGRAPHIC_COORD.ELEV": "120.000000",
+        "Skywatcher Alt-Az.TIME_UTC.UTC": "2023-11-14T22:13:20",
+        "Skywatcher Alt-Az.TIME_UTC.OFFSET": "0",
+    }
+    monkeypatch.setattr(
+        client_module.subprocess, "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=responses[cmd[-1]] + "\n"),
+    )
+    diagnostics = make_client().get_diagnostics()
+    assert diagnostics.latitude == 38.176870
+    assert diagnostics.longitude == 354.535070
+    assert diagnostics.elevation == 120.0
+    assert diagnostics.time_utc == "2023-11-14T22:13:20"
+    assert diagnostics.time_offset == "0"
+
+
+def test_get_diagnostics_reports_unreadable_properties_as_none_or_empty(monkeypatch):
+    # A missing/stale property must not raise and must not take down the
+    # separate RA/Dec/tracking poll get_status() drives.
+    def fail(cmd, **kw):
+        raise subprocess.CalledProcessError(1, cmd, stderr="No such property\n")
+    monkeypatch.setattr(client_module.subprocess, "run", fail)
+    diagnostics = make_client().get_diagnostics()
+    assert diagnostics.latitude is None
+    assert diagnostics.longitude is None
+    assert diagnostics.elevation is None
+    assert diagnostics.time_utc == ""
+    assert diagnostics.time_offset == ""
+
+
 def test_set_time_sends_current_utc_with_zero_offset(monkeypatch):
     calls = []
     monkeypatch.setattr(

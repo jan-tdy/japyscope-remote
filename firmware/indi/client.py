@@ -84,6 +84,15 @@ class MountStatus:
     parked: bool
 
 
+@dataclass
+class MountDiagnostics:
+    latitude: Optional[float]
+    longitude: Optional[float]
+    elevation: Optional[float]
+    time_utc: str
+    time_offset: str
+
+
 def _format_ra(hours: float) -> str:
     hours %= 24
     h = int(hours)
@@ -176,14 +185,44 @@ class IndiClient:
 
     def set_time(self) -> None:
         """Writes the mount's own current UTC time -- standard
-        INDI::Telescope TIME_UTC property. Confirmed on hardware as a
-        real gap (TIME_UTC.UTC read back empty): together with
-        GEOGRAPHIC_COORD above, the driver needs this for its own
-        internal alt/az<->RA/Dec conversions -- without it, those
-        conversions are undefined/wrong regardless of what this app's
-        own shared/astro.py computes for display."""
+        INDI::Telescope TIME_UTC property. Unlike GEOGRAPHIC_COORD
+        above, this driver (skywatcherAPIMount.cpp) never overrides
+        INDI::Telescope::updateTime() -- the base class no-op -- so
+        TIME_UTC has no effect on its pointing math at all; every
+        alt/az<->RA/Dec conversion it does internally reads the host's
+        system clock directly (libnova's ln_get_julian_from_sys(), UTC,
+        independent of this process's TZ) instead. Still written on
+        every connect for forward compatibility and because it's a
+        standard, cheap property to keep current."""
         now = datetime.fromtimestamp(self.clock(), tz=timezone.utc)
         self._setprop(f"TIME_UTC.UTC={now.strftime('%Y-%m-%dT%H:%M:%S')};OFFSET=0")
+
+    def get_diagnostics(self) -> MountDiagnostics:
+        """Best-effort read-back of what the driver currently holds for
+        GEOGRAPHIC_COORD/TIME_UTC -- independent of get_status(), whose
+        contract is to return None on any read failure: a missing/stale
+        diagnostic value must not take down the RA/Dec/tracking poll
+        that drives the rest of the UI. None/empty means that element
+        couldn't be read, not that it is actually unset on the driver."""
+        def read_float(spec: str) -> Optional[float]:
+            try:
+                return float(self._getprop(spec))
+            except (ConnectionError, ValueError):
+                return None
+
+        def read_text(spec: str) -> str:
+            try:
+                return self._getprop(spec)
+            except ConnectionError:
+                return ""
+
+        return MountDiagnostics(
+            latitude=read_float("GEOGRAPHIC_COORD.LAT"),
+            longitude=read_float("GEOGRAPHIC_COORD.LONG"),
+            elevation=read_float("GEOGRAPHIC_COORD.ELEV"),
+            time_utc=read_text("TIME_UTC.UTC"),
+            time_offset=read_text("TIME_UTC.OFFSET"),
+        )
 
     def _setprop(self, spec: str) -> None:
         try:

@@ -10,7 +10,7 @@ from firmware.hal.backlight.base import BacklightHAL
 from firmware.hal.display.base import DisplayHAL
 from firmware.hal.input.base import InputHAL, key_up
 from firmware.hal.input.keys import BKSP, ENC_DOWN, ENC_PUSH, ENC_UP, FN2, JOY_LEFT, JOY_RIGHT
-from firmware.indi.client import MountStatus
+from firmware.indi.client import MountDiagnostics, MountStatus
 from firmware.ui import ControllerUI, SearchResult, SmartSearch
 from firmware.ui import controller as controller_module
 from firmware.ui.controller import INDI_STATUS_FAILURES_BEFORE_DISCONNECTED, MOUNT_RECONNECT_RETRY_SECONDS
@@ -58,6 +58,11 @@ class Indi:
         return MountStatus(
             connected=True, ra="", dec="", alt=0.0, az=0.0,
             tracking=self.tracking, aligned=False, parked=self.parked,
+        )
+    def get_diagnostics(self):
+        return MountDiagnostics(
+            latitude=48.0, longitude=17.0, elevation=0.0,
+            time_utc="2023-11-14T22:13:20", time_offset="0",
         )
 
 
@@ -3168,6 +3173,68 @@ def test_refresh_status_clears_indi_connected_on_connection_error():
         for _ in range(INDI_STATUS_FAILURES_BEFORE_DISCONNECTED):
             ui._refresh_status()
         assert StateRepo(conn).get("indi_connected") == "false"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_refresh_diagnostics_writes_location_and_time_readback():
+    ui, conn, path = make_ui()
+    try:
+        ui.indi.get_diagnostics = lambda: MountDiagnostics(
+            latitude=38.17687, longitude=354.53507, elevation=120.0,
+            time_utc="2023-11-14T22:13:20", time_offset="0",
+        )
+        ui._refresh_diagnostics()
+        state = StateRepo(conn)
+        assert state.get("indi_latitude") == "38.17687"
+        assert state.get("indi_longitude") == "354.53507"
+        assert state.get("indi_elevation") == "120.0"
+        assert state.get("indi_time_utc") == "2023-11-14T22:13:20"
+        assert state.get("indi_time_offset") == "0"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_refresh_diagnostics_missing_values_write_as_empty_not_crash():
+    ui, conn, path = make_ui()
+    try:
+        ui.indi.get_diagnostics = lambda: MountDiagnostics(
+            latitude=None, longitude=None, elevation=None, time_utc="", time_offset="",
+        )
+        ui._refresh_diagnostics()  # must not raise
+        state = StateRepo(conn)
+        assert state.get("indi_latitude") == ""
+        assert state.get("indi_time_utc") == ""
+    finally: conn.close(); os.unlink(path)
+
+
+def test_refresh_diagnostics_connection_error_is_swallowed():
+    ui, conn, path = make_ui()
+    try:
+        def raising_get_diagnostics():
+            raise ConnectionError("indiserver unreachable")
+        ui.indi.get_diagnostics = raising_get_diagnostics
+        ui._refresh_diagnostics()  # must not raise
+        assert StateRepo(conn).get("indi_latitude") is None
+    finally: conn.close(); os.unlink(path)
+
+
+def test_tick_polls_diagnostics_on_its_own_slower_cadence():
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui.state.last_status_at = now[0]
+        calls = []
+        ui.indi.get_diagnostics = lambda: (calls.append(now[0]) or MountDiagnostics(
+            latitude=None, longitude=None, elevation=None, time_utc="", time_offset="",
+        ))
+        ui.tick()
+        assert len(calls) == 1, "must poll once immediately, same as _refresh_status()"
+        now[0] += 2.0
+        ui.tick()
+        assert len(calls) == 1, "must not poll again before DIAGNOSTICS_POLL_SECONDS has passed"
+        now[0] += controller_module.DIAGNOSTICS_POLL_SECONDS
+        ui.tick()
+        assert len(calls) == 2
     finally: conn.close(); os.unlink(path)
 
 

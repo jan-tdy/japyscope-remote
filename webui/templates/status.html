@@ -47,6 +47,29 @@
   </tbody>
 </table>
 
+<h3>Driver Read-Back</h3>
+<table>
+  <thead>
+    <tr>
+      <th>Property</th>
+      <th>Value</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>GEOGRAPHIC_COORD</strong></td>
+      <td>{{ state.get('indi_latitude', '') }}, {{ state.get('indi_longitude', '') }} (elev {{ state.get('indi_elevation', '') }}m)</td>
+    </tr>
+    <tr>
+      <td><strong>TIME_UTC</strong></td>
+      <td>{{ state.get('indi_time_utc', '') }} (offset {{ state.get('indi_time_offset', '') }})</td>
+    </tr>
+  </tbody>
+</table>
+<p class="muted">
+  What the mount driver currently reports back for its own location/time properties — not this app's own Settings values. TIME_UTC has no effect on this driver's pointing math; it's shown here only to confirm what was last written.
+</p>
+
 <form method="post" style="margin: 1rem 0;">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="action" value="{{ 'stop' if live else 'start' }}">
