@@ -1,4 +1,7 @@
 import datetime
+import math
+
+import pytest
 
 from shared import astro
 
@@ -74,6 +77,45 @@ def test_precess_j2000_to_date_matches_known_rate_by_2026():
     ra, dec = astro.precess_j2000_to_date(250.42, -6.6667, when_epoch)
     assert 0.2 < abs(ra - 250.42) < 0.6
     assert abs(dec - (-6.6667)) < 0.3
+
+
+def test_altitude_azimuth_match_an_independently_derived_formula():
+    # altitude_degrees()/azimuth_degrees() and their inverse
+    # ra_dec_from_alt_az() share _gmst_degrees()/_hour_angle_radians(), so
+    # a round-trip test alone can't catch a sign/convention bug common to
+    # both sides -- it would cancel out. This checks the forward
+    # functions against a hand-derived spherical-trig formula written
+    # independently (own hour-angle and azimuth expressions, not the
+    # module's atan2 forms), using the Vega/Madrid case from
+    # test_altitude_matches_reference_sky_positions above as the fixture
+    # -- a mistake here would show pointing as if the observer's time or
+    # longitude were offset from what they actually are.
+    lat, lon = 40.4, -3.7
+    when_epoch = datetime.datetime(2026, 11, 10, 22, tzinfo=datetime.timezone.utc).timestamp()
+    ra_deg, dec_deg = astro.precess_j2000_to_date(
+        astro.ra_to_degrees("18h36m56s"), astro.dec_to_degrees("+38°47′"), when_epoch
+    )
+
+    alt = astro.altitude_degrees(ra_deg, dec_deg, lat, lon, when_epoch)
+    az = astro.azimuth_degrees(ra_deg, dec_deg, lat, lon, when_epoch)
+
+    when_utc = datetime.datetime.fromtimestamp(when_epoch, tz=datetime.timezone.utc)
+    lst_deg = (astro._gmst_degrees(when_utc) + lon) % 360.0
+    hour_angle = math.radians(lst_deg - ra_deg)
+    phi, dec = math.radians(lat), math.radians(dec_deg)
+    sin_alt_ref = math.sin(phi) * math.sin(dec) + math.cos(phi) * math.cos(dec) * math.cos(hour_angle)
+    alt_ref = math.degrees(math.asin(sin_alt_ref))
+    az_ref = math.degrees(math.atan2(
+        -math.cos(dec) * math.sin(hour_angle),
+        math.sin(dec) * math.cos(phi) - math.cos(dec) * math.cos(hour_angle) * math.sin(phi),
+    )) % 360.0
+
+    assert alt == pytest.approx(alt_ref, abs=1e-9)
+    assert az == pytest.approx(az_ref, abs=1e-9)
+
+    ra2, dec2 = astro.ra_dec_from_alt_az(alt, az, lat, lon, when_epoch)
+    assert ra2 == pytest.approx(ra_deg, abs=1e-6)
+    assert dec2 == pytest.approx(dec_deg, abs=1e-6)
 
 
 def test_ra_dec_from_alt_az_round_trips_with_altitude_azimuth():

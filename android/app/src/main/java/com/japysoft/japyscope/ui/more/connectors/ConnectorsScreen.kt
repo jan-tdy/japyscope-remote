@@ -206,6 +206,25 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
                 }
 
                 item {
+                    ConnectorCard(badge = "HA", badgeColor = Color(0xFF41BDF0)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Home Assistant", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Control your telescope from Home Assistant via JapyScope Remote. Useful even for automations.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Install the INDI Client integration via HACS, then add this device using its IP address:",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text(current.deviceIp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                item {
                     ConnectorCard(badge = "S", badgeColor = Color(0xFF2547B8)) {
                         Column(Modifier.weight(1f)) {
                             Text("Stellarium", fontWeight = FontWeight.SemiBold)

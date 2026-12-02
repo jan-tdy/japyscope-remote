@@ -156,6 +156,14 @@ def test_access_code_expiry(conn):
     assert codes.is_valid("999999") is False
 
 
+def test_access_code_revoke(conn):
+    codes = AccessCodeRepo(conn)
+    codes.issue("123456", ttl_seconds=60)
+    codes.revoke("123456")
+    assert codes.is_valid("123456") is False
+    assert codes.consume("123456") is False
+
+
 def test_telescope_event_outbox_enqueue_and_drain(conn):
     outbox = TelescopeEventOutboxRepo(conn)
     outbox.enqueue("event-1", "V445Her", started_at=1000.0, ended_at=1100.0, ra="18h", dec="+45d")

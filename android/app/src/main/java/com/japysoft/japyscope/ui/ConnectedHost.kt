@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.japysoft.japyscope.data.api.ApiClient
 import com.japysoft.japyscope.data.api.JapyRepository
 import com.japysoft.japyscope.discovery.JapyDevice
@@ -27,7 +28,8 @@ private sealed interface ConnectedState {
  * and switches between the login screen and the main app shell based on that session. */
 @Composable
 fun ConnectedHost(device: JapyDevice, onSwitchDevice: () -> Unit) {
-    val repository = remember(device) { JapyRepository(ApiClient(device.host, device.port)) }
+    val context = LocalContext.current
+    val repository = remember(device) { JapyRepository(ApiClient(context, device.host, device.port)) }
     var state by remember(device) { mutableStateOf<ConnectedState>(ConnectedState.CheckingSession) }
 
     LaunchedEffect(device) {

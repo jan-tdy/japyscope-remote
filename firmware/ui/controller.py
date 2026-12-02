@@ -12,7 +12,7 @@ import subprocess
 import time
 import uuid
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
@@ -21,7 +21,7 @@ from firmware.hal.backlight.simulator import SimulatorBacklight
 from firmware.hal.display.base import DisplayHAL
 from firmware.hal.input.base import InputHAL, released_key, tapped_key
 from firmware.hal.input.keys import BKSP, DIGITS, ENC_DOWN, ENC_PUSH, ENC_UP, FN2, JOY_LEFT, JOY_RIGHT
-from shared import astro
+from shared import astro, scripts
 from shared.db import AccessCodeRepo, CatalogRepo, SettingsRepo, StateRepo, TelescopeEventOutboxRepo
 from shared.version import current_version
 
@@ -923,8 +923,9 @@ class ControllerUI:
             ]
         elif screen == "IDLE":
             aligned = self._truth(self.runtime.get("aligned", "false"))
+            now = datetime.fromtimestamp(self.clock(), tz=timezone.utc)
             lines = self._visible(
-                f"JapyScope {datetime.now():%H:%M:%S}", [self._t(k) for k in self.HOME],
+                f"JapyScope {now:%H:%M:%S}", [self._t(k) for k in self.HOME],
                 self._t("home.aligned") if aligned else self._t("home.not_aligned"),
             )
         elif screen == "MENU":
@@ -1003,7 +1004,7 @@ class ControllerUI:
                 "Web UI access code",
                 s.access_code,
                 f"{self._local_ip()}:8080 · {remain // 60:02}:{remain % 60:02}",
-                "push/9=back",
+                "push=new code · 9=back",
             ]
         elif screen == "WIFI_SETUP":
             password_path = os.environ.get(
@@ -1485,7 +1486,12 @@ class ControllerUI:
         if s.screen == "TYPE": self._type(key); return
         if s.screen == "RESULTS":
             if self._move(key, max(1, len(s.results)), wrap=False): return
-            if key == "9": self._set("TYPE")
+            # Keeps s.text so the query can be refined, but the multi-tap
+            # cycle belongs to the typing that happened before this search
+            # -- continuing it here would let a same-key press land in the
+            # middle of the preserved text instead of starting a new
+            # character, same as BKSP already resets it mid-TYPE.
+            if key == "9": s.t9_key = None; self._set("TYPE")
             elif key == ENC_PUSH and s.results: self._confirm_slew(s.results[s.index], "RESULTS")
             return
         if s.screen == "WARN":
@@ -1604,7 +1610,16 @@ class ControllerUI:
                 self._set("DEVTOOLS"); s.digits = []
             return
         if s.screen == "WIFI_ACCESS":
-            if key in ("9", ENC_PUSH): self._set("MENU", 3)
+            if key == "9": self._set("MENU", 3)
+            elif key == ENC_PUSH:
+                # Revoke the old code explicitly -- issue() keys on the new
+                # code string, so it would otherwise leave the old one valid
+                # (and loggable-with) until its own 10-minute expiry.
+                old_code = s.access_code
+                self._issue_access_code()
+                if old_code: self.codes.revoke(old_code)
+                s.access_last_remaining = -1
+                self.render(coalesce=True)
             return
         if s.screen == "BACKLIGHT":
             if self._move(key, 3): return
@@ -1727,17 +1742,23 @@ class ControllerUI:
     def _speed(self, return_screen: str) -> None:
         self.state.return_screen = return_screen; self._set("SPEED_ADJUST")
 
+    def _issue_access_code(self) -> None:
+        s = self.state
+        s.access_code = f"{random.SystemRandom().randrange(100000, 1000000)}"
+        s.access_expires = self.clock() + 600
+        self.codes.issue(s.access_code, 600)
+
     def _mint_or_reuse_access_code(self) -> None:
         """Only mint a fresh code (and restart the 10-minute countdown) when
         the current one is gone or expired -- reused by both the menu's
         WIFI_ACCESS entry and `_poll_wake_access_code()`'s external trigger,
         so glancing at a still-valid, already-in-use code never invalidates
-        it early."""
+        it early. A deliberate new one is a push on the WIFI_ACCESS screen
+        itself, which calls `_issue_access_code()` directly and revokes the
+        old code."""
         s = self.state
         if not s.access_code or self.clock() >= s.access_expires:
-            s.access_code = f"{random.SystemRandom().randrange(100000, 1000000)}"
-            s.access_expires = self.clock() + 600
-            self.codes.issue(s.access_code, 600)
+            self._issue_access_code()
         s.access_last_remaining = -1
 
     def _select_menu(self) -> None:
@@ -2350,18 +2371,11 @@ class ControllerUI:
         finally:
             sock.close()
 
-    @staticmethod
-    def _custom_scripts_dir() -> Path:
-        return Path(os.environ.get("JAPYSCOPE_CUSTOM_SCRIPTS_DIR", str(Path.home() / "custom")))
-
     def _list_custom_scripts(self) -> list[str]:
-        try:
-            return sorted(p.name for p in self._custom_scripts_dir().glob("*.sh") if p.is_file())
-        except OSError:
-            return []
+        return scripts.list_custom_scripts()
 
     def _run_custom_script(self, name: str) -> None:
-        path = self._custom_scripts_dir() / name
+        path = scripts.custom_scripts_dir() / name
         try:
             subprocess.Popen(["/bin/sh", str(path)], cwd=str(path.parent))
             self._devtools_message([f"Running {name}", "", "(started in background)"])
@@ -2370,20 +2384,13 @@ class ControllerUI:
             self._devtools_message([f"Failed to run {name}", str(exc)[:32]])
 
     def _list_official_scripts(self) -> list[str]:
-        """Dev Tools code 9956 — unlike 9955's local ~/custom scripts,
-        these are fetched from github.com/japyscope/scripts and only ever
-        run after their checksum is verified against that repo's own
-        SHA256SUMS (install/official-script-runner.sh does both the
-        listing and the verification — this just asks it what's there)."""
+        """Dev Tools code 9956 — see shared.scripts.list_official_scripts
+        for what these are and how they're verified."""
         try:
-            result = subprocess.run(
-                ["sudo", "/usr/local/sbin/japyscope-run-official-script", "list"],
-                capture_output=True, text=True, check=True, timeout=15,
-            )
+            return scripts.list_official_scripts()
         except (OSError, subprocess.SubprocessError) as exc:
             logger.warning("Dev Tools: could not list official scripts: %s", exc)
             return []
-        return sorted(line.strip() for line in result.stdout.splitlines() if line.strip())
 
     def _run_official_script(self, name: str) -> None:
         # Fire-and-forget, same as _run_custom_script — the privileged

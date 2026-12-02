@@ -1,6 +1,7 @@
 package com.japysoft.japyscope.data.api
 
 import org.json.JSONObject
+import java.net.URLEncoder
 
 /** Typed wrapper around [ApiClient]'s raw JSON calls -- one instance per connected device,
  * sharing that device's [ApiClient] (and so its login session). */
@@ -53,6 +54,11 @@ class JapyRepository(private val api: ApiClient) {
     suspend fun deleteItem(itemId: Int): ApiResult<Unit> =
         api.postEmpty("/api/v1/catalog/items/$itemId/delete").map { }
 
+    /** Resolves [name] to RA/Dec via the device's CDS Sesame lookup (webui/app.py's
+     * `_catalog_lookup`), for prefilling the add/edit object dialog. */
+    suspend fun lookupObject(name: String): ApiResult<LookupResult> =
+        api.get("/api/v1/catalog/lookup?name=" + URLEncoder.encode(name, "UTF-8")).map(LookupResult::fromJson)
+
     suspend fun importCsv(catalogId: Int, fileName: String, bytes: ByteArray): ApiResult<Int> =
         api.postMultipartFile("/api/v1/catalog/$catalogId/import", "file", fileName, bytes)
             .map { it.optInt("imported", 0) }
@@ -87,4 +93,12 @@ class JapyRepository(private val api: ApiClient) {
 
     suspend fun fetchDiagnostics(unit: String, lines: Int): ApiResult<Diagnostics> =
         api.get("/api/v1/diagnostics?unit=$unit&lines=$lines").map(Diagnostics::fromJson)
+
+    suspend fun fetchControls(): ApiResult<ControlsState> = api.get("/api/v1/controls").map(ControlsState::fromJson)
+
+    suspend fun runControlsAction(action: String, params: Map<String, String> = emptyMap()): ApiResult<ControlsState> {
+        val payload = JSONObject().put("action", action)
+        for ((key, value) in params) payload.put(key, value)
+        return api.postJson("/api/v1/controls", payload).map(ControlsState::fromJson)
+    }
 }

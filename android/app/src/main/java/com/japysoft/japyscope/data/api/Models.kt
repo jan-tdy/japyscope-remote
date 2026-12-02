@@ -22,6 +22,22 @@ data class CatalogItem(
     }
 }
 
+data class LookupResult(
+    val name: String,
+    val ra: String,
+    val dec: String,
+    val type: String,
+) {
+    companion object {
+        fun fromJson(json: JSONObject) = LookupResult(
+            name = json.getString("name"),
+            ra = json.getString("ra"),
+            dec = json.getString("dec"),
+            type = json.optString("type", ""),
+        )
+    }
+}
+
 data class Catalog(
     val id: Int,
     val name: String,
@@ -70,6 +86,7 @@ data class VisualAstroState(
     val authFailed: Boolean,
     val code: String?,
     val remainingSeconds: Int,
+    val deviceIp: String,
 ) {
     companion object {
         fun fromJson(json: JSONObject): VisualAstroState {
@@ -80,6 +97,7 @@ data class VisualAstroState(
                 // org.json's optString() renders a JSON null value as the literal string "null".
                 code = va.optString("code", "").takeIf { it.isNotBlank() && it != "null" },
                 remainingSeconds = va.optInt("remaining", 0),
+                deviceIp = json.optString("device_ip", "unknown"),
             )
         }
     }
@@ -149,6 +167,52 @@ data class SystemState(
             activeSlot = json.optString("active_slot", "primary"),
             mountWifiHost = json.optString("mount_wifi_host", ""),
         )
+    }
+}
+
+data class ControlLanguage(val code: String, val label: String)
+
+data class ControlTheme(val key: String, val label: String)
+
+data class ControlsState(
+    val language: String,
+    val languages: List<ControlLanguage>,
+    val theme: String,
+    val themes: List<ControlTheme>,
+    val sudoPasswordIsDefault: Boolean,
+    val customScripts: List<String>,
+    val officialScripts: List<String>,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): ControlsState {
+            val languages = buildList {
+                val array = json.optJSONArrayOrEmpty("languages")
+                for (i in 0 until array.length()) {
+                    val item = array.getJSONObject(i)
+                    add(ControlLanguage(item.getString("code"), item.getString("label")))
+                }
+            }
+            val themes = buildList {
+                val array = json.optJSONArrayOrEmpty("themes")
+                for (i in 0 until array.length()) {
+                    val item = array.getJSONObject(i)
+                    add(ControlTheme(item.getString("key"), item.getString("label")))
+                }
+            }
+            fun stringList(key: String) = buildList {
+                val array = json.optJSONArrayOrEmpty(key)
+                for (i in 0 until array.length()) add(array.getString(i))
+            }
+            return ControlsState(
+                language = json.optString("language", "en"),
+                languages = languages,
+                theme = json.optString("theme", "arrow"),
+                themes = themes,
+                sudoPasswordIsDefault = json.optBoolean("sudo_password_is_default", false),
+                customScripts = stringList("custom_scripts"),
+                officialScripts = stringList("official_scripts"),
+            )
+        }
     }
 }
 
