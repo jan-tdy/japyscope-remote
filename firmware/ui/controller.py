@@ -12,7 +12,7 @@ import subprocess
 import time
 import uuid
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
@@ -892,8 +892,9 @@ class ControllerUI:
             ]
         elif screen == "IDLE":
             aligned = self._truth(self.runtime.get("aligned", "false"))
+            now = datetime.fromtimestamp(self.clock(), tz=timezone.utc)
             lines = self._visible(
-                f"JapyScope {datetime.now():%H:%M:%S}", [self._t(k) for k in self.HOME],
+                f"JapyScope {now:%H:%M:%S}", [self._t(k) for k in self.HOME],
                 self._t("home.aligned") if aligned else self._t("home.not_aligned"),
             )
         elif screen == "MENU":
