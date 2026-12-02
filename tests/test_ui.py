@@ -749,6 +749,23 @@ def test_back_key_from_parked_screen_goes_home():
     finally: conn.close(); os.unlink(path)
 
 
+def test_idle_screen_clock_uses_the_injectable_utc_clock_not_the_os_wall_clock():
+    # Every other time-dependent computation here (live altitude, slew
+    # target precession, boot park-sync) goes through self.clock(), a UTC
+    # epoch, specifically so it's deterministic under test and never
+    # depends on the host's configured timezone. The Home screen's clock
+    # text used naive datetime.now() instead -- the host OS's local wall
+    # time, not UTC and not overridable via self.clock(). Harmless by
+    # itself as long as the Pi's system timezone is UTC, but inconsistent
+    # with this project's "everything is UTC" design and untestable.
+    ui, conn, path = make_ui()
+    try:
+        ui.clock = lambda: 1_700_000_000.0  # 2023-11-14T22:13:20Z
+        ui._set("IDLE")
+        assert any("22:13:20" in line for line in ui.display.lines)
+    finally: conn.close(); os.unlink(path)
+
+
 def test_unpark_from_menu_toggle_calls_indi_unpark():
     ui, conn, path = make_ui()
     try:
