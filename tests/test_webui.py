@@ -467,15 +467,23 @@ def test_sidebar_has_logout_and_it_logs_out(tmp_path):
     assert client.get("/status").status_code in (302, 401)
 
 
-def test_connectors_page_lists_four_connectors(tmp_path):
+def test_connectors_page_lists_five_connectors(tmp_path):
     client, _ = authenticated_client(tmp_path)
     page = client.get("/connectors").data
-    for name in (b"Stellarium", b"CCDciel", b"Visual Astro", b"MCP"):
+    for name in (b"Stellarium", b"CCDciel", b"Visual Astro", b"MCP", b"Home Assistant"):
         assert name in page
-    # Visual Astro has a real pairing flow now (see the dedicated
-    # test_visual_astro_* tests below) -- only the other three are still
-    # placeholders.
+    # Visual Astro and Home Assistant both have real content now (see the
+    # dedicated tests below) -- only the other three are still placeholders.
     assert page.count(b"Coming soon") == 3
+
+
+def test_connectors_page_shows_home_assistant_instructions_with_device_ip(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(webui_app, "_local_ip", lambda: "192.168.1.42")
+    client, _ = authenticated_client(tmp_path)
+    page = client.get("/connectors").get_data(as_text=True)
+    assert "INDI Client" in page and "HACS" in page
+    assert "192.168.1.42" in page
 
 
 def test_connectors_requires_login(tmp_path):
@@ -639,6 +647,7 @@ def test_visual_astro_connectors_page_shows_connect_when_not_linked(tmp_path):
     assert "Visual Astro" in page
     assert "Connect" in page
     assert "Disconnect" not in page
+    assert "Open Visual Astro" not in page
 
 
 def test_visual_astro_pair_start_shows_code_and_stores_pairing(tmp_path, monkeypatch):
@@ -658,6 +667,7 @@ def test_visual_astro_pair_start_shows_code_and_stores_pairing(tmp_path, monkeyp
 
     page = client.get("/connectors").get_data(as_text=True)
     assert pairing["code"] in page
+    assert 'href="https://visastro-dev.bombol.space"' in page and "Open Visual Astro" in page
 
 
 def test_visual_astro_pair_start_failure_does_not_store_pairing(tmp_path, monkeypatch):
@@ -903,6 +913,7 @@ def test_api_connectors_visual_astro_start_and_poll(tmp_path, monkeypatch):
     assert polled == {"status": "claimed"}
     state = client.get("/api/v1/connectors").get_json()
     assert state["visual_astro"]["linked"] is True
+    assert state["device_ip"]
 
     client.post("/api/v1/connectors/visual-astro/disconnect", headers=API_HEADERS)
     with db_session(db_path) as conn:

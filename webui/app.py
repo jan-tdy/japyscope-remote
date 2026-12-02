@@ -38,6 +38,8 @@ _SECRET_RE = re.compile(r"(?i)((?<![a-z])(?:password|passwd|passphrase|psk|secre
 # How long a Visual Astro pairing code stays valid once shown on the
 # Connectors page (TelescopePairingRepo.start()'s ttl_seconds).
 VISUAL_ASTRO_PAIRING_TTL_SECONDS = 600
+# Visual Astro's own web app, for the Connectors page's "Open" link.
+VISUAL_ASTRO_WEB_URL = "https://visastro-dev.bombol.space"
 
 MAX_UPLOAD_BYTES = 1_000_000
 MAX_LOGIN_ATTEMPTS = 5
@@ -346,6 +348,19 @@ def _default_action_runner(command: list[str]) -> None:
         return
     if returncode != 0:
         raise subprocess.CalledProcessError(returncode, command)
+
+
+def _local_ip() -> str:
+    # UDP "connect" never sends a packet -- just asks the routing table
+    # which local address would be used, which is all we need here.
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("8.8.8.8", 80))
+        return sock.getsockname()[0]
+    except OSError:
+        return "unknown"
+    finally:
+        sock.close()
 
 
 def _visual_astro_client(settings: SettingsRepo) -> VisualAstroClient:
@@ -766,6 +781,8 @@ def create_app(
             visual_astro_auth_failed=auth_failed,
             visual_astro_code=(pairing["code"] if pairing is not None else None),
             visual_astro_remaining=remaining,
+            visual_astro_web_url=VISUAL_ASTRO_WEB_URL,
+            device_ip=_local_ip(),
         )
 
     @app.route("/connectors/visual-astro/start", methods=["POST"])
@@ -1129,12 +1146,15 @@ def create_app(
             auth_failed = linked and settings.get(VISUAL_ASTRO_AUTH_FAILED_SETTING) == "1"
             pairing = TelescopePairingRepo(conn).current()
         remaining = max(0, int(pairing["expires_at"] - time.time())) if pairing is not None else 0
-        return jsonify(visual_astro={
-            "linked": linked,
-            "auth_failed": auth_failed,
-            "code": pairing["code"] if pairing is not None else None,
-            "remaining": remaining,
-        })
+        return jsonify(
+            visual_astro={
+                "linked": linked,
+                "auth_failed": auth_failed,
+                "code": pairing["code"] if pairing is not None else None,
+                "remaining": remaining,
+            },
+            device_ip=_local_ip(),
+        )
 
     @app.route("/api/v1/connectors/visual-astro/start", methods=["POST"])
     @auth_required

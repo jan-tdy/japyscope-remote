@@ -41,8 +41,23 @@
       <p>Enter this code in Visual Astro &rarr; Settings &rarr; link telescope:</p>
       <p style="font-size: 1.6rem; font-weight: 700; letter-spacing: 0.15em;">{{ visual_astro_code }}</p>
       <p class="muted" id="visual-astro-countdown" data-remaining="{{ visual_astro_remaining }}"></p>
+      <p><a href="{{ visual_astro_web_url }}" target="_blank" rel="noopener">Open Visual Astro</a></p>
     </div>
     {% endif %}
+  </div>
+  <div class="connector">
+    <div class="connector-row">
+      <div class="connector-badge" style="background: #41bdf0; color: #ffffff;">HA</div>
+      <div class="connector-info">
+        <strong>Home Assistant</strong>
+        <span>Control your telescope from Home Assistant via JapyScope Remote. Useful even for automations.</span>
+      </div>
+      <button type="button" class="connector-toggle" aria-expanded="false" aria-controls="connector-home-assistant">Configure</button>
+    </div>
+    <div class="connector-panel" id="connector-home-assistant" hidden>
+      <p>Install the <strong>INDI Client</strong> integration via HACS (Home Assistant Community Store), then add this device using its IP address:</p>
+      <p style="font-size: 1.3rem; font-weight: 700;">{{ device_ip }}</p>
+    </div>
   </div>
   {% for key, name, badge, bg, fg, description, action in connectors %}
   <div class="connector">
