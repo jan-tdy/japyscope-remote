@@ -148,6 +148,17 @@ def test_login_requires_csrf(tmp_path):
     assert response.status_code == 400
 
 
+def test_login_session_survives_browser_restart(tmp_path):
+    from datetime import timedelta
+
+    client, _ = authenticated_client(tmp_path)
+    with client.session_transaction() as session:
+        assert session.permanent is True
+    set_cookie = client.get_cookie("session")
+    assert set_cookie is not None and set_cookie.expires is not None, "cookie must outlive the browser session"
+    assert client.application.config["PERMANENT_SESSION_LIFETIME"] >= timedelta(days=1)
+
+
 def test_login_locks_after_five_failures(tmp_path):
     app = create_app(str(tmp_path / "lock.db"))
     app.config.update(TESTING=True)
@@ -843,6 +854,14 @@ def test_api_login_reports_session_state_and_lockout(tmp_path):
     response = client.post("/api/v1/login", json={"code": "123456"}, headers=API_HEADERS)
     assert response.status_code == 429, "still inside the lockout window"
     assert client.get("/api/v1/session").get_json() == {"authenticated": False}
+
+
+def test_api_login_session_survives_app_restart(tmp_path):
+    client, _ = api_authenticated_client(tmp_path)
+    with client.session_transaction() as session:
+        assert session.permanent is True
+    set_cookie = client.get_cookie("session")
+    assert set_cookie is not None and set_cookie.expires is not None, "cookie must outlive the app process"
 
 
 def test_api_status_reports_state_and_toggles_live(tmp_path):

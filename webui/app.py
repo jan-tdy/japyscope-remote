@@ -18,6 +18,7 @@ import socket
 import threading
 import time
 import urllib.parse
+from datetime import timedelta
 from functools import wraps
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -483,6 +484,11 @@ def create_app(
         SECRET_KEY=os.environ.get("JAPYSCOPE_SECRET_KEY") or secrets.token_hex(32),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
+        # 14 days: long enough that a legitimate user (Android app or browser) isn't bounced back
+        # to the access-code screen between visits, short enough to bound a stolen cookie's
+        # lifetime. A `japyscope-webui` service restart (new random SECRET_KEY, see below)
+        # invalidates every outstanding session regardless of this.
+        PERMANENT_SESSION_LIFETIME=timedelta(days=14),
         # release.yml packs the signed Android app into the release tree next to webui/.
         ANDROID_APP_DIR=os.environ.get(
             "JAPYSCOPE_ANDROID_APP_DIR",
@@ -568,6 +574,7 @@ def create_app(
             flash(message, "error")
             return render_template("login.html"), status
         session.clear()
+        session.permanent = True
         session["authenticated"] = True
         session["csrf_token"] = secrets.token_urlsafe(24)
         return redirect(url_for("status"))
@@ -985,6 +992,7 @@ def create_app(
         if not ok:
             return jsonify(error=message), status
         session.clear()
+        session.permanent = True
         session["authenticated"] = True
         return jsonify(ok=True)
 
