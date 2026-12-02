@@ -2815,6 +2815,28 @@ def test_smartsearch_types_catalog_designations_with_digits_and_spaces():
     finally: conn.close(); os.unlink(path)
 
 
+def test_smartsearch_back_from_results_starts_a_new_letter_not_a_stale_cycle():
+    # RESULTS -> TYPE ("9") keeps s.text so the query can be refined, but
+    # it must not keep the multi-tap cycle from the typing that happened
+    # before the search -- otherwise a same-key press lands inside the
+    # preserved text instead of starting a new character (the fresh
+    # CATALOG_MENU -> TYPE entry already resets this; this path didn't).
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui._set("TYPE")
+        ui.handle("1")  # 'a'
+        assert ui.state.text == "a"
+        ui.state.screen = "RESULTS"
+        now[0] += 0.1  # well within the 0.65s multi-tap window
+        ui.handle("9")  # back to TYPE
+        assert ui.state.screen == "TYPE" and ui.state.text == "a"
+        ui.handle("1")  # same key again, still inside that old window
+        assert ui.state.text == "aa"  # a new 'a', not a cycle to 'b'
+    finally: conn.close(); os.unlink(path)
+
+
 def test_keypad_0_still_types_zero_on_a_single_press():
     ui, conn, path = make_ui()
     try:
