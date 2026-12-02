@@ -70,6 +70,7 @@ data class VisualAstroState(
     val authFailed: Boolean,
     val code: String?,
     val remainingSeconds: Int,
+    val deviceIp: String,
 ) {
     companion object {
         fun fromJson(json: JSONObject): VisualAstroState {
@@ -80,6 +81,7 @@ data class VisualAstroState(
                 // org.json's optString() renders a JSON null value as the literal string "null".
                 code = va.optString("code", "").takeIf { it.isNotBlank() && it != "null" },
                 remainingSeconds = va.optInt("remaining", 0),
+                deviceIp = json.optString("device_ip", "unknown"),
             )
         }
     }
