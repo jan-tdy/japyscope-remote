@@ -86,6 +86,8 @@ Type the four digits on the keypad: every key 0–9 is a literal digit here (so 
 
 - Dynamic, generated from the controller's Menu → Wi-Fi / Web Access screen, shown on the e-ink display with a countdown.
 - Entered on the Web UI's login page (`/`) to gain access.
+- Opening the menu entry while a code is still valid just shows it again — it does not mint a new one, so glancing at the remaining time doesn't invalidate a code already shared or in use.
+- To force a brand-new code before it expires (e.g. after sharing today's code), push the encoder while already on the WIFI_ACCESS screen ("push=new code"). This mints a fresh code, restarts the 10-minute countdown, and revokes the old code so it can no longer be used to log in. A browser session already logged in with the old code is unaffected — the code and the login session are independent.
 - 5 wrong attempts → 30s lockout (see mockup `login-msg` flow, to be ported to `webui/app.py`).
 - Deliberately not high-security — same LAN-only, deterrent-level design as the sudo password.
 

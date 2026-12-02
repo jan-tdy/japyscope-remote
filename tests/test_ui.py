@@ -15,7 +15,7 @@ from firmware.ui import ControllerUI, SearchResult, SmartSearch
 from firmware.ui import controller as controller_module
 from firmware.ui.controller import INDI_STATUS_FAILURES_BEFORE_DISCONNECTED, MOUNT_RECONNECT_RETRY_SECONDS
 from shared import astro
-from shared.db import CatalogRepo, SettingsRepo, StateRepo, connect, init_db
+from shared.db import AccessCodeRepo, CatalogRepo, SettingsRepo, StateRepo, connect, init_db
 
 
 class Display(DisplayHAL):
@@ -854,6 +854,51 @@ def test_wifi_access_countdown_tick_is_a_partial_refresh():
         now[0] += 1.0
         ui.tick()
         assert ui.display.partial is True
+    finally: conn.close(); os.unlink(path)
+
+
+def test_menu_wifi_access_reopening_with_valid_code_keeps_it():
+    # Issue #37: opening Menu -> Wi-Fi / Web Access just to glance at the
+    # remaining time must not throw away a still-valid, already-in-use code.
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui.state.screen = "MENU"; ui.state.index = 3
+        ui.handle(ENC_PUSH)
+        first_code = ui.state.access_code
+        assert ui.state.screen == "WIFI_ACCESS"
+
+        now[0] += 60
+        ui.state.screen = "MENU"; ui.state.index = 3
+        ui.handle(ENC_PUSH)
+        assert ui.state.access_code == first_code
+        assert AccessCodeRepo(conn).is_valid(first_code)
+    finally: conn.close(); os.unlink(path)
+
+
+def test_wifi_access_push_mints_a_new_code_and_invalidates_the_old_one():
+    # The explicit regenerate action on the WIFI_ACCESS screen itself (as
+    # opposed to just reopening the menu entry) must mint a fresh code and
+    # stop the old one from being used to log in.
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui.state.screen = "MENU"; ui.state.index = 3
+        ui.handle(ENC_PUSH)
+        old_code = ui.state.access_code
+        assert ui.state.screen == "WIFI_ACCESS"
+
+        ui.handle(ENC_PUSH)
+        new_code = ui.state.access_code
+        assert ui.state.screen == "WIFI_ACCESS"
+        assert new_code != old_code
+
+        codes = AccessCodeRepo(conn)
+        assert codes.is_valid(new_code)
+        assert not codes.is_valid(old_code)
+        assert not codes.consume(old_code)
     finally: conn.close(); os.unlink(path)
 
 

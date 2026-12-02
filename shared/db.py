@@ -502,6 +502,13 @@ class AccessCodeRepo:
         self.conn.execute("DELETE FROM access_codes WHERE expires_at < ?", (time.time(),))
         self.conn.commit()
 
+    def revoke(self, code: str) -> None:
+        """Removes a code without consuming it, e.g. when superseded by a
+        freshly issued one. `issue()` keys on the new code, so it leaves an
+        older still-valid code usable unless this is called too."""
+        self.conn.execute("DELETE FROM access_codes WHERE code = ?", (code,))
+        self.conn.commit()
+
 
 class TelescopeEventOutboxRepo:
     """Offline outbox for observed-target events bound for Visual Astro.

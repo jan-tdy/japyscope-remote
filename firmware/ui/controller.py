@@ -972,7 +972,7 @@ class ControllerUI:
                 "Web UI access code",
                 s.access_code,
                 f"{self._local_ip()}:8080 · {remain // 60:02}:{remain % 60:02}",
-                "push/9=back",
+                "push=new code · 9=back",
             ]
         elif screen == "WIFI_SETUP":
             password_path = os.environ.get(
@@ -1573,7 +1573,16 @@ class ControllerUI:
                 self._set("DEVTOOLS"); s.digits = []
             return
         if s.screen == "WIFI_ACCESS":
-            if key in ("9", ENC_PUSH): self._set("MENU", 3)
+            if key == "9": self._set("MENU", 3)
+            elif key == ENC_PUSH:
+                # Revoke the old code explicitly -- issue() keys on the new
+                # code string, so it would otherwise leave the old one valid
+                # (and loggable-with) until its own 10-minute expiry.
+                old_code = s.access_code
+                self._issue_access_code()
+                if old_code: self.codes.revoke(old_code)
+                s.access_last_remaining = -1
+                self.render(coalesce=True)
             return
         if s.screen == "BACKLIGHT":
             if self._move(key, 3): return
@@ -1696,6 +1705,12 @@ class ControllerUI:
     def _speed(self, return_screen: str) -> None:
         self.state.return_screen = return_screen; self._set("SPEED_ADJUST")
 
+    def _issue_access_code(self) -> None:
+        s = self.state
+        s.access_code = f"{random.SystemRandom().randrange(100000, 1000000)}"
+        s.access_expires = self.clock() + 600
+        self.codes.issue(s.access_code, 600)
+
     def _select_menu(self) -> None:
         s = self.state
         if s.index == 0: self._set("TIME_SYNC")
@@ -1714,11 +1729,10 @@ class ControllerUI:
             # Only mint a fresh code (and restart the 10-minute countdown)
             # when the current one is gone or expired — just reopening this
             # menu entry to glance at the remaining time used to invalidate
-            # a still-valid, already-in-use code every time.
+            # a still-valid, already-in-use code every time. A deliberate
+            # new one is a push on the WIFI_ACCESS screen itself.
             if not s.access_code or self.clock() >= s.access_expires:
-                s.access_code = f"{random.SystemRandom().randrange(100000, 1000000)}"
-                s.access_expires = self.clock() + 600
-                self.codes.issue(s.access_code, 600)
+                self._issue_access_code()
             s.access_last_remaining = -1
             self._set("WIFI_ACCESS")
         elif s.index == 4: self._set("LOCATION")
