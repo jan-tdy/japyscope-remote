@@ -32,18 +32,22 @@ permalink: /codes/
 
 ## Full SmartSearch map
 
-| Key | Letters |
+Each key's multi-tap cycle (repeated presses, in order) ends on its own digit, so catalog designations such as "M31" or "NGC 7000" can be typed without leaving the letter keys:
+
+| Key | Cycle |
 |---|---|
-| 1 | a b c |
-| 2 | d e f |
-| 3 | g h i |
-| 4 | j k l |
-| 5 | m n o |
-| 6 | p q r s |
-| 7 | t u v |
-| 8 | w x y z |
-| 9 | w x y z |
-| 0 | 0 (digit only, no letters) |
+| 1 | a b c 1 |
+| 2 | d e f 2 |
+| 3 | g h i 3 |
+| 4 | j k l 4 |
+| 5 | m n o 5 |
+| 6 | p q r s 6 |
+| 7 | t u v 7 |
+| 8 | w x y z 8 |
+| 9 | w x y z 9 |
+| 0 | 0, then a space on a quick repeat |
+
+Going back from Search results ("9") to TYPE keeps the typed text so the query can be refined, but always starts the next keypress as a new character -- it never resumes a multi-tap cycle left over from before the search.
 
 ## Dev Tools codes
 

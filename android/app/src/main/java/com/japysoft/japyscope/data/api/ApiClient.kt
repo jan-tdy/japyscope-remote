@@ -1,5 +1,6 @@
 package com.japysoft.japyscope.data.api
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Cookie
@@ -32,32 +33,94 @@ inline fun <T, R> ApiResult<T>.map(transform: (T) -> R): ApiResult<R> = when (th
     is ApiResult.Failure -> this
 }
 
-/** In-memory-only cookie jar: a fresh app process means a fresh login, which matches the
- * one-time, 10-minute access code this app's companion webui issues for pairing. */
-private class InMemoryCookieJar : CookieJar {
+private const val PREFS_NAME = "japyscope_session"
+
+/** Cookie jar that survives the app process being killed and relaunched, so the session cookie
+ * set by webui's login (now a long-lived, [Cookie.expiresAt]-bearing cookie -- see app.py's
+ * `session.permanent`) keeps the user logged in across restarts. Persisted per device host with
+ * plain [android.content.SharedPreferences], not [com.japysoft.japyscope.data.DeviceStore]'s
+ * DataStore, since [CookieJar]'s callbacks are synchronous and DataStore's are not. Only cleared
+ * by an explicit [clear] call (real logout, or a 401 from the device) -- never by this jar itself. */
+private class PersistentCookieJar(context: Context, private val host: String) : CookieJar {
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefsKey = "cookies_$host"
     private val store = mutableMapOf<String, List<Cookie>>()
+
+    init {
+        prefs.getString(prefsKey, null)?.let { raw ->
+            val cookies = deserialize(raw, host)
+            if (cookies.isNotEmpty()) store[host] = cookies
+        }
+    }
 
     @Synchronized
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
         store[url.host] = cookies
+        if (url.host == host) persist(cookies)
     }
 
     @Synchronized
     override fun loadForRequest(url: HttpUrl): List<Cookie> = store[url.host] ?: emptyList()
 
     @Synchronized
-    fun cookieHeader(host: String): String? =
-        store[host]?.takeIf { it.isNotEmpty() }?.joinToString("; ") { "${it.name}=${it.value}" }
+    fun cookieHeader(forHost: String): String? =
+        store[forHost]?.takeIf { it.isNotEmpty() }?.joinToString("; ") { "${it.name}=${it.value}" }
+
+    @Synchronized
+    fun clear() {
+        store.clear()
+        prefs.edit().remove(prefsKey).apply()
+    }
+
+    private fun persist(cookies: List<Cookie>) {
+        if (cookies.isEmpty()) {
+            prefs.edit().remove(prefsKey).apply()
+            return
+        }
+        val array = JSONArray()
+        for (cookie in cookies) array.put(cookieToJson(cookie))
+        prefs.edit().putString(prefsKey, array.toString()).apply()
+    }
+
+    private fun deserialize(raw: String, fallbackHost: String): List<Cookie> = try {
+        val array = JSONArray(raw)
+        buildList { for (i in 0 until array.length()) add(cookieFromJson(array.getJSONObject(i), fallbackHost)) }
+    } catch (e: Exception) {
+        emptyList()
+    }
+}
+
+private fun cookieToJson(cookie: Cookie): JSONObject = JSONObject()
+    .put("name", cookie.name)
+    .put("value", cookie.value)
+    .put("domain", cookie.domain)
+    .put("path", cookie.path)
+    .put("expiresAt", cookie.expiresAt)
+    .put("secure", cookie.secure)
+    .put("httpOnly", cookie.httpOnly)
+    .put("hostOnly", cookie.hostOnly)
+
+private fun cookieFromJson(json: JSONObject, fallbackHost: String): Cookie {
+    val builder = Cookie.Builder()
+        .name(json.getString("name"))
+        .value(json.getString("value"))
+        .path(json.optString("path", "/"))
+        .expiresAt(json.optLong("expiresAt", Long.MAX_VALUE))
+    val domain = json.optString("domain", fallbackHost)
+    if (json.optBoolean("hostOnly", true)) builder.hostOnlyDomain(domain) else builder.domain(domain)
+    if (json.optBoolean("secure", false)) builder.secure()
+    if (json.optBoolean("httpOnly", false)) builder.httpOnly()
+    return builder.build()
 }
 
 /**
  * Talks to a JapyScope device's JSON API (webui/app.py's `/api/v1` routes). One instance per
  * connected device; its cookie jar carries the login session for every call made through it.
  */
-class ApiClient(private val host: String, port: Int) {
+class ApiClient(context: Context, private val host: String, port: Int) {
 
     val baseUrl: String = "http://$host:$port"
-    private val cookieJar = InMemoryCookieJar()
+    private val cookieJar = PersistentCookieJar(context.applicationContext, host)
     private val client = OkHttpClient.Builder()
         .cookieJar(cookieJar)
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -71,7 +134,8 @@ class ApiClient(private val host: String, port: Int) {
     suspend fun login(code: String): ApiResult<Unit> =
         postJson("/api/v1/login", JSONObject().put("code", code)).map { }
 
-    suspend fun logout(): ApiResult<Unit> = postJson("/api/v1/logout", JSONObject()).map { }
+    suspend fun logout(): ApiResult<Unit> =
+        postJson("/api/v1/logout", JSONObject()).map { }.also { cookieJar.clear() }
 
     suspend fun isAuthenticated(): Boolean =
         when (val result = get("/api/v1/session")) {
@@ -129,6 +193,7 @@ class ApiClient(private val host: String, port: Int) {
                     if (json != null) ApiResult.Success(json)
                     else ApiResult.Failure("Unexpected response", it.code)
                 } else {
+                    if (it.code == 401) cookieJar.clear()
                     val errorsArray = json?.optJSONArray("errors")
                     val joinedErrors = errorsArray?.let { arr ->
                         (0 until arr.length()).joinToString("\n") { i -> arr.getString(i) }

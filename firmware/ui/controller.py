@@ -12,7 +12,7 @@ import subprocess
 import time
 import uuid
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
@@ -892,8 +892,9 @@ class ControllerUI:
             ]
         elif screen == "IDLE":
             aligned = self._truth(self.runtime.get("aligned", "false"))
+            now = datetime.fromtimestamp(self.clock(), tz=timezone.utc)
             lines = self._visible(
-                f"JapyScope {datetime.now():%H:%M:%S}", [self._t(k) for k in self.HOME],
+                f"JapyScope {now:%H:%M:%S}", [self._t(k) for k in self.HOME],
                 self._t("home.aligned") if aligned else self._t("home.not_aligned"),
             )
         elif screen == "MENU":
@@ -1454,7 +1455,12 @@ class ControllerUI:
         if s.screen == "TYPE": self._type(key); return
         if s.screen == "RESULTS":
             if self._move(key, max(1, len(s.results)), wrap=False): return
-            if key == "9": self._set("TYPE")
+            # Keeps s.text so the query can be refined, but the multi-tap
+            # cycle belongs to the typing that happened before this search
+            # -- continuing it here would let a same-key press land in the
+            # middle of the preserved text instead of starting a new
+            # character, same as BKSP already resets it mid-TYPE.
+            if key == "9": s.t9_key = None; self._set("TYPE")
             elif key == ENC_PUSH and s.results: self._confirm_slew(s.results[s.index], "RESULTS")
             return
         if s.screen == "WARN":

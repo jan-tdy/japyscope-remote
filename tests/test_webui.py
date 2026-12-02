@@ -5,7 +5,9 @@ import sys
 import time
 
 import pytest
+import requests
 
+from firmware.ui.search import SearchResult
 from shared.db import AccessCodeRepo, CatalogRepo, SettingsRepo, StateRepo, TelescopePairingRepo, db_session
 from shared.visual_astro import PairFetchResult, PairInitResult
 from webui.app import ANDROID_API_HEADER, ANDROID_API_HEADER_VALUE, create_app
@@ -79,6 +81,42 @@ def test_multi_catalog_create_and_item_add(tmp_path):
     assert b"Variables" in response.data and b"V445 Her" in response.data
 
 
+def test_catalog_lookup_fills_ra_dec(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(
+        webui_app.SmartSearch, "resolve_online",
+        lambda self, query: SearchResult(name="M31", ra="10.6847", dec="41.269", type="G", source="sesame"),
+    )
+    client, _ = authenticated_client(tmp_path)
+    response = client.get("/catalog/lookup?name=M31")
+    assert response.get_json() == {"name": "M31", "ra": "10.6847", "dec": "41.269", "type": "G"}
+
+
+def test_catalog_lookup_reports_no_match(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(webui_app.SmartSearch, "resolve_online", lambda self, query: None)
+    client, _ = authenticated_client(tmp_path)
+    response = client.get("/catalog/lookup?name=not-a-real-object")
+    assert response.status_code == 404
+    assert "No match found" in response.get_json()["error"]
+
+
+def test_catalog_lookup_reports_network_failure(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    def raise_offline(self, query):
+        raise requests.ConnectionError("offline")
+    monkeypatch.setattr(webui_app.SmartSearch, "resolve_online", raise_offline)
+    client, _ = authenticated_client(tmp_path)
+    response = client.get("/catalog/lookup?name=M31")
+    assert response.status_code == 502
+    assert "Online lookup failed" in response.get_json()["error"]
+
+
+def test_catalog_lookup_requires_a_name(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    assert client.get("/catalog/lookup?name=").status_code == 400
+
+
 def test_duplicate_catalog_rename_returns_message(tmp_path):
     client, db_path = authenticated_client(tmp_path)
     with db_session(db_path) as conn:
@@ -146,6 +184,17 @@ def test_login_requires_csrf(tmp_path):
     client = app.test_client()
     response = client.post("/", data={"code": "123456"})
     assert response.status_code == 400
+
+
+def test_login_session_survives_browser_restart(tmp_path):
+    from datetime import timedelta
+
+    client, _ = authenticated_client(tmp_path)
+    with client.session_transaction() as session:
+        assert session.permanent is True
+    set_cookie = client.get_cookie("session")
+    assert set_cookie is not None and set_cookie.expires is not None, "cookie must outlive the browser session"
+    assert client.application.config["PERMANENT_SESSION_LIFETIME"] >= timedelta(days=1)
 
 
 def test_login_locks_after_five_failures(tmp_path):
@@ -467,15 +516,23 @@ def test_sidebar_has_logout_and_it_logs_out(tmp_path):
     assert client.get("/status").status_code in (302, 401)
 
 
-def test_connectors_page_lists_four_connectors(tmp_path):
+def test_connectors_page_lists_five_connectors(tmp_path):
     client, _ = authenticated_client(tmp_path)
     page = client.get("/connectors").data
-    for name in (b"Stellarium", b"CCDciel", b"Visual Astro", b"MCP"):
+    for name in (b"Stellarium", b"CCDciel", b"Visual Astro", b"MCP", b"Home Assistant"):
         assert name in page
-    # Visual Astro has a real pairing flow now (see the dedicated
-    # test_visual_astro_* tests below) -- only the other three are still
-    # placeholders.
+    # Visual Astro and Home Assistant both have real content now (see the
+    # dedicated tests below) -- only the other three are still placeholders.
     assert page.count(b"Coming soon") == 3
+
+
+def test_connectors_page_shows_home_assistant_instructions_with_device_ip(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(webui_app, "_local_ip", lambda: "192.168.1.42")
+    client, _ = authenticated_client(tmp_path)
+    page = client.get("/connectors").get_data(as_text=True)
+    assert "INDI Client" in page and "HACS" in page
+    assert "192.168.1.42" in page
 
 
 def test_connectors_requires_login(tmp_path):
@@ -639,6 +696,7 @@ def test_visual_astro_connectors_page_shows_connect_when_not_linked(tmp_path):
     assert "Visual Astro" in page
     assert "Connect" in page
     assert "Disconnect" not in page
+    assert "Open Visual Astro" not in page
 
 
 def test_visual_astro_pair_start_shows_code_and_stores_pairing(tmp_path, monkeypatch):
@@ -658,6 +716,7 @@ def test_visual_astro_pair_start_shows_code_and_stores_pairing(tmp_path, monkeyp
 
     page = client.get("/connectors").get_data(as_text=True)
     assert pairing["code"] in page
+    assert 'href="https://visastro-dev.bombol.space"' in page and "Open Visual Astro" in page
 
 
 def test_visual_astro_pair_start_failure_does_not_store_pairing(tmp_path, monkeypatch):
@@ -845,6 +904,14 @@ def test_api_login_reports_session_state_and_lockout(tmp_path):
     assert client.get("/api/v1/session").get_json() == {"authenticated": False}
 
 
+def test_api_login_session_survives_app_restart(tmp_path):
+    client, _ = api_authenticated_client(tmp_path)
+    with client.session_transaction() as session:
+        assert session.permanent is True
+    set_cookie = client.get_cookie("session")
+    assert set_cookie is not None and set_cookie.expires is not None, "cookie must outlive the app process"
+
+
 def test_api_status_reports_state_and_toggles_live(tmp_path):
     client, db_path = api_authenticated_client(tmp_path)
     with db_session(db_path) as conn: StateRepo(conn).set("ra", "10:00:00")
@@ -885,6 +952,17 @@ def test_api_catalog_crud_and_csv_import(tmp_path):
     with db_session(db_path) as conn: assert CatalogRepo(conn).get_catalog(catalog_id) is None
 
 
+def test_api_catalog_lookup_fills_ra_dec(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(
+        webui_app.SmartSearch, "resolve_online",
+        lambda self, query: SearchResult(name="M31", ra="10.6847", dec="41.269", type="G", source="sesame"),
+    )
+    client, _ = api_authenticated_client(tmp_path)
+    response = client.get("/api/v1/catalog/lookup?name=M31")
+    assert response.get_json() == {"name": "M31", "ra": "10.6847", "dec": "41.269", "type": "G"}
+
+
 def test_api_connectors_visual_astro_start_and_poll(tmp_path, monkeypatch):
     import webui.app as webui_app
     monkeypatch.setattr(
@@ -903,6 +981,7 @@ def test_api_connectors_visual_astro_start_and_poll(tmp_path, monkeypatch):
     assert polled == {"status": "claimed"}
     state = client.get("/api/v1/connectors").get_json()
     assert state["visual_astro"]["linked"] is True
+    assert state["device_ip"]
 
     client.post("/api/v1/connectors/visual-astro/disconnect", headers=API_HEADERS)
     with db_session(db_path) as conn:

@@ -18,14 +18,19 @@ import socket
 import threading
 import time
 import urllib.parse
+from datetime import timedelta
 from functools import wraps
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import requests
+from defusedxml.common import DefusedXmlException
 from flask import Flask, Response, abort, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
+from xml.etree.ElementTree import ParseError
 
 from firmware.indi.manager import DEFAULT_DRIVER_BINARY, find_driver_child
 from firmware.ui.i18n import DEFAULT_LANGUAGE, LANGUAGES
+from firmware.ui.search import SmartSearch
 from firmware.ui.themes import DEFAULT_THEME, THEMES
 from shared.db import AccessCodeRepo, CatalogRepo, HARDWARE_COMPONENTS, SettingsRepo, StateRepo, TelescopePairingRepo, db_session
 from shared.scripts import custom_scripts_dir, list_custom_scripts, list_official_scripts
@@ -41,6 +46,8 @@ _SECRET_RE = re.compile(r"(?i)((?<![a-z])(?:password|passwd|passphrase|psk|secre
 # How long a Visual Astro pairing code stays valid once shown on the
 # Connectors page (TelescopePairingRepo.start()'s ttl_seconds).
 VISUAL_ASTRO_PAIRING_TTL_SECONDS = 600
+# Visual Astro's own web app, for the Connectors page's "Open" link.
+VISUAL_ASTRO_WEB_URL = "https://visastro-dev.bombol.space"
 
 MAX_UPLOAD_BYTES = 1_000_000
 MAX_LOGIN_ATTEMPTS = 5
@@ -351,6 +358,19 @@ def _default_action_runner(command: list[str]) -> None:
         raise subprocess.CalledProcessError(returncode, command)
 
 
+def _local_ip() -> str:
+    # UDP "connect" never sends a packet -- just asks the routing table
+    # which local address would be used, which is all we need here.
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("8.8.8.8", 80))
+        return sock.getsockname()[0]
+    except OSError:
+        return "unknown"
+    finally:
+        sock.close()
+
+
 def _visual_astro_client(settings: SettingsRepo) -> VisualAstroClient:
     return VisualAstroClient(
         project_url=settings.get("visual_astro_project_url", "") or VisualAstroClient().project_url,
@@ -457,6 +477,21 @@ def _parse_catalog_csv(upload) -> list[tuple[str, str, str, str, str]]:
     return items
 
 
+def _catalog_lookup(name: str) -> tuple[dict[str, str], int]:
+    """Resolves `name` to RA/Dec via CDS Sesame, reusing the same
+    firmware/ui/search.py SmartSearch the on-device SmartSearch feature
+    uses, for prefilling the catalog item add/edit forms. Returns either
+    ({"name", "ra", "dec", "type"}, 200) or ({"error"}, 404/502)."""
+    try:
+        result = SmartSearch().resolve_online(name)
+    except (requests.RequestException, ParseError, DefusedXmlException, ValueError) as exc:
+        logger.warning("CATALOG-LOOKUP-001 online lookup failed for %r: %s", name, exc)
+        return {"error": "Online lookup failed -- check the device's network connection."}, 502
+    if result is None:
+        return {"error": f'No match found for "{name}".'}, 404
+    return {"name": result.name, "ra": result.ra, "dec": result.dec, "type": result.type}, 200
+
+
 def validate_settings_form(form) -> tuple[dict[str, str], list[str]]:
     """The submitted editable settings (fields left out of the form are not
     touched) and one error message per invalid field."""
@@ -512,6 +547,11 @@ def create_app(
         SECRET_KEY=os.environ.get("JAPYSCOPE_SECRET_KEY") or secrets.token_hex(32),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
+        # 14 days: long enough that a legitimate user (Android app or browser) isn't bounced back
+        # to the access-code screen between visits, short enough to bound a stolen cookie's
+        # lifetime. A `japyscope-webui` service restart (new random SECRET_KEY, see below)
+        # invalidates every outstanding session regardless of this.
+        PERMANENT_SESSION_LIFETIME=timedelta(days=14),
         # release.yml packs the signed Android app into the release tree next to webui/.
         ANDROID_APP_DIR=os.environ.get(
             "JAPYSCOPE_ANDROID_APP_DIR",
@@ -597,6 +637,7 @@ def create_app(
             flash(message, "error")
             return render_template("login.html"), status
         session.clear()
+        session.permanent = True
         session["authenticated"] = True
         session["csrf_token"] = secrets.token_urlsafe(24)
         return redirect(url_for("status"))
@@ -752,6 +793,15 @@ def create_app(
             repo.update_item(item_id, name, request.form.get("ra", "").strip(), request.form.get("dec", "").strip(), request.form.get("type", "").strip(), request.form.get("note", "").strip())
         return redirect(url_for("catalog"))
 
+    @app.route("/catalog/lookup")
+    @auth_required
+    def catalog_lookup():
+        name = request.args.get("name", "").strip()
+        if not name or len(name) > 120:
+            return jsonify(error="Enter an object name to look up"), 400
+        payload, status = _catalog_lookup(name)
+        return jsonify(payload), status
+
     @app.route("/catalog/import-template")
     @auth_required
     def catalog_import_template():
@@ -795,6 +845,8 @@ def create_app(
             visual_astro_auth_failed=auth_failed,
             visual_astro_code=(pairing["code"] if pairing is not None else None),
             visual_astro_remaining=remaining,
+            visual_astro_web_url=VISUAL_ASTRO_WEB_URL,
+            device_ip=_local_ip(),
         )
 
     @app.route("/connectors/visual-astro/start", methods=["POST"])
@@ -1014,6 +1066,7 @@ def create_app(
         if not ok:
             return jsonify(error=message), status
         session.clear()
+        session.permanent = True
         session["authenticated"] = True
         return jsonify(ok=True)
 
@@ -1135,6 +1188,15 @@ def create_app(
             repo.delete_item(item_id)
         return jsonify(ok=True)
 
+    @app.route("/api/v1/catalog/lookup")
+    @auth_required
+    def api_catalog_lookup():
+        name = request.args.get("name", "").strip()
+        if not name or len(name) > 120:
+            return jsonify(error="Enter an object name to look up"), 400
+        payload, status = _catalog_lookup(name)
+        return jsonify(payload), status
+
     @app.route("/api/v1/catalog/<int:catalog_id>/import", methods=["POST"])
     @auth_required
     def api_catalog_import(catalog_id: int):
@@ -1158,12 +1220,15 @@ def create_app(
             auth_failed = linked and settings.get(VISUAL_ASTRO_AUTH_FAILED_SETTING) == "1"
             pairing = TelescopePairingRepo(conn).current()
         remaining = max(0, int(pairing["expires_at"] - time.time())) if pairing is not None else 0
-        return jsonify(visual_astro={
-            "linked": linked,
-            "auth_failed": auth_failed,
-            "code": pairing["code"] if pairing is not None else None,
-            "remaining": remaining,
-        })
+        return jsonify(
+            visual_astro={
+                "linked": linked,
+                "auth_failed": auth_failed,
+                "code": pairing["code"] if pairing is not None else None,
+                "remaining": remaining,
+            },
+            device_ip=_local_ip(),
+        )
 
     @app.route("/api/v1/connectors/visual-astro/start", methods=["POST"])
     @auth_required

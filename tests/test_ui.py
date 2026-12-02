@@ -749,6 +749,23 @@ def test_back_key_from_parked_screen_goes_home():
     finally: conn.close(); os.unlink(path)
 
 
+def test_idle_screen_clock_uses_the_injectable_utc_clock_not_the_os_wall_clock():
+    # Every other time-dependent computation here (live altitude, slew
+    # target precession, boot park-sync) goes through self.clock(), a UTC
+    # epoch, specifically so it's deterministic under test and never
+    # depends on the host's configured timezone. The Home screen's clock
+    # text used naive datetime.now() instead -- the host OS's local wall
+    # time, not UTC and not overridable via self.clock(). Harmless by
+    # itself as long as the Pi's system timezone is UTC, but inconsistent
+    # with this project's "everything is UTC" design and untestable.
+    ui, conn, path = make_ui()
+    try:
+        ui.clock = lambda: 1_700_000_000.0  # 2023-11-14T22:13:20Z
+        ui._set("IDLE")
+        assert any("22:13:20" in line for line in ui.display.lines)
+    finally: conn.close(); os.unlink(path)
+
+
 def test_unpark_from_menu_toggle_calls_indi_unpark():
     ui, conn, path = make_ui()
     try:
@@ -2812,6 +2829,28 @@ def test_smartsearch_types_catalog_designations_with_digits_and_spaces():
         for key, presses in (("5", 2), ("3", 1), ("1", 3), ("0", 2), ("7", 4), ("0", 1), ("0", 1), ("0", 1)):
             _t9(ui, now, key, presses)
         assert ui.state.text == "ngc 7000"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_smartsearch_back_from_results_starts_a_new_letter_not_a_stale_cycle():
+    # RESULTS -> TYPE ("9") keeps s.text so the query can be refined, but
+    # it must not keep the multi-tap cycle from the typing that happened
+    # before the search -- otherwise a same-key press lands inside the
+    # preserved text instead of starting a new character (the fresh
+    # CATALOG_MENU -> TYPE entry already resets this; this path didn't).
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui._set("TYPE")
+        ui.handle("1")  # 'a'
+        assert ui.state.text == "a"
+        ui.state.screen = "RESULTS"
+        now[0] += 0.1  # well within the 0.65s multi-tap window
+        ui.handle("9")  # back to TYPE
+        assert ui.state.screen == "TYPE" and ui.state.text == "a"
+        ui.handle("1")  # same key again, still inside that old window
+        assert ui.state.text == "aa"  # a new 'a', not a cycle to 'b'
     finally: conn.close(); os.unlink(path)
 
 
