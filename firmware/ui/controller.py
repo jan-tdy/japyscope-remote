@@ -221,6 +221,7 @@ class UIState:
     t9_key: Optional[str] = None
     t9_pos: int = 0
     t9_at: float = 0.0
+    bksp_at: float = 0.0
     results: list[SearchResult] = field(default_factory=list)
     online_available: bool = True
     selected: Optional[SearchResult] = None
@@ -1564,7 +1565,7 @@ class ControllerUI:
             # -- continuing it here would let a same-key press land in the
             # middle of the preserved text instead of starting a new
             # character, same as BKSP already resets it mid-TYPE.
-            if key == "9": s.t9_key = None; self._set("TYPE")
+            if key == "9": s.t9_key = None; s.bksp_at = 0.0; self._set("TYPE")
             elif key == ENC_PUSH and s.results: self._confirm_slew(s.results[s.index], "RESULTS")
             return
         if s.screen == "WARN":
@@ -1867,7 +1868,7 @@ class ControllerUI:
 
     def _open_catalog(self) -> None:
         s = self.state
-        if s.index == 0: s.text = ""; s.t9_key = None; self._set("TYPE")
+        if s.index == 0: s.text = ""; s.t9_key = None; s.bksp_at = 0.0; self._set("TYPE")
         elif s.index == 1: self._set("CUSTOM_CATALOGS")
         else:
             s.catalog_id = None; s.catalog_title = self.CATALOG[s.index]
@@ -1928,7 +1929,20 @@ class ControllerUI:
         if key == FN2: self._set("CATALOG_MENU"); return
         if key == ENC_PUSH and s.text:
             s.results, s.online_available = self.search.search(s.text, self._local_objects()); self._set("RESULTS"); return
-        if key == BKSP: s.text = s.text[:-1]; s.t9_key = None; self.render(coalesce=True); return
+        if key == BKSP:
+            now = self.clock()
+            # Same quick-repeat idiom as "0"'s digit/space cycle below:
+            # a second BKSP within the window clears the whole typed
+            # string instead of one more character, so starting over
+            # doesn't mean holding BKSP down one character at a time.
+            if s.text and now - s.bksp_at <= 0.65:
+                s.text = ""
+            else:
+                s.text = s.text[:-1]
+            s.bksp_at = now
+            s.t9_key = None
+            self.render(coalesce=True)
+            return
         if key not in T9: return
         now = self.clock(); letters = T9[key]
         if s.t9_key == key and now - s.t9_at <= 0.65 and s.text:

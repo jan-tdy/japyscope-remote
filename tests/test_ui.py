@@ -3176,6 +3176,74 @@ def test_smartsearch_back_from_results_starts_a_new_letter_not_a_stale_cycle():
     finally: conn.close(); os.unlink(path)
 
 
+def test_smartsearch_double_tap_bksp_clears_the_whole_text():
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui._set("TYPE")
+        for key, presses in (("5", 1), ("4", 1), ("1", 1)):  # "m" "j" "a" -> "mja"
+            _t9(ui, now, key, presses)
+        assert ui.state.text == "mja"
+
+        now[0] += 0.1  # within the quick-repeat window
+        ui.handle(BKSP)  # first press: one character, same as ever
+        assert ui.state.text == "mj"
+        now[0] += 0.1  # still within the window
+        ui.handle(BKSP)  # second press within the window: clears everything
+        assert ui.state.text == ""
+    finally: conn.close(); os.unlink(path)
+
+
+def test_smartsearch_single_bksp_presses_only_delete_one_character_each():
+    # Presses spaced further apart than the quick-repeat window must
+    # each remove exactly one character, same as before this existed.
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui._set("TYPE")
+        for key, presses in (("5", 1), ("4", 1), ("1", 1)):  # "mja"
+            _t9(ui, now, key, presses)
+        assert ui.state.text == "mja"
+
+        now[0] += 1.0  # outside the quick-repeat window every time
+        ui.handle(BKSP); assert ui.state.text == "mj"
+        now[0] += 1.0
+        ui.handle(BKSP); assert ui.state.text == "m"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_smartsearch_bksp_clear_window_does_not_survive_leaving_and_retyping():
+    # A double-tap-clear's timing window from a previous SmartSearch
+    # session must not carry over into a new one -- otherwise the first
+    # BKSP press after retyping could wrongly clear everything instead
+    # of removing one character, purely because of when the *previous*
+    # session's BKSP press happened to land.
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui._set("TYPE")
+        ui.handle("1")  # 'a'
+        now[0] += 0.1
+        ui.handle(BKSP)  # sets bksp_at; text back to "" either way (single char)
+        ui.handle(FN2)  # cancel out of SmartSearch
+        assert ui.state.screen == "CATALOG_MENU"
+
+        ui.handle(ENC_PUSH)  # back into a fresh SmartSearch (index 0)
+        assert ui.state.screen == "TYPE" and ui.state.text == ""
+        ui.handle("1")  # 'a'
+        now[0] += 0.1
+        ui.handle("4")  # a different T9 key -- a fresh second character, "aj"
+        assert ui.state.text == "aj"
+
+        now[0] += 0.1  # within 0.65s of the *previous session's* stale bksp_at too
+        ui.handle(BKSP)
+        assert ui.state.text == "a"  # one character removed, not cleared
+    finally: conn.close(); os.unlink(path)
+
+
 def test_keypad_0_still_types_zero_on_a_single_press():
     ui, conn, path = make_ui()
     try:
