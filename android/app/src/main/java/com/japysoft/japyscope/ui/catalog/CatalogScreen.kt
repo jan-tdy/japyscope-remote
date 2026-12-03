@@ -277,6 +277,10 @@ private fun CatalogDetailScreen(
                 TextButton(onClick = {
                     enqueueAuthenticatedDownload(context, repository, "/catalog/import-template", "japyscope-catalog-import-template.csv")
                 }) { Text("Sample CSV") }
+                TextButton(onClick = {
+                    val fileName = catalog.name.replace(Regex("[^A-Za-z0-9 _.-]+"), "_").trim(' ', '.', '_').ifEmpty { "catalog" }
+                    enqueueAuthenticatedDownload(context, repository, "/catalog/${catalog.id}/export", "$fileName.csv")
+                }) { Text("Export CSV") }
             }
 
             if (catalog.items.isEmpty()) {

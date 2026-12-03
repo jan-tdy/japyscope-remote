@@ -386,6 +386,53 @@ def test_catalog_import_template_download(tmp_path):
     assert response.data.decode("utf-8").splitlines()[0] == "name,ra,dec,type,note"
 
 
+def test_catalog_export_round_trips_with_import(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        repo = CatalogRepo(conn)
+        catalog_id = repo.create_catalog("Messier")
+        repo.add_item(catalog_id, "M31", "00:42:44", "+41:16:09", "Galaxy", "Andromeda Galaxy")
+        repo.add_item(catalog_id, "M42", "05:35:17", "-05:23:28", "Nebula", "Orion Nebula")
+
+    response = client.get(f"/catalog/{catalog_id}/export")
+    assert response.status_code == 200
+    assert response.mimetype == "text/csv"
+    assert 'filename="Messier.csv"' in response.headers["Content-Disposition"]
+    rows = response.data.decode("utf-8").splitlines()
+    assert rows[0] == "name,ra,dec,type,note"
+    assert rows[1] == "M31,00:42:44,+41:16:09,Galaxy,Andromeda Galaxy"
+    assert rows[2] == "M42,05:35:17,-05:23:28,Nebula,Orion Nebula"
+
+    # Re-importing the export into a fresh catalog must reproduce the same items.
+    with db_session(db_path) as conn:
+        second_id = CatalogRepo(conn).create_catalog("Messier copy")
+    import_response = client.post(
+        f"/catalog/{second_id}/import",
+        data={"csrf_token": csrf(client), "file": (io.BytesIO(response.data), "export.csv")},
+        content_type="multipart/form-data",
+    )
+    assert import_response.status_code == 302
+    with db_session(db_path) as conn:
+        items = CatalogRepo(conn).list_items(second_id)
+    assert [item["name"] for item in items] == ["M31", "M42"]
+
+
+def test_catalog_export_unknown_catalog_404s(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    assert client.get("/catalog/999/export").status_code == 404
+
+
+def test_catalog_export_sanitizes_the_filename(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        catalog_id = CatalogRepo(conn).create_catalog('we"ird/na\r\nme')
+    response = client.get(f"/catalog/{catalog_id}/export")
+    assert response.status_code == 200
+    disposition = response.headers["Content-Disposition"]
+    assert "\r" not in disposition and "\n" not in disposition and '\\"' not in disposition
+    assert 'filename="we_ird_na_me.csv"' in disposition
+
+
 def test_system_update_action_starts_update_service(tmp_path):
     triggered = []
     db_path = str(tmp_path / "web.db")

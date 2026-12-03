@@ -18,6 +18,7 @@
   <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem;">
     <h3 style="margin: 0;">{{ catalog.name }}</h3>
     <div class="form-row">
+      <a class="button" href="{{ url_for('catalog_export', catalog_id=catalog.id) }}">Export CSV</a>
       <form class="inline" method="post" action="{{ url_for('catalog_rename', catalog_id=catalog.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input name="name" value="{{ catalog.name }}" maxlength="80" style="max-width: 12rem;">

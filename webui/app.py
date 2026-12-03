@@ -451,6 +451,30 @@ ANDROID_API_HEADER = "X-Japyscope-App"
 ANDROID_API_HEADER_VALUE = "android"
 
 
+_FILENAME_UNSAFE_RE = re.compile(r"[^A-Za-z0-9 _.-]+")
+
+
+def _safe_download_filename(name: str, extension: str) -> str:
+    """A Content-Disposition filename derived from arbitrary user text (a
+    catalog name can be almost anything up to 80 chars) -- strips
+    whatever could break the header (quotes, control characters, CRLF)
+    or be awkward to save as a literal filename. Never empty."""
+    cleaned = _FILENAME_UNSAFE_RE.sub("_", name).strip(" ._") or "catalog"
+    return f"{cleaned}{extension}"
+
+
+def _catalog_csv_rows(items) -> str:
+    """Renders catalog items into the same name,ra,dec,type,note shape
+    catalog_import_template() documents and _parse_catalog_csv() reads
+    back, so export -> edit -> re-import round-trips losslessly."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["name", "ra", "dec", "type", "note"])
+    for item in items:
+        writer.writerow([item["name"], item["ra"], item["dec"], item["type"], item["note"]])
+    return buffer.getvalue()
+
+
 def _parse_catalog_csv(upload) -> list[tuple[str, str, str, str, str]]:
     """Parses an uploaded catalog CSV into (name, ra, dec, type, note) rows,
     raising ValueError with a user-facing message on any problem. Used by
@@ -854,6 +878,21 @@ def create_app(
             buffer.getvalue(),
             mimetype="text/csv",
             headers={"Content-Disposition": "attachment; filename=japyscope-catalog-import-template.csv"},
+        )
+
+    @app.route("/catalog/<int:catalog_id>/export")
+    @auth_required
+    def catalog_export(catalog_id: int):
+        with db_session(app.config["DATABASE"]) as conn:
+            repo = CatalogRepo(conn)
+            row = repo.get_catalog(catalog_id)
+            if row is None: abort(404)
+            items = repo.list_items(catalog_id)
+        filename = _safe_download_filename(row["name"], ".csv")
+        return Response(
+            _catalog_csv_rows(items),
+            mimetype="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
     @app.route("/catalog/<int:catalog_id>/import", methods=["POST"])
