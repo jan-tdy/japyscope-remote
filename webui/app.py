@@ -151,7 +151,8 @@ def collect_journal(active_units: list[str], lines: int) -> tuple[str, str]:
     try:
         direct = run_journalctl(use_sudo=False)
     except (OSError, subprocess.SubprocessError) as exc:
-        failure_detail = f"journalctl failed: {exc}"
+        logger.exception("journalctl failed")
+        failure_detail = "journalctl failed; see server log for details"
 
     needs_sudo = True
     if direct is not None:
@@ -168,7 +169,8 @@ def collect_journal(active_units: list[str], lines: int) -> tuple[str, str]:
             sudo_proc = run_journalctl(use_sudo=True)
         except (OSError, subprocess.SubprocessError) as exc:
             if not raw:
-                failure_detail = f"sudo journalctl failed: {exc}"
+                logger.exception("sudo journalctl failed")
+                failure_detail = "sudo journalctl failed; see server log for details"
         else:
             if sudo_proc.returncode == 0:
                 raw = (sudo_proc.stdout or "").strip()
