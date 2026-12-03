@@ -42,6 +42,9 @@
 
 <div class="log-toolbar">
   <button type="button" id="raw-toggle" aria-expanded="false" aria-controls="log-output">Raw log</button>
+  <label style="margin-left: 0.75rem;">
+    <input type="checkbox" id="follow-toggle"> Follow (tail -f) in Raw log
+  </label>
 </div>
 
 <div id="structured-logs" class="log-list" aria-label="Structured journal entries">
@@ -81,12 +84,34 @@
 <script>
 var rawLog = document.getElementById('log-output');
 var rawToggle = document.getElementById('raw-toggle');
+var followToggle = document.getElementById('follow-toggle');
+
+// The raw log is oldest-on-top, newest-on-bottom (the usual journalctl
+// order) -- "follow" there means tail -f, scroll to the bottom. The
+// structured list above is deliberately newest-first (see the entries=
+// comment in webui/app.py), so the newest entry is already visible at
+// the top without scrolling; following only does something in Raw log.
+try { followToggle.checked = localStorage.getItem('diagnosticsFollow') === '1'; } catch (e) {}
+
+function followIfEnabled() {
+  if (!followToggle.checked || rawLog.hidden) return;
+  window.scrollTo(0, document.body.scrollHeight);
+}
+
+followToggle.addEventListener('change', function() {
+  try { localStorage.setItem('diagnosticsFollow', followToggle.checked ? '1' : '0'); } catch (e) {}
+  followIfEnabled();
+});
+
 rawToggle.addEventListener('click', function() {
   var showRaw = rawLog.hidden;
   rawLog.hidden = !showRaw;
   document.getElementById('structured-logs').hidden = showRaw;
   rawToggle.setAttribute('aria-expanded', String(showRaw));
+  followIfEnabled();
 });
+
+followIfEnabled();  // on page load -- covers Refresh, the unit/lines selects, and reopening this page
 
 var logEntries = Array.prototype.slice.call(document.querySelectorAll('#structured-logs .log-entry'));
 var levelFilters = Array.prototype.slice.call(document.querySelectorAll('.log-level-filter'));

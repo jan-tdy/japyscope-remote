@@ -359,6 +359,13 @@ def test_diagnostics_structured_entries_show_newest_first(tmp_path, monkeypatch)
     assert structured.index("third") < structured.index("second") < structured.index("first")
 
 
+def test_diagnostics_page_has_a_follow_toggle_for_the_raw_log(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    page = client.get("/diagnostics").get_data(as_text=True)
+    assert 'id="follow-toggle"' in page
+    assert "diagnosticsFollow" in page  # persisted across reloads
+
+
 def test_diagnostics_uses_sudo_fallback_output(tmp_path, monkeypatch):
     from webui import app as app_module
 
