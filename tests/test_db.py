@@ -1,5 +1,6 @@
 import os
 import tempfile
+import time
 
 import pytest
 
@@ -173,6 +174,18 @@ def test_state_is_separate_from_settings(conn):
     state.set("aligned", "false")
     assert state.get("parked") == "true"
     assert SettingsRepo(conn).get("parked") is None
+
+
+def test_state_get_updated_at_tracks_when_a_key_was_last_set(conn):
+    state = StateRepo(conn)
+    assert state.get_updated_at("parked") is None  # never set
+    before = time.time()
+    state.set("parked", "true")
+    after = time.time()
+    assert before <= state.get_updated_at("parked") <= after
+
+    state.set("parked", "false")  # re-set updates the timestamp too
+    assert state.get_updated_at("parked") >= after
 
 
 def test_concurrent_connections_read_during_write(conn):

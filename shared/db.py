@@ -505,6 +505,15 @@ class StateRepo:
         ).fetchone()
         return row["value"] if row else default
 
+    def get_updated_at(self, key: str) -> Optional[float]:
+        """When `key` was last written (set()'s own time.time()), or None
+        if it's never been set -- e.g. the Status page's "how stale is
+        this diagnostic value" display."""
+        row = self.conn.execute(
+            "SELECT updated_at FROM state WHERE key = ?", (key,)
+        ).fetchone()
+        return row["updated_at"] if row else None
+
     def delete(self, key: str) -> None:
         self.conn.execute("DELETE FROM state WHERE key = ?", (key,))
         self.conn.commit()

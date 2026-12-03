@@ -780,6 +780,23 @@ def test_status_shows_indi_process_and_connection_state(tmp_path, monkeypatch):
     assert "Mount connection</strong></td>\n      <td>connected" in page
 
 
+def test_status_shows_when_the_driver_read_back_was_never_polled(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    page = client.get("/status").get_data(as_text=True)
+    assert "Last polled: never" in page
+
+
+def test_status_shows_when_the_driver_read_back_was_last_polled(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        # _refresh_diagnostics() writes all 5 of these together -- any one's
+        # updated_at stands in for "when was this driver read-back polled".
+        StateRepo(conn).set("indi_time_utc", "2023-11-14T22:13:20")
+    page = client.get("/status").get_data(as_text=True)
+    assert "Last polled: never" not in page
+    assert "Last polled:" in page and "UTC" in page
+
+
 def test_indi_process_status_handles_missing_pgrep(monkeypatch):
     import webui.app as webui_app
     def fail(*_a, **_k): raise FileNotFoundError("pgrep")
