@@ -1028,10 +1028,18 @@ class ControllerUI:
             lines = self._visible("Search results", labels or ["Nothing found"], note + " · 9=back")
         elif screen == "WARN":
             warnings = []
-            if not self._truth(self.runtime.get("aligned", "false")):
+            not_aligned = not self._truth(self.runtime.get("aligned", "false"))
+            if not_aligned:
                 warnings.append("Not aligned — pointing may be off")
-            if s.selected and s.selected.alt is not None and s.selected.alt < 0:
-                warnings.append("Object below horizon")
+            below_horizon = s.selected and s.selected.alt is not None and s.selected.alt < 0
+            if below_horizon:
+                warnings.append(f"Below horizon ({s.selected.alt:.0f}°)")
+                # Only room for a 3rd line (4-line panel: title + 2 + footer)
+                # when "Not aligned" isn't already taking the other slot.
+                if not not_aligned:
+                    hours = self._rise_estimate(s.selected)
+                    if hours is not None:
+                        warnings.append("Rising now" if hours < 0.1 else f"Rises in ~{hours:.1f}h")
             lines = ["WARNING", *(warnings or ["Confirm slew"]), "push=slew · 9=back"]
         elif screen == "TRACK":
             obj = s.selected or SearchResult("Unknown")
@@ -1895,6 +1903,25 @@ class ControllerUI:
             return obj
         alt = astro.altitude_degrees(ra_deg, dec_deg, latitude, longitude, self.clock())
         return replace(obj, alt=alt)
+
+    def _rise_estimate(self, obj: SearchResult) -> Optional[float]:
+        """Hours until `obj` rises above the horizon at the configured
+        site, for the WARN screen's "below horizon" message -- None if
+        that can't be computed (missing location/unparseable RA/Dec) or
+        the object is circumpolar/never visible there, same caveats as
+        `shared.astro.hours_until_rise()`. Deliberately untouched by
+        precession, same as `_with_live_alt()`'s own altitude above --
+        consistent with what's already on screen, not pointing-grade."""
+        ra_deg = astro.ra_to_degrees(obj.ra)
+        dec_deg = astro.dec_to_degrees(obj.dec)
+        if ra_deg is None or dec_deg is None:
+            return None
+        try:
+            latitude = float(self.settings.get("latitude", "0.0"))
+            longitude = float(self.settings.get("longitude", "0.0"))
+        except (TypeError, ValueError):
+            return None
+        return astro.hours_until_rise(ra_deg, dec_deg, latitude, longitude, self.clock())
 
     def _type(self, key: str) -> None:
         s = self.state

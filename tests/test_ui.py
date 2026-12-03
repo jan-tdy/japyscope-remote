@@ -3,6 +3,7 @@ import os
 import sqlite3
 import subprocess
 import tempfile
+from dataclasses import replace
 
 import pytest
 import requests
@@ -1308,6 +1309,78 @@ def test_slew_screen_shows_no_progress_line_without_a_known_current_position():
         assert ui.state.slew_start_separation_deg is None
         ui.render()
         assert ui.display.lines[2] == ""
+    finally: conn.close(); os.unlink(path)
+
+
+def _just_set_target(latitude: float, dec: float, when_epoch: float) -> SearchResult:
+    """A SearchResult whose RA places it just past setting (below the
+    horizon, heading further down) for `latitude`/`dec` at `when_epoch`
+    -- same deterministic construction test_astro.py's own
+    hours_until_rise tests use, so "below horizon right now" doesn't
+    depend on whatever the wall-clock happens to be."""
+    import math as _math
+    from datetime import datetime as _datetime, timezone as _timezone
+    when_utc = _datetime.fromtimestamp(when_epoch, tz=_timezone.utc)
+    lst_deg = astro._gmst_degrees(when_utc)  # longitude 0 => LST == GMST
+    h_rise = _math.degrees(_math.acos(
+        max(-1.0, min(1.0, -_math.tan(_math.radians(latitude)) * _math.tan(_math.radians(dec))))
+    ))
+    ra_deg = (lst_deg - (h_rise + 0.5)) % 360.0
+    alt = astro.altitude_degrees(ra_deg, dec, latitude, 0.0, when_epoch)
+    return replace(SearchResult(f"RA {ra_deg:.4f} Dec {dec}", ra=f"{ra_deg}d", dec=f"{dec}d"), alt=alt)
+
+
+def test_warn_screen_shows_altitude_and_rise_estimate_when_aligned():
+    ui, conn, path = make_ui()
+    try:
+        when_epoch = 1_700_000_000.0
+        StateRepo(conn).set("aligned", "true")
+        SettingsRepo(conn).set("latitude", "35.0")
+        SettingsRepo(conn).set("longitude", "0.0")
+        ui.clock = lambda: when_epoch
+        ui.state.selected = _just_set_target(35.0, 10.0, when_epoch)
+        assert ui.state.selected.alt < 0  # sanity: genuinely below horizon right now
+
+        ui._set("WARN")
+        lines = ui.display.lines
+        assert lines[0] == "WARNING"
+        assert any("Below horizon" in line for line in lines)
+        assert any(("Rises in" in line) or ("Rising now" in line) for line in lines)
+        assert len(lines) == 4
+    finally: conn.close(); os.unlink(path)
+
+
+def test_warn_screen_omits_rise_estimate_when_also_not_aligned():
+    # Only 2 content rows fit on the 4-line panel (title + footer take
+    # the other two) -- "Not aligned" already uses the other slot.
+    ui, conn, path = make_ui()
+    try:
+        when_epoch = 1_700_000_000.0
+        SettingsRepo(conn).set("latitude", "35.0")
+        SettingsRepo(conn).set("longitude", "0.0")
+        ui.clock = lambda: when_epoch
+        ui.state.selected = _just_set_target(35.0, 10.0, when_epoch)
+        ui._set("WARN")
+        lines = ui.display.lines
+        assert any("Not aligned" in line for line in lines)
+        assert any("Below horizon" in line for line in lines)
+        assert not any("Rises" in line for line in lines)
+        assert len(lines) == 4
+    finally: conn.close(); os.unlink(path)
+
+
+def test_warn_screen_below_horizon_without_a_rise_estimate_when_never_visible():
+    # At the north pole, a target south of the celestial equator never rises.
+    ui, conn, path = make_ui()
+    try:
+        StateRepo(conn).set("aligned", "true")
+        SettingsRepo(conn).set("latitude", "90.0")
+        SettingsRepo(conn).set("longitude", "0.0")
+        ui.state.selected = replace(SearchResult("South", ra="0h", dec="-30d"), alt=-30.0)
+        ui._set("WARN")
+        lines = ui.display.lines
+        assert any("Below horizon" in line for line in lines)
+        assert not any("Rises" in line or "Rising now" in line for line in lines)
     finally: conn.close(); os.unlink(path)
 
 
