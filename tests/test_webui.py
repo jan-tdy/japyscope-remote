@@ -972,6 +972,15 @@ def test_visual_astro_disconnect_clears_token_even_if_revoke_fails(tmp_path, mon
         assert not SettingsRepo(conn).get("visual_astro_device_token")
 
 
+def test_settings_page_timezone_field_has_a_suggestion_list(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    page = client.get("/settings").get_data(as_text=True)
+    assert 'id="timezone"' in page
+    assert 'list="timezone-list"' in page
+    assert '<datalist id="timezone-list">' in page
+    assert 'value="Europe/Madrid"' in page  # the project's own site
+
+
 def test_settings_page_exposes_japyscope_min_duration(tmp_path):
     client, _ = authenticated_client(tmp_path)
     page = client.get("/settings").get_data(as_text=True)
