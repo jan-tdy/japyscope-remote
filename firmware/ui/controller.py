@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional, Sequence
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from firmware.hal.backlight.base import BacklightHAL
 from firmware.hal.backlight.simulator import SimulatorBacklight
@@ -960,6 +961,10 @@ class ControllerUI:
         elif screen == "IDLE":
             aligned = self._truth(self.runtime.get("aligned", "false"))
             now = datetime.fromtimestamp(self.clock(), tz=timezone.utc)
+            try:
+                now = now.astimezone(ZoneInfo(self.settings.get("timezone", "UTC")))
+            except (TypeError, ValueError, ZoneInfoNotFoundError):
+                pass
             lines = self._visible(
                 f"JapyScope {now:%H:%M:%S}", [self._t(k) for k in self.HOME],
                 self._t("home.aligned") if aligned else self._t("home.not_aligned"),
