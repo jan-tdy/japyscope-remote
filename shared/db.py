@@ -137,6 +137,11 @@ DEFAULT_SETTINGS = {
     # or simulated per hw_sim_joystick below. --simulate always enables a
     # simulated joystick regardless of this setting, for laptop-only dev.
     "joystick_enabled": "0",
+    # Settings -> Debug logging. Raises both this process's and the
+    # firmware controller's root logger to DEBUG without editing
+    # /etc/japyscope/environment or restarting either service -- see
+    # webui/app.py's settings() route and ControllerUI._poll_debug_logging().
+    "debug_logging": "0",
     # Per-component hardware bring-up overrides: "1" = simulated, "0"/absent
     # = real hardware. Independent of --simulate (which forces everything
     # simulated regardless of these) — for wiring up one piece at a time

@@ -1,4 +1,5 @@
 import io
+import logging
 import re
 import subprocess
 import sys
@@ -895,6 +896,45 @@ def test_settings_saves_a_valid_form(tmp_path):
         assert repo.get("latitude") == "38.17687"
         assert repo.get("timezone") == "Europe/Madrid"
         assert repo.get("park_az") == "180"
+
+
+def test_settings_debug_logging_toggle_saves_and_applies_immediately(tmp_path):
+    # Set before create_app() (inside authenticated_client()) so BASE_LOG_LEVEL
+    # actually captures WARNING -- the assertion below is that turning the
+    # toggle off restores *this*, not a hardcoded INFO.
+    logging.getLogger().setLevel(logging.WARNING)
+    client, db_path = authenticated_client(tmp_path)
+    try:
+        page = client.get("/settings").get_data(as_text=True)
+        assert 'name="debug_logging"' in page
+
+        response = client.post(
+            "/settings", data={"csrf_token": csrf(client), **_VALID_SETTINGS, "debug_logging": "1"},
+        )
+        assert response.status_code == 302
+        with db_session(db_path) as conn:
+            assert SettingsRepo(conn).get("debug_logging") == "1"
+        assert logging.getLogger().level == logging.DEBUG
+
+        client.post("/settings", data={"csrf_token": csrf(client), **_VALID_SETTINGS})
+        with db_session(db_path) as conn:
+            assert SettingsRepo(conn).get("debug_logging") == "0"
+        # Restores the process's own base level, not a hardcoded INFO.
+        assert logging.getLogger().level == logging.WARNING
+    finally:
+        logging.getLogger().setLevel(logging.WARNING)
+
+
+def test_create_app_applies_debug_logging_already_enabled_on_restart(tmp_path):
+    db_path = str(tmp_path / "restart.db")
+    with db_session(db_path) as conn:
+        SettingsRepo(conn).set("debug_logging", "1")
+    logging.getLogger().setLevel(logging.WARNING)
+    try:
+        create_app(db_path)
+        assert logging.getLogger().level == logging.DEBUG
+    finally:
+        logging.getLogger().setLevel(logging.WARNING)
 
 
 @pytest.mark.parametrize("field, value", [

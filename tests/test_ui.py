@@ -1,3 +1,4 @@
+import logging
 import os
 import sqlite3
 import subprocess
@@ -3311,6 +3312,57 @@ def test_tick_polls_diagnostics_on_its_own_slower_cadence():
         ui.tick()
         assert len(calls) == 2
     finally: conn.close(); os.unlink(path)
+
+
+def test_debug_logging_setting_raises_and_restores_the_root_logger_level():
+    # Settings -> Debug logging (webui/app.py) is a separate process; this
+    # one finds out by polling the shared setting, same pattern as
+    # _refresh_diagnostics() above.
+    root = logging.getLogger()
+    original_level = root.level
+    root.setLevel(logging.WARNING)  # before make_ui(), which captures _base_log_level at construction
+    ui, conn, path = make_ui()
+    try:
+        assert ui._base_log_level == logging.WARNING
+        SettingsRepo(conn).set("debug_logging", "1")
+        ui._poll_debug_logging()
+        assert root.level == logging.DEBUG
+
+        SettingsRepo(conn).set("debug_logging", "0")
+        ui._poll_debug_logging()
+        # Restores the level the process actually started at, not a
+        # hardcoded INFO that would clobber a more verbose deployment default.
+        assert root.level == logging.WARNING
+    finally:
+        conn.close(); os.unlink(path); root.setLevel(original_level)
+
+
+def test_tick_polls_debug_logging_on_its_own_slower_cadence():
+    ui, conn, path = make_ui()
+    root = logging.getLogger()
+    original_level = root.level
+    root.setLevel(logging.WARNING)
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui.state.last_status_at = now[0]
+        ui.state.last_diagnostics_at = now[0]
+        SettingsRepo(conn).set("debug_logging", "1")
+        ui.tick()
+        assert root.level == logging.DEBUG, "must poll once immediately, same as _refresh_diagnostics()"
+
+        root.setLevel(logging.WARNING)
+        SettingsRepo(conn).set("debug_logging", "0")
+        now[0] += controller_module.DEBUG_LOGGING_POLL_SECONDS - 1
+        ui.tick()
+        assert root.level == logging.WARNING, "no poll yet -- nothing should have changed it anyway"
+
+        SettingsRepo(conn).set("debug_logging", "1")
+        now[0] += 1
+        ui.tick()
+        assert root.level == logging.DEBUG
+    finally:
+        conn.close(); os.unlink(path); root.setLevel(original_level)
 
 
 def test_japyscope_event_queued_when_closed_by_next_goto():

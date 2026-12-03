@@ -392,7 +392,7 @@ SETTINGS_NUMBER_RANGES = {
     "japyscope_min_duration_seconds": ("Minimum tracked duration", 0.0, 86400.0, False),
 }
 SETTINGS_FIELDS = (*SETTINGS_NUMBER_RANGES, "timezone", "park_mode")
-TOGGLE_FIELDS = tuple(f"hw_sim_{name}" for name in HARDWARE_COMPONENTS) + ("joystick_enabled",)
+TOGGLE_FIELDS = tuple(f"hw_sim_{name}" for name in HARDWARE_COMPONENTS) + ("joystick_enabled", "debug_logging")
 
 
 def _public_settings(repo: SettingsRepo) -> dict[str, str]:
@@ -569,6 +569,11 @@ def create_app(
     app = Flask(__name__)
     app.config.update(
         DATABASE=db_path or os.environ.get("JAPYSCOPE_DB_PATH", "/var/lib/japyscope/japyscope.db"),
+        # Whatever level this process actually started at (main()'s --log-level/
+        # JAPYSCOPE_LOG_LEVEL, via logging.basicConfig() before create_app() is
+        # called) -- settings()'s debug_logging toggle restores this on turn-off
+        # rather than hardcoding INFO.
+        BASE_LOG_LEVEL=logging.getLogger().level,
         MAX_CONTENT_LENGTH=MAX_UPLOAD_BYTES,
         SECRET_KEY=os.environ.get("JAPYSCOPE_SECRET_KEY") or secrets.token_hex(32),
         SESSION_COOKIE_HTTPONLY=True,
@@ -584,6 +589,12 @@ def create_app(
             os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "android-app"),
         ),
     )
+    # A service restart while Settings -> Debug logging was already on must
+    # not silently drop back to the process's base level until the next
+    # unrelated settings() save happens to run.
+    with db_session(app.config["DATABASE"]) as conn:
+        if SettingsRepo(conn).get("debug_logging", "0") == "1":
+            logging.getLogger().setLevel(logging.DEBUG)
     attempts: dict[str, dict[str, float]] = {}
     attempts_lock = threading.Lock()
 
@@ -942,6 +953,7 @@ def create_app(
                 submitted, errors = validate_settings_form(request.form)
                 toggles = {f"hw_sim_{name}": "1" if request.form.get(f"hw_sim_{name}") == "1" else "0" for name in HARDWARE_COMPONENTS}
                 toggles["joystick_enabled"] = "1" if request.form.get("joystick_enabled") == "1" else "0"
+                toggles["debug_logging"] = "1" if request.form.get("debug_logging") == "1" else "0"
                 if errors:
                     # Nothing is saved; the form comes back with what was typed so it can be fixed.
                     for message in errors:
@@ -950,6 +962,10 @@ def create_app(
                     return render_template("settings.html", settings=values, hardware_components=HARDWARE_COMPONENTS), 400
                 for key, value in {**submitted, **toggles}.items():
                     repo.set(key, value)
+                # Applies to this process immediately -- the controller is a
+                # separate process that picks up the same setting on its own
+                # slow poll (see ControllerUI._poll_debug_logging()).
+                logging.getLogger().setLevel(logging.DEBUG if toggles["debug_logging"] == "1" else app.config["BASE_LOG_LEVEL"])
                 flash("Settings saved. Restart the controller for hardware changes to take effect.", "ok")
                 return redirect(url_for("settings"))
             values = repo.all()
@@ -1473,7 +1489,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--db")
+    parser.add_argument(
+        "--log-level",
+        default=os.environ.get("JAPYSCOPE_LOG_LEVEL", "INFO"),
+        choices=("DEBUG", "INFO", "WARNING", "ERROR"),
+        help="Overridable via JAPYSCOPE_LOG_LEVEL (e.g. in /etc/japyscope/environment), same as "
+        "firmware/main.py -- Settings -> Debug logging raises this at runtime without restarting.",
+    )
     args = parser.parse_args(argv)
+    logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     create_app(args.db).run(host=args.host, port=args.port)
     return 0
 

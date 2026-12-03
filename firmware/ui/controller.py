@@ -82,6 +82,10 @@ DRIVER_REPLAY_RETRY_SECONDS = 60.0
 # GEOGRAPHIC_COORD/TIME_UTC read-back is diagnostic only (see
 # IndiClient.get_diagnostics()), not needed at get_status()'s 2s cadence.
 DIAGNOSTICS_POLL_SECONDS = 30.0
+# Settings -> Debug logging (webui/app.py) is a separate process from this
+# one -- polled on its own slow cadence rather than every tick() so flipping
+# it takes effect within a few seconds without needing a controller restart.
+DEBUG_LOGGING_POLL_SECONDS = 5.0
 # How long a JapyScope observing event (see _start_japyscope_event()/
 # _close_japyscope_event()) can stay open with no further goto/park before
 # it's closed on its own -- "dlhá nečinnosť" in the JapyScope Remote <->
@@ -237,6 +241,7 @@ class UIState:
     jog_we: "JogAxisState" = field(default_factory=lambda: JogAxisState())
     last_status_at: float = 0.0
     last_diagnostics_at: float = 0.0
+    last_debug_logging_at: float = 0.0
     error_message: str = ""
     backlight: list[int] = field(default_factory=lambda: [1, 0, 0])
     dev_scripts: list[str] = field(default_factory=list)
@@ -349,6 +354,10 @@ class ControllerUI:
         # docstring for why this needs its own cooldown).
         self._mount_reconnect_due_at = 0.0
         self._status_read_failures = 0
+        # Settings -> Debug logging raises this to DEBUG and restores it to
+        # whatever level the process actually started at (JAPYSCOPE_LOG_LEVEL,
+        # not necessarily INFO) when turned back off -- see _poll_debug_logging().
+        self._base_log_level = logging.getLogger().level
 
     def start(self) -> None:
         self.render()
@@ -411,6 +420,9 @@ class ControllerUI:
         if now - s.last_diagnostics_at >= DIAGNOSTICS_POLL_SECONDS:
             self._refresh_diagnostics()
             s.last_diagnostics_at = self.clock()
+        if now - s.last_debug_logging_at >= DEBUG_LOGGING_POLL_SECONDS:
+            self._poll_debug_logging()
+            s.last_debug_logging_at = self.clock()
         if s.transition_at and now >= s.transition_at and s.screen not in ("PARKING", "SLEW"):
             s.transition_at = 0
             if s.screen == "ALIGN_SAVE": self._set("IDLE")
@@ -830,6 +842,21 @@ class ControllerUI:
             except sqlite3.OperationalError as exc:
                 logger.warning("Skipping diagnostics write for %s: %s", key, exc)
                 continue
+
+    def _poll_debug_logging(self) -> None:
+        """Settings -> Debug logging (webui/app.py's `debug_logging` setting)
+        toggles this process's own root logger level without a restart --
+        this process and the Web UI are separate, so the only way this one
+        finds out is polling the shared setting. Raises to DEBUG when on;
+        restores `self._base_log_level` (whatever JAPYSCOPE_LOG_LEVEL the
+        process actually started at) when off, rather than hardcoding INFO
+        and clobbering an operator's own more-verbose deployment default."""
+        enabled = self.settings.get("debug_logging", "0") == "1"
+        target = logging.DEBUG if enabled else self._base_log_level
+        root = logging.getLogger()
+        if root.level != target:
+            root.setLevel(target)
+            logger.info("Debug logging %s via Web UI Settings", "enabled" if enabled else "disabled")
 
     def _mark_indi_disconnected(self) -> None:
         """Repeated failed status reads must flip indi_connected to false, not
