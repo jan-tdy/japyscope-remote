@@ -115,6 +115,10 @@
           Columns: <code>name, ra, dec, type, note</code> ·
           <a href="{{ url_for('catalog_import_template') }}">Download sample CSV</a>
         </p>
+        <label style="display: flex; align-items: center; gap: 0.4rem; cursor: pointer; font-weight: normal; margin: 0 0 0.75rem 0;">
+          <input type="checkbox" name="merge" value="1">
+          Update existing objects by name instead of duplicating them
+        </label>
         <button type="submit">Import CSV</button>
       </form>
     </div>

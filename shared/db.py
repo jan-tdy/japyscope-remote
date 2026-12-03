@@ -383,6 +383,45 @@ class CatalogRepo:
                 ],
             )
 
+    def merge_items(
+        self,
+        catalog_id: int,
+        items: list[tuple[str, str, str, str, str]],
+        source: str = "import",
+    ) -> tuple[int, int]:
+        """Like add_items(), but by name: updates an existing item's
+        ra/dec/type/note if an item with that exact name already exists
+        in this catalog, inserts only the genuinely new ones. Re-importing
+        the same (or an updated) CSV this way no longer doubles every
+        object -- catalog_items.name has no UNIQUE constraint, so
+        add_items() always inserted. If several items already share a
+        name (duplicates from before this existed), only the first one
+        by id is updated; the rest are left alone, never deleted here.
+        Returns (inserted, updated)."""
+        created_at = time.time()
+        inserted = updated = 0
+        with self.conn:
+            for name, ra, dec, type_, note in items:
+                existing = self.conn.execute(
+                    "SELECT id FROM catalog_items WHERE catalog_id = ? AND name = ? ORDER BY id LIMIT 1",
+                    (catalog_id, name),
+                ).fetchone()
+                if existing is None:
+                    self.conn.execute(
+                        """INSERT INTO catalog_items
+                           (catalog_id, name, ra, dec, type, note, source, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (catalog_id, name, ra, dec, type_, note, source, created_at),
+                    )
+                    inserted += 1
+                else:
+                    self.conn.execute(
+                        "UPDATE catalog_items SET ra = ?, dec = ?, type = ?, note = ? WHERE id = ?",
+                        (ra, dec, type_, note, existing["id"]),
+                    )
+                    updated += 1
+        return inserted, updated
+
     def delete_item(self, item_id: int) -> None:
         self.conn.execute("DELETE FROM catalog_items WHERE id = ?", (item_id,))
         self.conn.commit()

@@ -902,11 +902,16 @@ def create_app(
             items = _parse_catalog_csv(request.files.get("file"))
         except ValueError as exc:
             abort(400, str(exc))
+        merge = request.form.get("merge") == "1"
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if repo.get_catalog(catalog_id) is None: abort(404)
-            repo.add_items(catalog_id, items)
-        flash(f"Imported {len(items)} object(s).", "ok")
+            if merge:
+                inserted, updated = repo.merge_items(catalog_id, items)
+                flash(f"Imported {inserted} new object(s), updated {updated} existing.", "ok")
+            else:
+                repo.add_items(catalog_id, items)
+                flash(f"Imported {len(items)} object(s).", "ok")
         return redirect(url_for("catalog"))
 
     @app.route("/connectors")
@@ -1292,10 +1297,14 @@ def create_app(
             items = _parse_catalog_csv(request.files.get("file"))
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
+        merge = request.form.get("merge") == "1"
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if repo.get_catalog(catalog_id) is None:
                 return jsonify(error="Catalog not found"), 404
+            if merge:
+                inserted, updated = repo.merge_items(catalog_id, items)
+                return jsonify(ok=True, inserted=inserted, updated=updated)
             repo.add_items(catalog_id, items)
         return jsonify(ok=True, imported=len(items))
 

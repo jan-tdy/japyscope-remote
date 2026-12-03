@@ -59,9 +59,11 @@ class JapyRepository(private val api: ApiClient) {
     suspend fun lookupObject(name: String): ApiResult<LookupResult> =
         api.get("/api/v1/catalog/lookup?name=" + URLEncoder.encode(name, "UTF-8")).map(LookupResult::fromJson)
 
-    suspend fun importCsv(catalogId: Int, fileName: String, bytes: ByteArray): ApiResult<Int> =
-        api.postMultipartFile("/api/v1/catalog/$catalogId/import", "file", fileName, bytes)
-            .map { it.optInt("imported", 0) }
+    suspend fun importCsv(catalogId: Int, fileName: String, bytes: ByteArray, merge: Boolean = false): ApiResult<Int> =
+        api.postMultipartFile(
+            "/api/v1/catalog/$catalogId/import", "file", fileName, bytes,
+            extraFields = if (merge) mapOf("merge" to "1") else emptyMap(),
+        ).map { if (merge) it.optInt("inserted", 0) + it.optInt("updated", 0) else it.optInt("imported", 0) }
 
     suspend fun fetchConnectors(): ApiResult<VisualAstroState> =
         api.get("/api/v1/connectors").map(VisualAstroState::fromJson)

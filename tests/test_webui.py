@@ -422,6 +422,64 @@ def test_catalog_export_unknown_catalog_404s(tmp_path):
     assert client.get("/catalog/999/export").status_code == 404
 
 
+def test_catalog_import_without_merge_still_duplicates_by_default(tmp_path):
+    # The default must not change for anyone who doesn't ask for merge behavior.
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        catalog_id = CatalogRepo(conn).create_catalog("Import")
+        CatalogRepo(conn).add_item(catalog_id, "M31", "00:42:00", "+41:00:00")
+    client.post(
+        f"/catalog/{catalog_id}/import",
+        data={"csrf_token": csrf(client), "file": (io.BytesIO(b"name,ra,dec\nM31,00:42:44,+41:16:09\n"), "objects.csv")},
+        content_type="multipart/form-data",
+    )
+    with db_session(db_path) as conn:
+        names = [item["name"] for item in CatalogRepo(conn).list_items(catalog_id)]
+    assert names == ["M31", "M31"]
+
+
+def test_catalog_import_merge_updates_existing_items_by_name_instead_of_duplicating(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        catalog_id = CatalogRepo(conn).create_catalog("Import")
+        CatalogRepo(conn).add_item(catalog_id, "M31", "00:00:00", "+00:00:00", note="stale")
+    response = client.post(
+        f"/catalog/{catalog_id}/import",
+        data={
+            "csrf_token": csrf(client),
+            "merge": "1",
+            "file": (io.BytesIO(b"name,ra,dec,type,note\nM31,00:42:44,+41:16:09,Galaxy,fresh\nM42,05:35:17,-05:23:28,Nebula,new\n"), "objects.csv"),
+        },
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"Imported 1 new object" in response.data and b"updated 1 existing" in response.data
+    with db_session(db_path) as conn:
+        items = {item["name"]: item for item in CatalogRepo(conn).list_items(catalog_id)}
+    assert set(items) == {"M31", "M42"}
+    assert items["M31"]["ra"] == "00:42:44" and items["M31"]["note"] == "fresh"
+    assert items["M42"]["ra"] == "05:35:17"
+
+
+def test_api_catalog_import_merge_reports_inserted_and_updated_counts(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        catalog_id = CatalogRepo(conn).create_catalog("Import")
+        CatalogRepo(conn).add_item(catalog_id, "M31", "00:00:00", "+00:00:00")
+    response = client.post(
+        f"/api/v1/catalog/{catalog_id}/import",
+        data={
+            "merge": "1",
+            "file": (io.BytesIO(b"name,ra,dec\nM31,00:42:44,+41:16:09\nM42,05:35:17,-05:23:28\n"), "objects.csv"),
+        },
+        content_type="multipart/form-data",
+        headers={ANDROID_API_HEADER: ANDROID_API_HEADER_VALUE},
+    )
+    assert response.status_code == 200
+    assert response.get_json() == {"ok": True, "inserted": 1, "updated": 1}
+
+
 def test_catalog_export_sanitizes_the_filename(tmp_path):
     client, db_path = authenticated_client(tmp_path)
     with db_session(db_path) as conn:

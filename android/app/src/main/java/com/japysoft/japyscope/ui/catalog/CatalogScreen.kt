@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -227,6 +228,10 @@ private fun CatalogDetailScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var editTarget by remember { mutableStateOf<CatalogItem?>(null) }
     var importing by remember { mutableStateOf(false) }
+    // Off by default: re-importing the same catalog always inserted a second
+    // copy of every object (catalog_items has no uniqueness constraint on
+    // name) -- this merges by name instead, updating existing objects.
+    var mergeOnImport by remember { mutableStateOf(false) }
 
     val csvPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -240,8 +245,11 @@ private fun CatalogDetailScreen(
             if (bytes == null) {
                 snackbar.showSnackbar("Could not read the selected file")
             } else {
-                when (val result = repository.importCsv(catalog.id, "import.csv", bytes)) {
-                    is ApiResult.Success -> { snackbar.showSnackbar("Imported ${result.value} object(s)"); onChanged() }
+                when (val result = repository.importCsv(catalog.id, "import.csv", bytes, merge = mergeOnImport)) {
+                    is ApiResult.Success -> {
+                        snackbar.showSnackbar(if (mergeOnImport) "Imported/updated ${result.value} object(s)" else "Imported ${result.value} object(s)")
+                        onChanged()
+                    }
                     is ApiResult.Failure -> snackbar.showSnackbar(result.message)
                 }
             }
@@ -281,6 +289,13 @@ private fun CatalogDetailScreen(
                     val fileName = catalog.name.replace(Regex("[^A-Za-z0-9 _.-]+"), "_").trim(' ', '.', '_').ifEmpty { "catalog" }
                     enqueueAuthenticatedDownload(context, repository, "/catalog/${catalog.id}/export", "$fileName.csv")
                 }) { Text("Export CSV") }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = mergeOnImport, onCheckedChange = { mergeOnImport = it })
+                Text("Update existing objects by name instead of duplicating them", style = MaterialTheme.typography.bodySmall)
             }
 
             if (catalog.items.isEmpty()) {

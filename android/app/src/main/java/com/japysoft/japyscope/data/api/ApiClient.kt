@@ -165,13 +165,14 @@ class ApiClient(context: Context, private val host: String, port: Int) {
         fileName: String,
         bytes: ByteArray,
         mediaType: String = "text/csv",
+        extraFields: Map<String, String> = emptyMap(),
     ): ApiResult<JSONObject> {
-        val body = MultipartBody.Builder()
+        val builder = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart(partName, fileName, bytes.toRequestBody(mediaType.toMediaType()))
-            .build()
+        extraFields.forEach { (name, value) -> builder.addFormDataPart(name, value) }
         return execute(
-            Request.Builder().url(baseUrl + path).header(APP_HEADER_NAME, APP_HEADER_VALUE).post(body),
+            Request.Builder().url(baseUrl + path).header(APP_HEADER_NAME, APP_HEADER_VALUE).post(builder.build()),
         )
     }
 
