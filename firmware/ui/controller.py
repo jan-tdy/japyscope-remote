@@ -419,6 +419,12 @@ class ControllerUI:
             self._refresh_status()
             # From when the read finished, so slow (timing-out) reads can't run back-to-back.
             s.last_status_at = self.clock()
+            if s.screen == "SLEW":
+                # SLEW's progress line reads this same runtime -- without a
+                # redraw here it stayed frozen at its on-entry value for the
+                # whole slew, only updating once something else (a keypress,
+                # the eventual TRACK transition) forced a render anyway.
+                self.render(coalesce=True)
         if now - s.last_diagnostics_at >= DIAGNOSTICS_POLL_SECONDS:
             self._refresh_diagnostics()
             s.last_diagnostics_at = self.clock()
@@ -1949,7 +1955,12 @@ class ControllerUI:
             s.t9_pos = (s.t9_pos + 1) % len(letters); s.text = s.text[:-1] + letters[s.t9_pos]
         else:
             s.t9_key = key; s.t9_pos = 0; s.text += letters[0]
-        s.t9_at = now; self.render(coalesce=True)
+        s.t9_at = now
+        # Typing a character ends any BKSP clear-repeat window -- the
+        # whole-clear gesture is for consecutive BKSP presses only, not
+        # "one more BKSP sometime after I typed something".
+        s.bksp_at = 0.0
+        self.render(coalesce=True)
 
     def _confirm_slew(self, obj: SearchResult, return_screen: str) -> None:
         obj = self._with_live_alt(obj)

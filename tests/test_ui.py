@@ -1312,6 +1312,40 @@ def test_slew_screen_shows_no_progress_line_without_a_known_current_position():
     finally: conn.close(); os.unlink(path)
 
 
+def test_tick_redraws_the_slew_screen_as_the_mount_moves():
+    # Codex review on PR #187: the SLEW progress line was only computed
+    # on screen entry -- _refresh_status() (called from tick()) kept
+    # runtime["ra"]/["dec"] fresh, but nothing redrew the screen with it,
+    # so the display stayed frozen at the starting distance/percentage
+    # for the whole slew.
+    ui, conn, path = make_ui()
+    try:
+        now = [946684800.0]  # 2000-01-01T00:00:00Z
+        ui.clock = lambda: now[0]
+        position = {"ra": "0h00m00.0s", "dec": "+00d00m00.0s"}
+        ui.indi.get_status = lambda: MountStatus(
+            connected=True, ra=position["ra"], dec=position["dec"], alt=0.0, az=0.0,
+            tracking=False, aligned=False, parked=False,
+        )
+        StateRepo(conn).set("ra", position["ra"])
+        StateRepo(conn).set("dec", position["dec"])
+        ui.state.last_status_at = now[0]
+        ui.state.selected = SearchResult("Polaris", ra="0h00m00s", dec="+10d00m00s")
+
+        ui._begin_slew()
+        assert ui.state.screen == "SLEW"
+        assert any("10.0° left" in line for line in ui.display.lines)
+
+        # Mount has covered half the distance -- a tick() alone (no
+        # explicit render() call) must pick this up once the status-poll
+        # interval has elapsed.
+        position["dec"] = "+05d00m00.0s"
+        now[0] += 2.0
+        ui.tick()
+        assert any("5.0° left" in line for line in ui.display.lines)
+    finally: conn.close(); os.unlink(path)
+
+
 def _just_set_target(latitude: float, dec: float, when_epoch: float) -> SearchResult:
     """A SearchResult whose RA places it just past setting (below the
     horizon, heading further down) for `latitude`/`dec` at `when_epoch`
@@ -3241,6 +3275,33 @@ def test_smartsearch_bksp_clear_window_does_not_survive_leaving_and_retyping():
         now[0] += 0.1  # within 0.65s of the *previous session's* stale bksp_at too
         ui.handle(BKSP)
         assert ui.state.text == "a"  # one character removed, not cleared
+    finally: conn.close(); os.unlink(path)
+
+
+def test_smartsearch_bksp_clear_window_does_not_survive_typing_in_between():
+    # Codex review on PR #187: delete one character, type a new one, then
+    # BKSP again soon after -- that second BKSP is only the second
+    # *consecutive* BKSP in spirit, not in fact (a character was typed
+    # in between), so it must remove one character, not clear the text.
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui._set("TYPE")
+        for key, presses in (("5", 1), ("4", 1)):  # "mj"
+            _t9(ui, now, key, presses)
+        assert ui.state.text == "mj"
+
+        now[0] += 0.1  # within the quick-repeat window
+        ui.handle(BKSP)  # sets bksp_at; "m" remains
+        assert ui.state.text == "m"
+        now[0] += 0.1
+        ui.handle("1")  # types 'a' -- "ma"; must reset the clear window
+        assert ui.state.text == "ma"
+
+        now[0] += 0.1  # within 0.65s of the BKSP above, but a character was typed since
+        ui.handle(BKSP)
+        assert ui.state.text == "m"  # one character removed, not cleared
     finally: conn.close(); os.unlink(path)
 
 
