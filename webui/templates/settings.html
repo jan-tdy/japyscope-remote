@@ -75,6 +75,15 @@
   </section>
 
   <section>
+    <h3>Logging</h3>
+    <p class="muted">Raises both this Web UI and the controller to DEBUG-level logging (more detail in Diagnostics/<code>journalctl</code>) — applies within a few seconds, no restart needed. Leave this off normally; verbose logging on a Pi Zero W adds overhead and fills the journal faster.</p>
+    <label style="display: flex; align-items: center; gap: 0.4rem; cursor: pointer; font-weight: normal; margin: 0;">
+      <input type="checkbox" name="debug_logging" value="1" {% if settings.debug_logging == '1' %}checked{% endif %}>
+      Debug logging
+    </label>
+  </section>
+
+  <section>
     <h3>Hardware Bring-up (Development)</h3>
     <p class="muted">Check a component to run it simulated instead of real hardware. Restart the controller (System page) after changing these.</p>
     <p class="muted">Simulating <strong>keypad</strong>, <strong>encoder</strong>, or <strong>joystick</strong> reads keypresses from a terminal, which needs an interactive session — it will never receive input when the controller runs as the <code>japyscope-app.service</code> systemd unit (no terminal attached). To actually use them, stop the service and run <code>python3 -m firmware.main --simulate</code> directly over SSH instead. <strong>display</strong> has no such requirement and works normally under the service. <strong>joystick</strong>'s checkbox here only matters once "Joystick connected" above is checked.</p>

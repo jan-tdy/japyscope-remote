@@ -1,3 +1,4 @@
+import logging
 import os
 import sqlite3
 import subprocess
@@ -1204,6 +1205,58 @@ def test_smartsearch_rejects_xml_entities():
     results, online = SmartSearch(session=Session()).search("vega", [SearchResult("Vega")])
     assert [result.name for result in results] == ["Vega"]
     assert online is False
+
+
+def test_smartsearch_resolves_a_catalog_designation_online():
+    # Sesame resolves designations (M31, NGC 7000, ...) across Simbad/NED/
+    # VizieR -- a real response for a query with no local match at all.
+    class Response:
+        text = (
+            "<Sesame><Resolver><oname>NGC 7000</oname>"
+            "<jradeg>313.0375</jradeg><jdedeg>44.3200</jdedeg></Resolver></Sesame>"
+        )
+        def raise_for_status(self): pass
+    class Session:
+        def get(self, *args, **kwargs): return Response()
+    results, online = SmartSearch(session=Session()).search("ngc 7000", [])
+    assert online is True
+    assert [result.name for result in results] == ["NGC 7000"]
+    assert results[0].ra == "313.0375" and results[0].dec == "44.3200"
+    assert results[0].source == "sesame"
+
+
+def test_smartsearch_online_result_merges_with_a_matching_local_object():
+    class Response:
+        text = "<Sesame><Resolver><oname>Vega</oname><jradeg>279.23</jradeg><jdedeg>38.78</jdedeg></Resolver></Sesame>"
+        def raise_for_status(self): pass
+    class Session:
+        def get(self, *args, **kwargs): return Response()
+    results, online = SmartSearch(session=Session()).search("vega", [SearchResult("Vega")])
+    assert online is True
+    # Already present locally -- the online hit must not be appended as a duplicate.
+    assert [result.name for result in results] == ["Vega"]
+
+
+def test_smartsearch_resolve_online_returns_none_without_ra_dec():
+    class Response:
+        text = "<Sesame><Resolver><oname>Nothing useful</oname></Resolver></Sesame>"
+        def raise_for_status(self): pass
+    class Session:
+        def get(self, *args, **kwargs): return Response()
+    results, online = SmartSearch(session=Session()).search("??", [])
+    assert online is True
+    assert results == []
+
+
+def test_smartsearch_resolve_online_returns_none_with_no_resolver_element():
+    class Response:
+        text = "<Sesame></Sesame>"
+        def raise_for_status(self): pass
+    class Session:
+        def get(self, *args, **kwargs): return Response()
+    results, online = SmartSearch(session=Session()).search("??", [])
+    assert online is True
+    assert results == []
 
 
 def test_slew_without_coordinates_shows_error():
@@ -3259,6 +3312,57 @@ def test_tick_polls_diagnostics_on_its_own_slower_cadence():
         ui.tick()
         assert len(calls) == 2
     finally: conn.close(); os.unlink(path)
+
+
+def test_debug_logging_setting_raises_and_restores_the_root_logger_level():
+    # Settings -> Debug logging (webui/app.py) is a separate process; this
+    # one finds out by polling the shared setting, same pattern as
+    # _refresh_diagnostics() above.
+    root = logging.getLogger()
+    original_level = root.level
+    root.setLevel(logging.WARNING)  # before make_ui(), which captures _base_log_level at construction
+    ui, conn, path = make_ui()
+    try:
+        assert ui._base_log_level == logging.WARNING
+        SettingsRepo(conn).set("debug_logging", "1")
+        ui._poll_debug_logging()
+        assert root.level == logging.DEBUG
+
+        SettingsRepo(conn).set("debug_logging", "0")
+        ui._poll_debug_logging()
+        # Restores the level the process actually started at, not a
+        # hardcoded INFO that would clobber a more verbose deployment default.
+        assert root.level == logging.WARNING
+    finally:
+        conn.close(); os.unlink(path); root.setLevel(original_level)
+
+
+def test_tick_polls_debug_logging_on_its_own_slower_cadence():
+    ui, conn, path = make_ui()
+    root = logging.getLogger()
+    original_level = root.level
+    root.setLevel(logging.WARNING)
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui.state.last_status_at = now[0]
+        ui.state.last_diagnostics_at = now[0]
+        SettingsRepo(conn).set("debug_logging", "1")
+        ui.tick()
+        assert root.level == logging.DEBUG, "must poll once immediately, same as _refresh_diagnostics()"
+
+        root.setLevel(logging.WARNING)
+        SettingsRepo(conn).set("debug_logging", "0")
+        now[0] += controller_module.DEBUG_LOGGING_POLL_SECONDS - 1
+        ui.tick()
+        assert root.level == logging.WARNING, "no poll yet -- nothing should have changed it anyway"
+
+        SettingsRepo(conn).set("debug_logging", "1")
+        now[0] += 1
+        ui.tick()
+        assert root.level == logging.DEBUG
+    finally:
+        conn.close(); os.unlink(path); root.setLevel(original_level)
 
 
 def test_japyscope_event_queued_when_closed_by_next_goto():

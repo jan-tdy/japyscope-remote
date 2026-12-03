@@ -392,7 +392,7 @@ SETTINGS_NUMBER_RANGES = {
     "japyscope_min_duration_seconds": ("Minimum tracked duration", 0.0, 86400.0, False),
 }
 SETTINGS_FIELDS = (*SETTINGS_NUMBER_RANGES, "timezone", "park_mode")
-TOGGLE_FIELDS = tuple(f"hw_sim_{name}" for name in HARDWARE_COMPONENTS) + ("joystick_enabled",)
+TOGGLE_FIELDS = tuple(f"hw_sim_{name}" for name in HARDWARE_COMPONENTS) + ("joystick_enabled", "debug_logging")
 
 
 def _public_settings(repo: SettingsRepo) -> dict[str, str]:
@@ -449,6 +449,30 @@ SYSTEM_COMMANDS = {
 # a browser blindly replaying the app's session cookie into these routes.
 ANDROID_API_HEADER = "X-Japyscope-App"
 ANDROID_API_HEADER_VALUE = "android"
+
+
+_FILENAME_UNSAFE_RE = re.compile(r"[^A-Za-z0-9 _.-]+")
+
+
+def _safe_download_filename(name: str, extension: str) -> str:
+    """A Content-Disposition filename derived from arbitrary user text (a
+    catalog name can be almost anything up to 80 chars) -- strips
+    whatever could break the header (quotes, control characters, CRLF)
+    or be awkward to save as a literal filename. Never empty."""
+    cleaned = _FILENAME_UNSAFE_RE.sub("_", name).strip(" ._") or "catalog"
+    return f"{cleaned}{extension}"
+
+
+def _catalog_csv_rows(items) -> str:
+    """Renders catalog items into the same name,ra,dec,type,note shape
+    catalog_import_template() documents and _parse_catalog_csv() reads
+    back, so export -> edit -> re-import round-trips losslessly."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["name", "ra", "dec", "type", "note"])
+    for item in items:
+        writer.writerow([item["name"], item["ra"], item["dec"], item["type"], item["note"]])
+    return buffer.getvalue()
 
 
 def _parse_catalog_csv(upload) -> list[tuple[str, str, str, str, str]]:
@@ -569,6 +593,11 @@ def create_app(
     app = Flask(__name__)
     app.config.update(
         DATABASE=db_path or os.environ.get("JAPYSCOPE_DB_PATH", "/var/lib/japyscope/japyscope.db"),
+        # Whatever level this process actually started at (main()'s --log-level/
+        # JAPYSCOPE_LOG_LEVEL, via logging.basicConfig() before create_app() is
+        # called) -- settings()'s debug_logging toggle restores this on turn-off
+        # rather than hardcoding INFO.
+        BASE_LOG_LEVEL=logging.getLogger().level,
         MAX_CONTENT_LENGTH=MAX_UPLOAD_BYTES,
         SECRET_KEY=os.environ.get("JAPYSCOPE_SECRET_KEY") or secrets.token_hex(32),
         SESSION_COOKIE_HTTPONLY=True,
@@ -584,6 +613,12 @@ def create_app(
             os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "android-app"),
         ),
     )
+    # A service restart while Settings -> Debug logging was already on must
+    # not silently drop back to the process's base level until the next
+    # unrelated settings() save happens to run.
+    with db_session(app.config["DATABASE"]) as conn:
+        if SettingsRepo(conn).get("debug_logging", "0") == "1":
+            logging.getLogger().setLevel(logging.DEBUG)
     attempts: dict[str, dict[str, float]] = {}
     attempts_lock = threading.Lock()
 
@@ -845,6 +880,21 @@ def create_app(
             headers={"Content-Disposition": "attachment; filename=japyscope-catalog-import-template.csv"},
         )
 
+    @app.route("/catalog/<int:catalog_id>/export")
+    @auth_required
+    def catalog_export(catalog_id: int):
+        with db_session(app.config["DATABASE"]) as conn:
+            repo = CatalogRepo(conn)
+            row = repo.get_catalog(catalog_id)
+            if row is None: abort(404)
+            items = repo.list_items(catalog_id)
+        filename = _safe_download_filename(row["name"], ".csv")
+        return Response(
+            _catalog_csv_rows(items),
+            mimetype="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
     @app.route("/catalog/<int:catalog_id>/import", methods=["POST"])
     @auth_required
     def catalog_import(catalog_id: int):
@@ -852,11 +902,16 @@ def create_app(
             items = _parse_catalog_csv(request.files.get("file"))
         except ValueError as exc:
             abort(400, str(exc))
+        merge = request.form.get("merge") == "1"
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if repo.get_catalog(catalog_id) is None: abort(404)
-            repo.add_items(catalog_id, items)
-        flash(f"Imported {len(items)} object(s).", "ok")
+            if merge:
+                inserted, updated = repo.merge_items(catalog_id, items)
+                flash(f"Imported {inserted} new object(s), updated {updated} existing.", "ok")
+            else:
+                repo.add_items(catalog_id, items)
+                flash(f"Imported {len(items)} object(s).", "ok")
         return redirect(url_for("catalog"))
 
     @app.route("/connectors")
@@ -942,6 +997,7 @@ def create_app(
                 submitted, errors = validate_settings_form(request.form)
                 toggles = {f"hw_sim_{name}": "1" if request.form.get(f"hw_sim_{name}") == "1" else "0" for name in HARDWARE_COMPONENTS}
                 toggles["joystick_enabled"] = "1" if request.form.get("joystick_enabled") == "1" else "0"
+                toggles["debug_logging"] = "1" if request.form.get("debug_logging") == "1" else "0"
                 if errors:
                     # Nothing is saved; the form comes back with what was typed so it can be fixed.
                     for message in errors:
@@ -950,6 +1006,10 @@ def create_app(
                     return render_template("settings.html", settings=values, hardware_components=HARDWARE_COMPONENTS), 400
                 for key, value in {**submitted, **toggles}.items():
                     repo.set(key, value)
+                # Applies to this process immediately -- the controller is a
+                # separate process that picks up the same setting on its own
+                # slow poll (see ControllerUI._poll_debug_logging()).
+                logging.getLogger().setLevel(logging.DEBUG if toggles["debug_logging"] == "1" else app.config["BASE_LOG_LEVEL"])
                 flash("Settings saved. Restart the controller for hardware changes to take effect.", "ok")
                 return redirect(url_for("settings"))
             values = repo.all()
@@ -1237,10 +1297,14 @@ def create_app(
             items = _parse_catalog_csv(request.files.get("file"))
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
+        merge = request.form.get("merge") == "1"
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if repo.get_catalog(catalog_id) is None:
                 return jsonify(error="Catalog not found"), 404
+            if merge:
+                inserted, updated = repo.merge_items(catalog_id, items)
+                return jsonify(ok=True, inserted=inserted, updated=updated)
             repo.add_items(catalog_id, items)
         return jsonify(ok=True, imported=len(items))
 
@@ -1473,7 +1537,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--db")
+    parser.add_argument(
+        "--log-level",
+        default=os.environ.get("JAPYSCOPE_LOG_LEVEL", "INFO"),
+        choices=("DEBUG", "INFO", "WARNING", "ERROR"),
+        help="Overridable via JAPYSCOPE_LOG_LEVEL (e.g. in /etc/japyscope/environment), same as "
+        "firmware/main.py -- Settings -> Debug logging raises this at runtime without restarting.",
+    )
     args = parser.parse_args(argv)
+    logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     create_app(args.db).run(host=args.host, port=args.port)
     return 0
 

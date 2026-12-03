@@ -113,6 +113,7 @@ data class AppSettings(
     val parkAz: String,
     val minDurationSeconds: String,
     val joystickEnabled: Boolean,
+    val debugLogging: Boolean,
     val hardwareSim: Map<String, Boolean>,
     val hardwareComponents: List<String>,
 ) {
@@ -134,6 +135,7 @@ data class AppSettings(
                 parkAz = s.optString("park_az", ""),
                 minDurationSeconds = s.optString("japyscope_min_duration_seconds", ""),
                 joystickEnabled = s.optString("joystick_enabled", "0") == "1",
+                debugLogging = s.optString("debug_logging", "0") == "1",
                 hardwareSim = sim,
                 hardwareComponents = components,
             )
@@ -150,6 +152,7 @@ data class AppSettings(
         put("park_az", parkAz)
         put("japyscope_min_duration_seconds", minDurationSeconds)
         put("joystick_enabled", joystickEnabled)
+        put("debug_logging", debugLogging)
         for (component in hardwareComponents) put("hw_sim_$component", hardwareSim[component] == true)
     }
 }

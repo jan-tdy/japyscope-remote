@@ -1,4 +1,5 @@
 import io
+import logging
 import re
 import subprocess
 import sys
@@ -383,6 +384,111 @@ def test_catalog_import_template_download(tmp_path):
     assert response.mimetype == "text/csv"
     assert "attachment" in response.headers["Content-Disposition"]
     assert response.data.decode("utf-8").splitlines()[0] == "name,ra,dec,type,note"
+
+
+def test_catalog_export_round_trips_with_import(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        repo = CatalogRepo(conn)
+        catalog_id = repo.create_catalog("Messier")
+        repo.add_item(catalog_id, "M31", "00:42:44", "+41:16:09", "Galaxy", "Andromeda Galaxy")
+        repo.add_item(catalog_id, "M42", "05:35:17", "-05:23:28", "Nebula", "Orion Nebula")
+
+    response = client.get(f"/catalog/{catalog_id}/export")
+    assert response.status_code == 200
+    assert response.mimetype == "text/csv"
+    assert 'filename="Messier.csv"' in response.headers["Content-Disposition"]
+    rows = response.data.decode("utf-8").splitlines()
+    assert rows[0] == "name,ra,dec,type,note"
+    assert rows[1] == "M31,00:42:44,+41:16:09,Galaxy,Andromeda Galaxy"
+    assert rows[2] == "M42,05:35:17,-05:23:28,Nebula,Orion Nebula"
+
+    # Re-importing the export into a fresh catalog must reproduce the same items.
+    with db_session(db_path) as conn:
+        second_id = CatalogRepo(conn).create_catalog("Messier copy")
+    import_response = client.post(
+        f"/catalog/{second_id}/import",
+        data={"csrf_token": csrf(client), "file": (io.BytesIO(response.data), "export.csv")},
+        content_type="multipart/form-data",
+    )
+    assert import_response.status_code == 302
+    with db_session(db_path) as conn:
+        items = CatalogRepo(conn).list_items(second_id)
+    assert [item["name"] for item in items] == ["M31", "M42"]
+
+
+def test_catalog_export_unknown_catalog_404s(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    assert client.get("/catalog/999/export").status_code == 404
+
+
+def test_catalog_import_without_merge_still_duplicates_by_default(tmp_path):
+    # The default must not change for anyone who doesn't ask for merge behavior.
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        catalog_id = CatalogRepo(conn).create_catalog("Import")
+        CatalogRepo(conn).add_item(catalog_id, "M31", "00:42:00", "+41:00:00")
+    client.post(
+        f"/catalog/{catalog_id}/import",
+        data={"csrf_token": csrf(client), "file": (io.BytesIO(b"name,ra,dec\nM31,00:42:44,+41:16:09\n"), "objects.csv")},
+        content_type="multipart/form-data",
+    )
+    with db_session(db_path) as conn:
+        names = [item["name"] for item in CatalogRepo(conn).list_items(catalog_id)]
+    assert names == ["M31", "M31"]
+
+
+def test_catalog_import_merge_updates_existing_items_by_name_instead_of_duplicating(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        catalog_id = CatalogRepo(conn).create_catalog("Import")
+        CatalogRepo(conn).add_item(catalog_id, "M31", "00:00:00", "+00:00:00", note="stale")
+    response = client.post(
+        f"/catalog/{catalog_id}/import",
+        data={
+            "csrf_token": csrf(client),
+            "merge": "1",
+            "file": (io.BytesIO(b"name,ra,dec,type,note\nM31,00:42:44,+41:16:09,Galaxy,fresh\nM42,05:35:17,-05:23:28,Nebula,new\n"), "objects.csv"),
+        },
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"Imported 1 new object" in response.data and b"updated 1 existing" in response.data
+    with db_session(db_path) as conn:
+        items = {item["name"]: item for item in CatalogRepo(conn).list_items(catalog_id)}
+    assert set(items) == {"M31", "M42"}
+    assert items["M31"]["ra"] == "00:42:44" and items["M31"]["note"] == "fresh"
+    assert items["M42"]["ra"] == "05:35:17"
+
+
+def test_api_catalog_import_merge_reports_inserted_and_updated_counts(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        catalog_id = CatalogRepo(conn).create_catalog("Import")
+        CatalogRepo(conn).add_item(catalog_id, "M31", "00:00:00", "+00:00:00")
+    response = client.post(
+        f"/api/v1/catalog/{catalog_id}/import",
+        data={
+            "merge": "1",
+            "file": (io.BytesIO(b"name,ra,dec\nM31,00:42:44,+41:16:09\nM42,05:35:17,-05:23:28\n"), "objects.csv"),
+        },
+        content_type="multipart/form-data",
+        headers={ANDROID_API_HEADER: ANDROID_API_HEADER_VALUE},
+    )
+    assert response.status_code == 200
+    assert response.get_json() == {"ok": True, "inserted": 1, "updated": 1}
+
+
+def test_catalog_export_sanitizes_the_filename(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        catalog_id = CatalogRepo(conn).create_catalog('we"ird/na\r\nme')
+    response = client.get(f"/catalog/{catalog_id}/export")
+    assert response.status_code == 200
+    disposition = response.headers["Content-Disposition"]
+    assert "\r" not in disposition and "\n" not in disposition and '\\"' not in disposition
+    assert 'filename="we_ird_na_me.csv"' in disposition
 
 
 def test_system_update_action_starts_update_service(tmp_path):
@@ -895,6 +1001,45 @@ def test_settings_saves_a_valid_form(tmp_path):
         assert repo.get("latitude") == "38.17687"
         assert repo.get("timezone") == "Europe/Madrid"
         assert repo.get("park_az") == "180"
+
+
+def test_settings_debug_logging_toggle_saves_and_applies_immediately(tmp_path):
+    # Set before create_app() (inside authenticated_client()) so BASE_LOG_LEVEL
+    # actually captures WARNING -- the assertion below is that turning the
+    # toggle off restores *this*, not a hardcoded INFO.
+    logging.getLogger().setLevel(logging.WARNING)
+    client, db_path = authenticated_client(tmp_path)
+    try:
+        page = client.get("/settings").get_data(as_text=True)
+        assert 'name="debug_logging"' in page
+
+        response = client.post(
+            "/settings", data={"csrf_token": csrf(client), **_VALID_SETTINGS, "debug_logging": "1"},
+        )
+        assert response.status_code == 302
+        with db_session(db_path) as conn:
+            assert SettingsRepo(conn).get("debug_logging") == "1"
+        assert logging.getLogger().level == logging.DEBUG
+
+        client.post("/settings", data={"csrf_token": csrf(client), **_VALID_SETTINGS})
+        with db_session(db_path) as conn:
+            assert SettingsRepo(conn).get("debug_logging") == "0"
+        # Restores the process's own base level, not a hardcoded INFO.
+        assert logging.getLogger().level == logging.WARNING
+    finally:
+        logging.getLogger().setLevel(logging.WARNING)
+
+
+def test_create_app_applies_debug_logging_already_enabled_on_restart(tmp_path):
+    db_path = str(tmp_path / "restart.db")
+    with db_session(db_path) as conn:
+        SettingsRepo(conn).set("debug_logging", "1")
+    logging.getLogger().setLevel(logging.WARNING)
+    try:
+        create_app(db_path)
+        assert logging.getLogger().level == logging.DEBUG
+    finally:
+        logging.getLogger().setLevel(logging.WARNING)
 
 
 @pytest.mark.parametrize("field, value", [

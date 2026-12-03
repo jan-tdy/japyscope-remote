@@ -137,6 +137,11 @@ DEFAULT_SETTINGS = {
     # or simulated per hw_sim_joystick below. --simulate always enables a
     # simulated joystick regardless of this setting, for laptop-only dev.
     "joystick_enabled": "0",
+    # Settings -> Debug logging. Raises both this process's and the
+    # firmware controller's root logger to DEBUG without editing
+    # /etc/japyscope/environment or restarting either service -- see
+    # webui/app.py's settings() route and ControllerUI._poll_debug_logging().
+    "debug_logging": "0",
     # Per-component hardware bring-up overrides: "1" = simulated, "0"/absent
     # = real hardware. Independent of --simulate (which forces everything
     # simulated regardless of these) — for wiring up one piece at a time
@@ -377,6 +382,45 @@ class CatalogRepo:
                     for name, ra, dec, type_, note in items
                 ],
             )
+
+    def merge_items(
+        self,
+        catalog_id: int,
+        items: list[tuple[str, str, str, str, str]],
+        source: str = "import",
+    ) -> tuple[int, int]:
+        """Like add_items(), but by name: updates an existing item's
+        ra/dec/type/note if an item with that exact name already exists
+        in this catalog, inserts only the genuinely new ones. Re-importing
+        the same (or an updated) CSV this way no longer doubles every
+        object -- catalog_items.name has no UNIQUE constraint, so
+        add_items() always inserted. If several items already share a
+        name (duplicates from before this existed), only the first one
+        by id is updated; the rest are left alone, never deleted here.
+        Returns (inserted, updated)."""
+        created_at = time.time()
+        inserted = updated = 0
+        with self.conn:
+            for name, ra, dec, type_, note in items:
+                existing = self.conn.execute(
+                    "SELECT id FROM catalog_items WHERE catalog_id = ? AND name = ? ORDER BY id LIMIT 1",
+                    (catalog_id, name),
+                ).fetchone()
+                if existing is None:
+                    self.conn.execute(
+                        """INSERT INTO catalog_items
+                           (catalog_id, name, ra, dec, type, note, source, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (catalog_id, name, ra, dec, type_, note, source, created_at),
+                    )
+                    inserted += 1
+                else:
+                    self.conn.execute(
+                        "UPDATE catalog_items SET ra = ?, dec = ?, type = ?, note = ? WHERE id = ?",
+                        (ra, dec, type_, note, existing["id"]),
+                    )
+                    updated += 1
+        return inserted, updated
 
     def delete_item(self, item_id: int) -> None:
         self.conn.execute("DELETE FROM catalog_items WHERE id = ?", (item_id,))

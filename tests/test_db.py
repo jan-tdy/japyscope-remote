@@ -108,6 +108,43 @@ def test_deleting_catalog_cascades_items(conn):
     assert repo.list_items(cat_id) == []
 
 
+def test_merge_items_updates_by_name_instead_of_duplicating(conn):
+    # catalog_items.name has no UNIQUE constraint -- add_items() always
+    # inserts, so re-importing the same CSV doubled every object.
+    # merge_items() is the by-name alternative.
+    repo = CatalogRepo(conn)
+    cat_id = repo.create_catalog("Messier")
+    repo.add_item(cat_id, "M31", "00:00:00", "+00:00:00", note="stale")
+
+    inserted, updated = repo.merge_items(cat_id, [
+        ("M31", "00:42:44", "+41:16:09", "Galaxy", "fresh"),
+        ("M42", "05:35:17", "-05:23:28", "Nebula", "new"),
+    ])
+    assert (inserted, updated) == (1, 1)
+
+    items = {row["name"]: row for row in repo.list_items(cat_id)}
+    assert set(items) == {"M31", "M42"}
+    assert items["M31"]["ra"] == "00:42:44" and items["M31"]["note"] == "fresh"
+    assert items["M42"]["ra"] == "05:35:17"
+
+
+def test_merge_items_only_updates_the_first_of_several_pre_existing_duplicates(conn):
+    # A catalog that already has duplicate names from before merge_items()
+    # existed must not have merge pick an arbitrary one, nor delete the
+    # others -- only the first by id is touched.
+    repo = CatalogRepo(conn)
+    cat_id = repo.create_catalog("Messier")
+    first_id = repo.add_item(cat_id, "M31", "00:00:00", "+00:00:00")
+    second_id = repo.add_item(cat_id, "M31", "11:11:11", "+11:11:11")
+
+    inserted, updated = repo.merge_items(cat_id, [("M31", "00:42:44", "+41:16:09", "Galaxy", "")])
+    assert (inserted, updated) == (0, 1)
+
+    assert repo.get_item(first_id)["ra"] == "00:42:44"
+    assert repo.get_item(second_id)["ra"] == "11:11:11"  # left alone, not deleted
+    assert len(repo.list_items(cat_id)) == 2
+
+
 def test_state_is_separate_from_settings(conn):
     state = StateRepo(conn)
     state.set("parked", "true")
