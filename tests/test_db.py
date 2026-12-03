@@ -1,8 +1,10 @@
 import os
 import tempfile
+import time
 
 import pytest
 
+import shared.db as db_module
 from shared.db import (
     AccessCodeRepo,
     CatalogRepo,
@@ -12,7 +14,9 @@ from shared.db import (
     TelescopeEventOutboxRepo,
     TelescopePairingRepo,
     connect,
+    hash_password,
     init_db,
+    verify_password,
 )
 
 
@@ -80,6 +84,25 @@ def test_passwords_are_salted_and_verified(conn):
     assert settings.get("sudo_password") != first
     assert settings.verify_password("sudo_password", "9876") is True
     assert settings.verify_password("sudo_password", "1234") is False
+
+
+def test_verify_password_accepts_a_hash_from_a_lower_iteration_count(monkeypatch):
+    # Raising PASSWORD_ITERATIONS later (to follow updated guidance) must
+    # not lock out every password hashed under whatever lower value it
+    # used to hold -- hash_password() embeds the count it actually used,
+    # and verify_password() must honor that, not the current constant.
+    monkeypatch.setattr(db_module, "PASSWORD_ITERATIONS", 1_000)
+    old_hash = hash_password("hunter2")
+    assert f"$1000$" in old_hash
+
+    monkeypatch.setattr(db_module, "PASSWORD_ITERATIONS", 600_000)
+    assert verify_password("hunter2", old_hash) is True
+    assert verify_password("wrong", old_hash) is False
+
+
+def test_verify_password_rejects_a_suspiciously_low_iteration_count():
+    forged = f"pbkdf2_sha256$1${'A' * 22}${'B' * 43}"
+    assert verify_password("anything", forged) is False
 
 
 def test_settings_roundtrip(conn):
@@ -151,6 +174,18 @@ def test_state_is_separate_from_settings(conn):
     state.set("aligned", "false")
     assert state.get("parked") == "true"
     assert SettingsRepo(conn).get("parked") is None
+
+
+def test_state_get_updated_at_tracks_when_a_key_was_last_set(conn):
+    state = StateRepo(conn)
+    assert state.get_updated_at("parked") is None  # never set
+    before = time.time()
+    state.set("parked", "true")
+    after = time.time()
+    assert before <= state.get_updated_at("parked") <= after
+
+    state.set("parked", "false")  # re-set updates the timestamp too
+    assert state.get_updated_at("parked") >= after
 
 
 def test_concurrent_connections_read_during_write(conn):

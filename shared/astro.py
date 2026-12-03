@@ -138,6 +138,40 @@ def azimuth_degrees(
     return math.degrees(az) % 360.0
 
 
+def hours_until_rise(
+    ra_deg: float,
+    dec_deg: float,
+    latitude_deg: float,
+    longitude_deg: float,
+    when_epoch: float,
+) -> Optional[float]:
+    """Clock hours until (`ra_deg`, `dec_deg`) next crosses above the
+    horizon (altitude 0) for an observer at (`latitude_deg`,
+    `longitude_deg`) -- `None` if it's circumpolar (never sets) or never
+    rises there at all (`|cos(hour angle at rise)| > 1`, the standard
+    `cos(H) = -tan(lat)*tan(dec)` rise/set condition). If the object is
+    currently above the horizon, this is the time until its *next*
+    rise (after it next sets), not "now" -- callers that only care about
+    a currently-below-horizon object (e.g. the WARN screen) already know
+    that from `altitude_degrees()` before calling this.
+
+    Low-precision, same spirit/limits as `altitude_degrees()` above: a
+    rough on-screen estimate, not a rise-time table."""
+    lat = math.radians(latitude_deg)
+    dec = math.radians(dec_deg)
+    cos_h_rise = -math.tan(lat) * math.tan(dec)
+    if abs(cos_h_rise) > 1.0:
+        return None
+    h_rise_deg = math.degrees(math.acos(max(-1.0, min(1.0, cos_h_rise))))
+    now_h_deg = math.degrees(_hour_angle_radians(ra_deg, longitude_deg, when_epoch))
+    target_h_deg = (-h_rise_deg) % 360.0
+    delta_deg = (target_h_deg - now_h_deg) % 360.0
+    # Hour angle advances at the sidereal rate (360.98564736629 deg per
+    # 24h solar/clock hours -- same constant _gmst_degrees() uses), not
+    # 15 deg/hour exactly.
+    return delta_deg / (360.98564736629 / 24.0)
+
+
 def ra_dec_from_alt_az(
     alt_deg: float,
     az_deg: float,

@@ -36,7 +36,17 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = os.environ.get("JAPYSCOPE_DB_PATH", "/var/lib/japyscope/japyscope.db")
 PASSWORD_SCHEME = "pbkdf2_sha256"
-PASSWORD_ITERATIONS = 210_000
+# OWASP's current Password Storage Cheat Sheet minimum for PBKDF2-HMAC-SHA256
+# (last revised 2023); 210_000 matched older guidance. Safe to raise further
+# later: hash_password() embeds the iteration count actually used in every
+# stored hash, and verify_password() reads it back per-hash rather than
+# assuming this constant, so a password hashed under an older, lower value
+# keeps verifying correctly -- see MIN_PASSWORD_ITERATIONS below.
+PASSWORD_ITERATIONS = 600_000
+# A sane floor against a corrupted/tampered stored value, independent of
+# PASSWORD_ITERATIONS -- never tied to "must equal the current constant
+# exactly", which would reject every password hashed before a later bump.
+MIN_PASSWORD_ITERATIONS = 1_000
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS catalogs (
@@ -205,7 +215,7 @@ def verify_password(password: str, encoded: str) -> bool:
         if scheme != PASSWORD_SCHEME:
             return False
         iterations = int(iterations_text)
-        if iterations != PASSWORD_ITERATIONS:
+        if iterations < MIN_PASSWORD_ITERATIONS:
             return False
         expected = _decode_base64(digest_text)
         actual = hashlib.pbkdf2_hmac(
@@ -494,6 +504,15 @@ class StateRepo:
             "SELECT value FROM state WHERE key = ?", (key,)
         ).fetchone()
         return row["value"] if row else default
+
+    def get_updated_at(self, key: str) -> Optional[float]:
+        """When `key` was last written (set()'s own time.time()), or None
+        if it's never been set -- e.g. the Status page's "how stale is
+        this diagnostic value" display."""
+        row = self.conn.execute(
+            "SELECT updated_at FROM state WHERE key = ?", (key,)
+        ).fetchone()
+        return row["updated_at"] if row else None
 
     def delete(self, key: str) -> None:
         self.conn.execute("DELETE FROM state WHERE key = ?", (key,))

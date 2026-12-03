@@ -221,9 +221,11 @@ class UIState:
     t9_key: Optional[str] = None
     t9_pos: int = 0
     t9_at: float = 0.0
+    bksp_at: float = 0.0
     results: list[SearchResult] = field(default_factory=list)
     online_available: bool = True
     selected: Optional[SearchResult] = None
+    slew_start_separation_deg: Optional[float] = None
     catalog_id: Optional[int] = None
     catalog_title: str = ""
     list_items: list[SearchResult] = field(default_factory=list)
@@ -417,6 +419,12 @@ class ControllerUI:
             self._refresh_status()
             # From when the read finished, so slow (timing-out) reads can't run back-to-back.
             s.last_status_at = self.clock()
+            if s.screen == "SLEW":
+                # SLEW's progress line reads this same runtime -- without a
+                # redraw here it stayed frozen at its on-entry value for the
+                # whole slew, only updating once something else (a keypress,
+                # the eventual TRACK transition) forced a render anyway.
+                self.render(coalesce=True)
         if now - s.last_diagnostics_at >= DIAGNOSTICS_POLL_SECONDS:
             self._refresh_diagnostics()
             s.last_diagnostics_at = self.clock()
@@ -828,6 +836,18 @@ class ControllerUI:
         except (NotImplementedError, ConnectionError) as exc:
             logger.debug("INDI diagnostics not available: %s", exc)
             return
+        try:
+            # Written unconditionally on every successful read, unlike the
+            # per-value keys below (which only write -- and so only bump
+            # their own updated_at -- when the value actually changed).
+            # Codex review on PR #187: Status page's "Last polled" used
+            # indi_time_utc's updated_at as a stand-in for "polled", but a
+            # driver reporting the same TIME_UTC across several polls
+            # would freeze that timestamp even though polling kept
+            # succeeding.
+            self.runtime.set("diagnostics_polled_at", "1")
+        except sqlite3.OperationalError as exc:
+            logger.warning("Skipping diagnostics poll-time write: %s", exc)
         values = {
             "indi_latitude": "" if diagnostics.latitude is None else str(diagnostics.latitude),
             "indi_longitude": "" if diagnostics.longitude is None else str(diagnostics.longitude),
@@ -1027,22 +1047,26 @@ class ControllerUI:
             lines = self._visible("Search results", labels or ["Nothing found"], note + " · 9=back")
         elif screen == "WARN":
             warnings = []
-            if not self._truth(self.runtime.get("aligned", "false")):
+            not_aligned = not self._truth(self.runtime.get("aligned", "false"))
+            if not_aligned:
                 warnings.append("Not aligned — pointing may be off")
-            if s.selected and s.selected.alt is not None and s.selected.alt < 0:
-                warnings.append("Object below horizon")
+            below_horizon = s.selected and s.selected.alt is not None and s.selected.alt < 0
+            if below_horizon:
+                warnings.append(f"Below horizon ({s.selected.alt:.0f}°)")
+                # Only room for a 3rd line (4-line panel: title + 2 + footer)
+                # when "Not aligned" isn't already taking the other slot.
+                if not not_aligned:
+                    hours = self._rise_estimate(s.selected)
+                    if hours is not None:
+                        warnings.append("Rising now" if hours < 0.1 else f"Rises in ~{hours:.1f}h")
             lines = ["WARNING", *(warnings or ["Confirm slew"]), "push=slew · 9=back"]
         elif screen == "TRACK":
             obj = s.selected or SearchResult("Unknown")
             lines = ["TRACKING", obj.name, f"RA {obj.ra or '—'}", f"Dec {obj.dec or '—'} · 9=back"]
         elif screen == "SLEW":
-            lines = ["SLEWING TO", s.selected.name if s.selected else "—", "", "7=abort"]
+            lines = ["SLEWING TO", s.selected.name if s.selected else "—", self._slew_progress_line(), "7=abort"]
         elif screen == "SLEW_ABORTED":
             lines = ["SLEW ABORTED", s.selected.name if s.selected else "—", "push=continue", "9=back"]
-        elif screen == "ALIGN_CHOOSE":
-            lines = self._visible("ALIGNMENT", ["Smart (unavailable)", "Manual (2 stars)"])
-        elif screen == "ALIGN_SMART_NA":
-            lines = ["Smart alignment", "Plate-solve unavailable", "", "push/9=back"]
         elif screen == "ALIGN_STAR_PICK":
             lines = self._visible(f"Point {s.align_points + 1}", [star.name for star in STARS])
         elif screen == "ALIGN_JOG":
@@ -1559,7 +1583,7 @@ class ControllerUI:
             # -- continuing it here would let a same-key press land in the
             # middle of the preserved text instead of starting a new
             # character, same as BKSP already resets it mid-TYPE.
-            if key == "9": s.t9_key = None; self._set("TYPE")
+            if key == "9": s.t9_key = None; s.bksp_at = 0.0; self._set("TYPE")
             elif key == ENC_PUSH and s.results: self._confirm_slew(s.results[s.index], "RESULTS")
             return
         if s.screen == "WARN":
@@ -1584,13 +1608,6 @@ class ControllerUI:
                 s.speed = SPEEDS[max(0, min(len(SPEEDS) - 1, idx + (-1 if key == ENC_UP else 1)))]; self.render(coalesce=True)
             elif key in (ENC_PUSH, "9"): self._set(s.return_screen)
             return
-        if s.screen == "ALIGN_CHOOSE":
-            if self._move(key, 2): return
-            if key == "9": self._set("MENU", 1)
-            elif key == ENC_PUSH:
-                if s.index == 0: self._set("ALIGN_SMART_NA")
-                else: s.align_points = 0; s.boot_sync = False; self._set("ALIGN_STAR_PICK")
-            return
         if s.screen == "ALIGN_STAR_PICK":
             if self._move(key, len(STARS)): return
             if key == "9":
@@ -1598,7 +1615,7 @@ class ControllerUI:
                     s.boot_sync = False
                     self._set("BOOT_PARK_CHECK", 1)
                 else:
-                    self._set("ALIGN_CHOOSE", 1)
+                    self._set("MENU", 1)
             elif key == ENC_PUSH:
                 s.align_star = STARS[s.index]
                 s.jog_target = s.align_star.name
@@ -1609,18 +1626,18 @@ class ControllerUI:
             if key == "7": self._speed("ALIGN_JOG")
             elif key == "9":
                 if s.boot_sync: self._set("ALIGN_STAR_PICK")
-                else: self._set("ALIGN_CHOOSE", 1)
+                else: self._set("MENU", 1)
             elif key == ENC_PUSH:
                 self._confirm_align_point()
             return
         if s.screen == "ALIGN_MORE":
             if self._move(key, 2): return
-            if key == "9": self._set("ALIGN_CHOOSE", 1)
+            if key == "9": self._set("MENU", 1)
             elif key == ENC_PUSH: self._set("ALIGN_STAR_PICK" if s.index == 0 else "ALIGN_CONFIRM")
             return
         if s.screen == "ALIGN_CONFIRM":
             if self._move(key, 2): return
-            if key == "9": self._set("ALIGN_CHOOSE", 1)
+            if key == "9": self._set("MENU", 1)
             elif key == ENC_PUSH:
                 if s.index == 0:
                     self.runtime.set("aligned", "true")
@@ -1804,8 +1821,8 @@ class ControllerUI:
             # PARKED without having to unpark first).
             self._set(s.return_screen)
             return
-        if s.screen in {"ALIGN_SMART_NA", "FN2_EASTER"} and key in ("9", ENC_PUSH):
-            self._set("ALIGN_CHOOSE" if s.screen == "ALIGN_SMART_NA" else "IDLE")
+        if s.screen == "FN2_EASTER" and key in ("9", ENC_PUSH):
+            self._set("IDLE")
 
     def _speed(self, return_screen: str) -> None:
         self.state.return_screen = return_screen; self._set("SPEED_ADJUST")
@@ -1838,7 +1855,13 @@ class ControllerUI:
             # "No — sync now").
             if not self._unpark_for_alignment("MENU"):
                 return
-            self._set("ALIGN_CHOOSE")
+            # No ALIGN_CHOOSE step: Smart (plate-solve) alignment isn't
+            # implemented yet, so "Manual (2 stars)" was the only real
+            # choice on that screen -- go straight to it instead of making
+            # every alignment navigate past a single-option menu.
+            s.align_points = 0
+            s.boot_sync = False
+            self._set("ALIGN_STAR_PICK")
         elif s.index == 2:
             if self._truth(self.runtime.get("parked", "false")):
                 if self._unpark(): self._set("IDLE")
@@ -1863,7 +1886,7 @@ class ControllerUI:
 
     def _open_catalog(self) -> None:
         s = self.state
-        if s.index == 0: s.text = ""; s.t9_key = None; self._set("TYPE")
+        if s.index == 0: s.text = ""; s.t9_key = None; s.bksp_at = 0.0; self._set("TYPE")
         elif s.index == 1: self._set("CUSTOM_CATALOGS")
         else:
             s.catalog_id = None; s.catalog_title = self.CATALOG[s.index]
@@ -1900,19 +1923,56 @@ class ControllerUI:
         alt = astro.altitude_degrees(ra_deg, dec_deg, latitude, longitude, self.clock())
         return replace(obj, alt=alt)
 
+    def _rise_estimate(self, obj: SearchResult) -> Optional[float]:
+        """Hours until `obj` rises above the horizon at the configured
+        site, for the WARN screen's "below horizon" message -- None if
+        that can't be computed (missing location/unparseable RA/Dec) or
+        the object is circumpolar/never visible there, same caveats as
+        `shared.astro.hours_until_rise()`. Deliberately untouched by
+        precession, same as `_with_live_alt()`'s own altitude above --
+        consistent with what's already on screen, not pointing-grade."""
+        ra_deg = astro.ra_to_degrees(obj.ra)
+        dec_deg = astro.dec_to_degrees(obj.dec)
+        if ra_deg is None or dec_deg is None:
+            return None
+        try:
+            latitude = float(self.settings.get("latitude", "0.0"))
+            longitude = float(self.settings.get("longitude", "0.0"))
+        except (TypeError, ValueError):
+            return None
+        return astro.hours_until_rise(ra_deg, dec_deg, latitude, longitude, self.clock())
+
     def _type(self, key: str) -> None:
         s = self.state
         if key == FN2: self._set("CATALOG_MENU"); return
         if key == ENC_PUSH and s.text:
             s.results, s.online_available = self.search.search(s.text, self._local_objects()); self._set("RESULTS"); return
-        if key == BKSP: s.text = s.text[:-1]; s.t9_key = None; self.render(coalesce=True); return
+        if key == BKSP:
+            now = self.clock()
+            # Same quick-repeat idiom as "0"'s digit/space cycle below:
+            # a second BKSP within the window clears the whole typed
+            # string instead of one more character, so starting over
+            # doesn't mean holding BKSP down one character at a time.
+            if s.text and now - s.bksp_at <= 0.65:
+                s.text = ""
+            else:
+                s.text = s.text[:-1]
+            s.bksp_at = now
+            s.t9_key = None
+            self.render(coalesce=True)
+            return
         if key not in T9: return
         now = self.clock(); letters = T9[key]
         if s.t9_key == key and now - s.t9_at <= 0.65 and s.text:
             s.t9_pos = (s.t9_pos + 1) % len(letters); s.text = s.text[:-1] + letters[s.t9_pos]
         else:
             s.t9_key = key; s.t9_pos = 0; s.text += letters[0]
-        s.t9_at = now; self.render(coalesce=True)
+        s.t9_at = now
+        # Typing a character ends any BKSP clear-repeat window -- the
+        # whole-clear gesture is for consecutive BKSP presses only, not
+        # "one more BKSP sometime after I typed something".
+        s.bksp_at = 0.0
+        self.render(coalesce=True)
 
     def _confirm_slew(self, obj: SearchResult, return_screen: str) -> None:
         obj = self._with_live_alt(obj)
@@ -1948,7 +2008,37 @@ class ControllerUI:
         # to wait for a fresh sample.
         self.runtime.set("tracking", "false")
         self.state.transition_at = self.clock() + SLEW_CONFIRM_TIMEOUT_SECONDS
+        self.state.slew_start_separation_deg = self._separation_to_target(obj)
         self._set("SLEW")
+
+    def _separation_to_target(self, obj: SearchResult) -> Optional[float]:
+        """Great-circle separation (degrees) between the mount's
+        last-known position (runtime["ra"]/["dec"], refreshed every 2s by
+        _refresh_status()) and `obj`'s target, precessed to the same
+        epoch-of-date frame as the live position. Used only for the SLEW
+        screen's rough progress display -- None (shown as no progress
+        line at all) on any missing/unparseable coordinate, same
+        best-effort spirit as the rest of this screen's feedback."""
+        ra_deg = astro.ra_to_degrees(self.runtime.get("ra", "") or "")
+        dec_deg = astro.dec_to_degrees(self.runtime.get("dec", "") or "")
+        target_ra = astro.ra_to_degrees(obj.ra)
+        target_dec = astro.dec_to_degrees(obj.dec)
+        if None in (ra_deg, dec_deg, target_ra, target_dec):
+            return None
+        target_ra, target_dec = astro.precess_j2000_to_date(target_ra, target_dec, self.clock())
+        return astro.angular_separation_degrees(ra_deg, dec_deg, target_ra, target_dec)
+
+    def _slew_progress_line(self) -> str:
+        s = self.state
+        if s.selected is None:
+            return ""
+        remaining = self._separation_to_target(s.selected)
+        if remaining is None:
+            return ""
+        if s.slew_start_separation_deg and s.slew_start_separation_deg > 0.05:
+            pct = max(0, min(100, round(100 * (1 - remaining / s.slew_start_separation_deg))))
+            return f"{remaining:.1f}° left ({pct}%)"
+        return f"{remaining:.1f}° left"
 
     def _digits(self, key: str) -> None:
         """Dev Tools code / sudo password entry. Keypad digits 0-9 are typed
@@ -2037,7 +2127,7 @@ class ControllerUI:
         elif code == "0905":
             self._devtools_message(["Protocol 09:", "the code stays free.", "— JapySoft"])
         else:
-            self._devtools_message(["Invalid code."])
+            self._devtools_message(["Invalid code.", "Full list: docs/CODES.md", "or the Web UI"])
 
     def _devtools_restart_indi(self) -> None:
         if self.indi_manager is None:

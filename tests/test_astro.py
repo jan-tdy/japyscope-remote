@@ -160,3 +160,37 @@ def test_angular_separation_degrees_is_symmetric_and_antipodal():
     sep_ba = astro.angular_separation_degrees(190.0, -20.0, 10.0, 20.0)
     assert sep_ab == sep_ba
     assert abs(sep_ab - 180.0) < 1e-9  # opposite points on the sphere (ra+180, -dec)
+
+
+def test_hours_until_rise_is_none_when_circumpolar():
+    # At the north pole, anything with a positive declination never sets.
+    assert astro.hours_until_rise(123.0, 30.0, 90.0, 0.0, 1_700_000_000.0) is None
+
+
+def test_hours_until_rise_is_none_when_never_visible():
+    # At the north pole, anything south of the celestial equator never rises.
+    assert astro.hours_until_rise(123.0, -30.0, 90.0, 0.0, 1_700_000_000.0) is None
+
+
+def test_hours_until_rise_predicts_when_altitude_crosses_back_above_zero():
+    # Independent cross-check against altitude_degrees() (a different
+    # function) rather than re-deriving the same formula: advancing the
+    # clock by exactly the predicted duration must land right at the
+    # horizon, not just satisfy hours_until_rise()'s own arithmetic.
+    when_epoch = 1_700_000_000.0
+    when_utc = datetime.datetime.fromtimestamp(when_epoch, tz=datetime.timezone.utc)
+    lst_deg = astro._gmst_degrees(when_utc)  # longitude 0 => LST == GMST
+    latitude, dec = 35.0, 10.0
+    h_rise = math.degrees(math.acos(-math.tan(math.radians(latitude)) * math.tan(math.radians(dec))))
+    # RA chosen so the object is just past setting right now (just below
+    # the horizon, heading further down) -- "next rise" is a full below-
+    # horizon stretch away, not "already up".
+    ra_deg = (lst_deg - (h_rise + 0.5)) % 360.0
+
+    assert astro.altitude_degrees(ra_deg, dec, latitude, 0.0, when_epoch) < 0
+
+    hours = astro.hours_until_rise(ra_deg, dec, latitude, 0.0, when_epoch)
+    assert hours is not None and 0.0 < hours < 24.0
+
+    alt_at_predicted_rise = astro.altitude_degrees(ra_deg, dec, latitude, 0.0, when_epoch + hours * 3600.0)
+    assert abs(alt_at_predicted_rise) < 0.05

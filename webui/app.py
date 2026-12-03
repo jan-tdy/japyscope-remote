@@ -18,7 +18,7 @@ import socket
 import threading
 import time
 import urllib.parse
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -779,9 +779,22 @@ def create_app(
             session["live_position"] = request.form.get("action") == "start"
             return redirect(url_for("status"))
         with db_session(app.config["DATABASE"]) as conn:
-            values = StateRepo(conn).all()
+            state_repo = StateRepo(conn)
+            values = state_repo.all()
+            # diagnostics_polled_at is written unconditionally on every
+            # successful _refresh_diagnostics() read -- unlike the actual
+            # value keys (indi_time_utc etc.), which only write when the
+            # value changed, and so would freeze this timestamp if the
+            # driver kept reporting the same TIME_UTC. None means never
+            # successfully polled.
+            diagnostics_at = state_repo.get_updated_at("diagnostics_polled_at")
+        diagnostics_label = (
+            datetime.fromtimestamp(diagnostics_at, tz=timezone.utc).strftime("%H:%M:%S UTC")
+            if diagnostics_at is not None else "never"
+        )
         return render_template(
             "status.html", state=values, live=session.get("live_position", False), indi=indi_process_status(),
+            diagnostics_updated_at=diagnostics_label,
         )
 
     @app.route("/catalog")

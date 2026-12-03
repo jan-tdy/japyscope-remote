@@ -359,6 +359,50 @@ def test_diagnostics_structured_entries_show_newest_first(tmp_path, monkeypatch)
     assert structured.index("third") < structured.index("second") < structured.index("first")
 
 
+def test_diagnostics_page_has_a_follow_toggle_for_the_raw_log(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    page = client.get("/diagnostics").get_data(as_text=True)
+    assert 'id="follow-toggle"' in page
+    assert "diagnosticsFollow" in page  # persisted across reloads
+
+
+def test_diagnostics_follow_toggle_actually_polls_for_new_log_lines(tmp_path, monkeypatch):
+    # Codex review on PR #187: Follow originally only scrolled whatever
+    # was already rendered -- it never asked the server for anything new,
+    # so it wasn't really "tail -f". The fix re-fetches this same page's
+    # URL on an interval; this can't drive the browser's JS from here, but
+    # it proves what that fetch would see: a later GET of the same route,
+    # once the journal has moved on, returns the newer lines rather than
+    # a cached copy -- which is what the poll depends on to ever show
+    # anything new. It also checks the page actually ships the polling
+    # logic, not just the checkbox.
+    from webui import app as app_module
+
+    responses = [
+        "Sep 20 12:00:01 pi japyscope-app[1]: first\n",
+        "Sep 20 12:00:01 pi japyscope-app[1]: first\n"
+        "Sep 20 12:00:02 pi japyscope-app[1]: second\n",
+    ]
+
+    def fake_run(command, **kwargs):
+        # Every page render also shells out to vcgencmd for the sidebar's
+        # CPU temperature (common_template_values()'s telemetry) -- only
+        # the journalctl calls should draw from `responses`.
+        if "journalctl" not in command:
+            return subprocess.CompletedProcess(command, returncode=1, stdout="", stderr="")
+        return subprocess.CompletedProcess(command, returncode=0, stdout=responses.pop(0), stderr="")
+
+    monkeypatch.setattr(app_module.subprocess, "run", fake_run)
+    client, _ = authenticated_client(tmp_path)
+
+    page = client.get("/diagnostics").get_data(as_text=True)
+    assert "pollForNewLogLines" in page and "FOLLOW_POLL_MS" in page
+    assert "second" not in page[page.index('id="log-output"'):]
+
+    polled = client.get("/diagnostics").get_data(as_text=True)
+    assert "second" in polled[polled.index('id="log-output"'):]
+
+
 def test_diagnostics_uses_sudo_fallback_output(tmp_path, monkeypatch):
     from webui import app as app_module
 
@@ -780,6 +824,25 @@ def test_status_shows_indi_process_and_connection_state(tmp_path, monkeypatch):
     assert "Mount connection</strong></td>\n      <td>connected" in page
 
 
+def test_status_shows_when_the_driver_read_back_was_never_polled(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    page = client.get("/status").get_data(as_text=True)
+    assert "Last polled: never" in page
+
+
+def test_status_shows_when_the_driver_read_back_was_last_polled(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        # _refresh_diagnostics() writes this unconditionally on every
+        # successful poll, unlike indi_time_utc and friends (which only
+        # write -- and so only bump their own updated_at -- when the
+        # value actually changed).
+        StateRepo(conn).set("diagnostics_polled_at", "1")
+    page = client.get("/status").get_data(as_text=True)
+    assert "Last polled: never" not in page
+    assert "Last polled:" in page and "UTC" in page
+
+
 def test_indi_process_status_handles_missing_pgrep(monkeypatch):
     import webui.app as webui_app
     def fail(*_a, **_k): raise FileNotFoundError("pgrep")
@@ -970,6 +1033,15 @@ def test_visual_astro_disconnect_clears_token_even_if_revoke_fails(tmp_path, mon
     client.post("/connectors/visual-astro/disconnect", data={"csrf_token": csrf(client)})
     with db_session(db_path) as conn:
         assert not SettingsRepo(conn).get("visual_astro_device_token")
+
+
+def test_settings_page_timezone_field_has_a_suggestion_list(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    page = client.get("/settings").get_data(as_text=True)
+    assert 'id="timezone"' in page
+    assert 'list="timezone-list"' in page
+    assert '<datalist id="timezone-list">' in page
+    assert 'value="Europe/Madrid"' in page  # the project's own site
 
 
 def test_settings_page_exposes_japyscope_min_duration(tmp_path):

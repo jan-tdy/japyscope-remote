@@ -3,6 +3,8 @@ import os
 import sqlite3
 import subprocess
 import tempfile
+import time
+from dataclasses import replace
 
 import pytest
 import requests
@@ -314,7 +316,10 @@ def test_menu_alignment_unparks_before_offering_stars():
         StateRepo(conn).set("parked", "true")
         ui._set("MENU", 1)  # Alignment's slot in ControllerUI.MENU
         ui.handle(ENC_PUSH)
-        assert ui.state.screen == "ALIGN_CHOOSE"
+        # No ALIGN_CHOOSE step: Smart alignment isn't implemented, so
+        # Manual (2 stars) -- straight to star-picking -- was the only
+        # real choice there.
+        assert ui.state.screen == "ALIGN_STAR_PICK"
         assert ui.indi.parked is False
         assert StateRepo(conn).get("parked") == "false"
     finally: conn.close(); os.unlink(path)
@@ -1270,6 +1275,150 @@ def test_slew_without_coordinates_shows_error():
     finally: conn.close(); os.unlink(path)
 
 
+def test_slew_screen_shows_remaining_separation_and_percentage():
+    # Close to J2000 so the target's J2000->date precession is
+    # negligible and doesn't fuzz the expected separation.
+    ui, conn, path = make_ui()
+    try:
+        ui.clock = lambda: 946684800.0  # 2000-01-01T00:00:00Z
+        StateRepo(conn).set("ra", "0h00m00.0s")
+        StateRepo(conn).set("dec", "+00d00m00.0s")
+        ui.state.selected = SearchResult("Polaris", ra="0h00m00s", dec="+10d00m00s")
+
+        ui._begin_slew()
+        assert ui.state.screen == "SLEW"
+        assert ui.state.slew_start_separation_deg == pytest.approx(10.0, abs=0.02)
+
+        ui.render()
+        assert any("10.0° left" in line and "(0%)" in line for line in ui.display.lines)
+
+        # Mount has covered half the distance -- remaining and percentage both update.
+        StateRepo(conn).set("dec", "+05d00m00.0s")
+        ui.render()
+        assert any("5.0° left" in line and "(50%)" in line for line in ui.display.lines)
+    finally: conn.close(); os.unlink(path)
+
+
+def test_slew_screen_shows_no_progress_line_without_a_known_current_position():
+    # Default Indi fake / fresh boot: runtime["ra"]/["dec"] are empty until
+    # the first status poll -- must not show a bogus "0.0 left" or crash.
+    ui, conn, path = make_ui()
+    try:
+        ui.state.selected = SearchResult("Moon", ra="1h", dec="+1d")
+        ui._begin_slew()
+        assert ui.state.screen == "SLEW"
+        assert ui.state.slew_start_separation_deg is None
+        ui.render()
+        assert ui.display.lines[2] == ""
+    finally: conn.close(); os.unlink(path)
+
+
+def test_tick_redraws_the_slew_screen_as_the_mount_moves():
+    # Codex review on PR #187: the SLEW progress line was only computed
+    # on screen entry -- _refresh_status() (called from tick()) kept
+    # runtime["ra"]/["dec"] fresh, but nothing redrew the screen with it,
+    # so the display stayed frozen at the starting distance/percentage
+    # for the whole slew.
+    ui, conn, path = make_ui()
+    try:
+        now = [946684800.0]  # 2000-01-01T00:00:00Z
+        ui.clock = lambda: now[0]
+        position = {"ra": "0h00m00.0s", "dec": "+00d00m00.0s"}
+        ui.indi.get_status = lambda: MountStatus(
+            connected=True, ra=position["ra"], dec=position["dec"], alt=0.0, az=0.0,
+            tracking=False, aligned=False, parked=False,
+        )
+        StateRepo(conn).set("ra", position["ra"])
+        StateRepo(conn).set("dec", position["dec"])
+        ui.state.last_status_at = now[0]
+        ui.state.selected = SearchResult("Polaris", ra="0h00m00s", dec="+10d00m00s")
+
+        ui._begin_slew()
+        assert ui.state.screen == "SLEW"
+        assert any("10.0° left" in line for line in ui.display.lines)
+
+        # Mount has covered half the distance -- a tick() alone (no
+        # explicit render() call) must pick this up once the status-poll
+        # interval has elapsed.
+        position["dec"] = "+05d00m00.0s"
+        now[0] += 2.0
+        ui.tick()
+        assert any("5.0° left" in line for line in ui.display.lines)
+    finally: conn.close(); os.unlink(path)
+
+
+def _just_set_target(latitude: float, dec: float, when_epoch: float) -> SearchResult:
+    """A SearchResult whose RA places it just past setting (below the
+    horizon, heading further down) for `latitude`/`dec` at `when_epoch`
+    -- same deterministic construction test_astro.py's own
+    hours_until_rise tests use, so "below horizon right now" doesn't
+    depend on whatever the wall-clock happens to be."""
+    import math as _math
+    from datetime import datetime as _datetime, timezone as _timezone
+    when_utc = _datetime.fromtimestamp(when_epoch, tz=_timezone.utc)
+    lst_deg = astro._gmst_degrees(when_utc)  # longitude 0 => LST == GMST
+    h_rise = _math.degrees(_math.acos(
+        max(-1.0, min(1.0, -_math.tan(_math.radians(latitude)) * _math.tan(_math.radians(dec))))
+    ))
+    ra_deg = (lst_deg - (h_rise + 0.5)) % 360.0
+    alt = astro.altitude_degrees(ra_deg, dec, latitude, 0.0, when_epoch)
+    return replace(SearchResult(f"RA {ra_deg:.4f} Dec {dec}", ra=f"{ra_deg}d", dec=f"{dec}d"), alt=alt)
+
+
+def test_warn_screen_shows_altitude_and_rise_estimate_when_aligned():
+    ui, conn, path = make_ui()
+    try:
+        when_epoch = 1_700_000_000.0
+        StateRepo(conn).set("aligned", "true")
+        SettingsRepo(conn).set("latitude", "35.0")
+        SettingsRepo(conn).set("longitude", "0.0")
+        ui.clock = lambda: when_epoch
+        ui.state.selected = _just_set_target(35.0, 10.0, when_epoch)
+        assert ui.state.selected.alt < 0  # sanity: genuinely below horizon right now
+
+        ui._set("WARN")
+        lines = ui.display.lines
+        assert lines[0] == "WARNING"
+        assert any("Below horizon" in line for line in lines)
+        assert any(("Rises in" in line) or ("Rising now" in line) for line in lines)
+        assert len(lines) == 4
+    finally: conn.close(); os.unlink(path)
+
+
+def test_warn_screen_omits_rise_estimate_when_also_not_aligned():
+    # Only 2 content rows fit on the 4-line panel (title + footer take
+    # the other two) -- "Not aligned" already uses the other slot.
+    ui, conn, path = make_ui()
+    try:
+        when_epoch = 1_700_000_000.0
+        SettingsRepo(conn).set("latitude", "35.0")
+        SettingsRepo(conn).set("longitude", "0.0")
+        ui.clock = lambda: when_epoch
+        ui.state.selected = _just_set_target(35.0, 10.0, when_epoch)
+        ui._set("WARN")
+        lines = ui.display.lines
+        assert any("Not aligned" in line for line in lines)
+        assert any("Below horizon" in line for line in lines)
+        assert not any("Rises" in line for line in lines)
+        assert len(lines) == 4
+    finally: conn.close(); os.unlink(path)
+
+
+def test_warn_screen_below_horizon_without_a_rise_estimate_when_never_visible():
+    # At the north pole, a target south of the celestial equator never rises.
+    ui, conn, path = make_ui()
+    try:
+        StateRepo(conn).set("aligned", "true")
+        SettingsRepo(conn).set("latitude", "90.0")
+        SettingsRepo(conn).set("longitude", "0.0")
+        ui.state.selected = replace(SearchResult("South", ra="0h", dec="-30d"), alt=-30.0)
+        ui._set("WARN")
+        lines = ui.display.lines
+        assert any("Below horizon" in line for line in lines)
+        assert not any("Rises" in line or "Rising now" in line for line in lines)
+    finally: conn.close(); os.unlink(path)
+
+
 def test_slew_waits_for_driver_confirmation_before_showing_track():
     # goto() only issues the command -- a real driver slews
     # asynchronously, so SLEW must not claim TRACK until
@@ -1537,12 +1686,15 @@ def test_devtools_1001_is_coming_soon():
     finally: conn.close(); os.unlink(path)
 
 
-def test_devtools_invalid_code_shows_message():
+def test_devtools_invalid_code_shows_message_with_a_pointer_to_the_full_list():
+    # No on-device way to discover/recall the codes otherwise (docs/CODES.md
+    # is the only full list) -- point there right when a wrong one is typed.
     ui, conn, path = make_ui()
     try:
         enter_devtools_code(ui, "6666")
         assert ui.state.screen == "DEV_MESSAGE"
-        assert ui.state.dev_message == ["Invalid code."]
+        assert ui.state.dev_message[0] == "Invalid code."
+        assert any("CODES.md" in line for line in ui.state.dev_message)
         ui.handle(ENC_PUSH)
         assert ui.state.screen == "IDLE"
     finally: conn.close(); os.unlink(path)
@@ -2648,7 +2800,7 @@ def test_align_jog_survives_indi_not_implemented():
         ui.handle(ENC_UP)  # must not raise, and must not leave the jog screen
         assert ui.state.screen == "ALIGN_JOG"
         ui.handle("9")
-        assert ui.state.screen == "ALIGN_CHOOSE"
+        assert ui.state.screen == "MENU"
     finally: conn.close(); os.unlink(path)
 
 
@@ -3059,6 +3211,101 @@ def test_smartsearch_back_from_results_starts_a_new_letter_not_a_stale_cycle():
     finally: conn.close(); os.unlink(path)
 
 
+def test_smartsearch_double_tap_bksp_clears_the_whole_text():
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui._set("TYPE")
+        for key, presses in (("5", 1), ("4", 1), ("1", 1)):  # "m" "j" "a" -> "mja"
+            _t9(ui, now, key, presses)
+        assert ui.state.text == "mja"
+
+        now[0] += 0.1  # within the quick-repeat window
+        ui.handle(BKSP)  # first press: one character, same as ever
+        assert ui.state.text == "mj"
+        now[0] += 0.1  # still within the window
+        ui.handle(BKSP)  # second press within the window: clears everything
+        assert ui.state.text == ""
+    finally: conn.close(); os.unlink(path)
+
+
+def test_smartsearch_single_bksp_presses_only_delete_one_character_each():
+    # Presses spaced further apart than the quick-repeat window must
+    # each remove exactly one character, same as before this existed.
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui._set("TYPE")
+        for key, presses in (("5", 1), ("4", 1), ("1", 1)):  # "mja"
+            _t9(ui, now, key, presses)
+        assert ui.state.text == "mja"
+
+        now[0] += 1.0  # outside the quick-repeat window every time
+        ui.handle(BKSP); assert ui.state.text == "mj"
+        now[0] += 1.0
+        ui.handle(BKSP); assert ui.state.text == "m"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_smartsearch_bksp_clear_window_does_not_survive_leaving_and_retyping():
+    # A double-tap-clear's timing window from a previous SmartSearch
+    # session must not carry over into a new one -- otherwise the first
+    # BKSP press after retyping could wrongly clear everything instead
+    # of removing one character, purely because of when the *previous*
+    # session's BKSP press happened to land.
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui._set("TYPE")
+        ui.handle("1")  # 'a'
+        now[0] += 0.1
+        ui.handle(BKSP)  # sets bksp_at; text back to "" either way (single char)
+        ui.handle(FN2)  # cancel out of SmartSearch
+        assert ui.state.screen == "CATALOG_MENU"
+
+        ui.handle(ENC_PUSH)  # back into a fresh SmartSearch (index 0)
+        assert ui.state.screen == "TYPE" and ui.state.text == ""
+        ui.handle("1")  # 'a'
+        now[0] += 0.1
+        ui.handle("4")  # a different T9 key -- a fresh second character, "aj"
+        assert ui.state.text == "aj"
+
+        now[0] += 0.1  # within 0.65s of the *previous session's* stale bksp_at too
+        ui.handle(BKSP)
+        assert ui.state.text == "a"  # one character removed, not cleared
+    finally: conn.close(); os.unlink(path)
+
+
+def test_smartsearch_bksp_clear_window_does_not_survive_typing_in_between():
+    # Codex review on PR #187: delete one character, type a new one, then
+    # BKSP again soon after -- that second BKSP is only the second
+    # *consecutive* BKSP in spirit, not in fact (a character was typed
+    # in between), so it must remove one character, not clear the text.
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui._set("TYPE")
+        for key, presses in (("5", 1), ("4", 1)):  # "mj"
+            _t9(ui, now, key, presses)
+        assert ui.state.text == "mj"
+
+        now[0] += 0.1  # within the quick-repeat window
+        ui.handle(BKSP)  # sets bksp_at; "m" remains
+        assert ui.state.text == "m"
+        now[0] += 0.1
+        ui.handle("1")  # types 'a' -- "ma"; must reset the clear window
+        assert ui.state.text == "ma"
+
+        now[0] += 0.1  # within 0.65s of the BKSP above, but a character was typed since
+        ui.handle(BKSP)
+        assert ui.state.text == "m"  # one character removed, not cleared
+    finally: conn.close(); os.unlink(path)
+
+
 def test_keypad_0_still_types_zero_on_a_single_press():
     ui, conn, path = make_ui()
     try:
@@ -3290,6 +3537,35 @@ def test_refresh_diagnostics_connection_error_is_swallowed():
         ui.indi.get_diagnostics = raising_get_diagnostics
         ui._refresh_diagnostics()  # must not raise
         assert StateRepo(conn).get("indi_latitude") is None
+    finally: conn.close(); os.unlink(path)
+
+
+def test_refresh_diagnostics_poll_marker_advances_even_when_values_are_unchanged(monkeypatch):
+    # Codex review on PR #187: the Web UI's Status page used
+    # indi_time_utc's own updated_at as "when was this last polled" --
+    # but the per-value keys only write (and so only bump their own
+    # updated_at) when the value actually changed, so a driver reporting
+    # the same TIME_UTC across several successful polls froze that
+    # timestamp, making a responsive driver look stalled.
+    # diagnostics_polled_at is written unconditionally and must advance
+    # on every successful poll regardless.
+    ui, conn, path = make_ui()
+    try:
+        ui.indi.get_diagnostics = lambda: MountDiagnostics(
+            latitude=38.0, longitude=354.0, elevation=120.0,
+            time_utc="2023-11-14T22:13:20", time_offset="0",
+        )
+        clock = [1000.0]
+        monkeypatch.setattr(time, "time", lambda: clock[0])
+        ui._refresh_diagnostics()
+        state = StateRepo(conn)
+        assert state.get_updated_at("diagnostics_polled_at") == 1000.0
+        assert state.get_updated_at("indi_time_utc") == 1000.0
+
+        clock[0] = 2000.0
+        ui._refresh_diagnostics()  # same diagnostics values as before
+        assert state.get_updated_at("diagnostics_polled_at") == 2000.0  # advanced
+        assert state.get_updated_at("indi_time_utc") == 1000.0  # unchanged value -- frozen
     finally: conn.close(); os.unlink(path)
 
 

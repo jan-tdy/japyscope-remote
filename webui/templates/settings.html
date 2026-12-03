@@ -23,7 +23,21 @@
     </div>
     <div>
       <label for="timezone">Timezone</label>
-      <input id="timezone" name="timezone" value="{{ settings.timezone }}" placeholder="e.g. Europe/Prague">
+      <input id="timezone" name="timezone" value="{{ settings.timezone }}" placeholder="e.g. Europe/Prague" list="timezone-list" autocomplete="off">
+      <datalist id="timezone-list">
+        <option value="UTC">
+        <option value="Europe/Madrid">
+        <option value="Europe/Bratislava">
+        <option value="Europe/Prague">
+        <option value="Europe/London">
+        <option value="Europe/Berlin">
+        <option value="Europe/Paris">
+        <option value="Europe/Rome">
+        <option value="America/New_York">
+        <option value="America/Los_Angeles">
+        <option value="Asia/Tokyo">
+        <option value="Australia/Sydney">
+      </datalist>
     </div>
   </div>
 
