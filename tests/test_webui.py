@@ -366,6 +366,43 @@ def test_diagnostics_page_has_a_follow_toggle_for_the_raw_log(tmp_path):
     assert "diagnosticsFollow" in page  # persisted across reloads
 
 
+def test_diagnostics_follow_toggle_actually_polls_for_new_log_lines(tmp_path, monkeypatch):
+    # Codex review on PR #187: Follow originally only scrolled whatever
+    # was already rendered -- it never asked the server for anything new,
+    # so it wasn't really "tail -f". The fix re-fetches this same page's
+    # URL on an interval; this can't drive the browser's JS from here, but
+    # it proves what that fetch would see: a later GET of the same route,
+    # once the journal has moved on, returns the newer lines rather than
+    # a cached copy -- which is what the poll depends on to ever show
+    # anything new. It also checks the page actually ships the polling
+    # logic, not just the checkbox.
+    from webui import app as app_module
+
+    responses = [
+        "Sep 20 12:00:01 pi japyscope-app[1]: first\n",
+        "Sep 20 12:00:01 pi japyscope-app[1]: first\n"
+        "Sep 20 12:00:02 pi japyscope-app[1]: second\n",
+    ]
+
+    def fake_run(command, **kwargs):
+        # Every page render also shells out to vcgencmd for the sidebar's
+        # CPU temperature (common_template_values()'s telemetry) -- only
+        # the journalctl calls should draw from `responses`.
+        if "journalctl" not in command:
+            return subprocess.CompletedProcess(command, returncode=1, stdout="", stderr="")
+        return subprocess.CompletedProcess(command, returncode=0, stdout=responses.pop(0), stderr="")
+
+    monkeypatch.setattr(app_module.subprocess, "run", fake_run)
+    client, _ = authenticated_client(tmp_path)
+
+    page = client.get("/diagnostics").get_data(as_text=True)
+    assert "pollForNewLogLines" in page and "FOLLOW_POLL_MS" in page
+    assert "second" not in page[page.index('id="log-output"'):]
+
+    polled = client.get("/diagnostics").get_data(as_text=True)
+    assert "second" in polled[polled.index('id="log-output"'):]
+
+
 def test_diagnostics_uses_sudo_fallback_output(tmp_path, monkeypatch):
     from webui import app as app_module
 
@@ -796,9 +833,11 @@ def test_status_shows_when_the_driver_read_back_was_never_polled(tmp_path):
 def test_status_shows_when_the_driver_read_back_was_last_polled(tmp_path):
     client, db_path = authenticated_client(tmp_path)
     with db_session(db_path) as conn:
-        # _refresh_diagnostics() writes all 5 of these together -- any one's
-        # updated_at stands in for "when was this driver read-back polled".
-        StateRepo(conn).set("indi_time_utc", "2023-11-14T22:13:20")
+        # _refresh_diagnostics() writes this unconditionally on every
+        # successful poll, unlike indi_time_utc and friends (which only
+        # write -- and so only bump their own updated_at -- when the
+        # value actually changed).
+        StateRepo(conn).set("diagnostics_polled_at", "1")
     page = client.get("/status").get_data(as_text=True)
     assert "Last polled: never" not in page
     assert "Last polled:" in page and "UTC" in page

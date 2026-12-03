@@ -781,9 +781,13 @@ def create_app(
         with db_session(app.config["DATABASE"]) as conn:
             state_repo = StateRepo(conn)
             values = state_repo.all()
-            # Any of the 5 diagnostic keys works -- _refresh_diagnostics()
-            # writes them together. None means never successfully polled.
-            diagnostics_at = state_repo.get_updated_at("indi_time_utc")
+            # diagnostics_polled_at is written unconditionally on every
+            # successful _refresh_diagnostics() read -- unlike the actual
+            # value keys (indi_time_utc etc.), which only write when the
+            # value changed, and so would freeze this timestamp if the
+            # driver kept reporting the same TIME_UTC. None means never
+            # successfully polled.
+            diagnostics_at = state_repo.get_updated_at("diagnostics_polled_at")
         diagnostics_label = (
             datetime.fromtimestamp(diagnostics_at, tz=timezone.utc).strftime("%H:%M:%S UTC")
             if diagnostics_at is not None else "never"

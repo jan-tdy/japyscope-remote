@@ -3,6 +3,7 @@ import os
 import sqlite3
 import subprocess
 import tempfile
+import time
 from dataclasses import replace
 
 import pytest
@@ -3536,6 +3537,35 @@ def test_refresh_diagnostics_connection_error_is_swallowed():
         ui.indi.get_diagnostics = raising_get_diagnostics
         ui._refresh_diagnostics()  # must not raise
         assert StateRepo(conn).get("indi_latitude") is None
+    finally: conn.close(); os.unlink(path)
+
+
+def test_refresh_diagnostics_poll_marker_advances_even_when_values_are_unchanged(monkeypatch):
+    # Codex review on PR #187: the Web UI's Status page used
+    # indi_time_utc's own updated_at as "when was this last polled" --
+    # but the per-value keys only write (and so only bump their own
+    # updated_at) when the value actually changed, so a driver reporting
+    # the same TIME_UTC across several successful polls froze that
+    # timestamp, making a responsive driver look stalled.
+    # diagnostics_polled_at is written unconditionally and must advance
+    # on every successful poll regardless.
+    ui, conn, path = make_ui()
+    try:
+        ui.indi.get_diagnostics = lambda: MountDiagnostics(
+            latitude=38.0, longitude=354.0, elevation=120.0,
+            time_utc="2023-11-14T22:13:20", time_offset="0",
+        )
+        clock = [1000.0]
+        monkeypatch.setattr(time, "time", lambda: clock[0])
+        ui._refresh_diagnostics()
+        state = StateRepo(conn)
+        assert state.get_updated_at("diagnostics_polled_at") == 1000.0
+        assert state.get_updated_at("indi_time_utc") == 1000.0
+
+        clock[0] = 2000.0
+        ui._refresh_diagnostics()  # same diagnostics values as before
+        assert state.get_updated_at("diagnostics_polled_at") == 2000.0  # advanced
+        assert state.get_updated_at("indi_time_utc") == 1000.0  # unchanged value -- frozen
     finally: conn.close(); os.unlink(path)
 
 

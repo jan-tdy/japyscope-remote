@@ -116,7 +116,7 @@ private sealed interface ControlsDestination {
 @Composable
 private fun ControlsMenu(modifier: Modifier, onNavigate: (ControlsDestination) -> Unit) {
     Scaffold(modifier = modifier, topBar = { TopAppBar(title = { Text("Controls") }) }) { padding ->
-        Column(Modifier.padding(padding)) {
+        Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
             MenuRow(Icons.Default.LocationOn, "Location", "Latitude, longitude, elevation, timezone") { onNavigate(ControlsDestination.Location) }
             MenuRow(Icons.Default.Language, "Display language", "The hand controller's own e-ink screen") { onNavigate(ControlsDestination.Language) }
             MenuRow(Icons.Default.Palette, "Interface theme", null) { onNavigate(ControlsDestination.Theme) }

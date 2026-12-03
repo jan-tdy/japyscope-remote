@@ -98,9 +98,41 @@ function followIfEnabled() {
   window.scrollTo(0, document.body.scrollHeight);
 }
 
+// Codex review on PR #187: Follow used to only scroll the already-rendered
+// log, so lines written after the page loaded stayed invisible until a
+// manual Refresh -- not actually "tail -f". Polls this same page's own URL
+// (keeping the selected unit/lines filters) and swaps in the raw log's
+// latest text whenever Follow is on and Raw log is visible.
+var FOLLOW_POLL_MS = 5000;
+var followPollTimer = null;
+
+function pollForNewLogLines() {
+  fetch(window.location.href, { credentials: 'same-origin' })
+    .then(function(response) { return response.text(); })
+    .then(function(html) {
+      var fresh = new DOMParser().parseFromString(html, 'text/html').getElementById('log-output');
+      if (fresh && fresh.textContent !== rawLog.textContent) {
+        rawLog.textContent = fresh.textContent;
+        followIfEnabled();
+      }
+    })
+    .catch(function() { /* transient network hiccup -- next poll tries again */ });
+}
+
+function updateFollowPolling() {
+  var shouldPoll = followToggle.checked && !rawLog.hidden;
+  if (shouldPoll && followPollTimer === null) {
+    followPollTimer = setInterval(pollForNewLogLines, FOLLOW_POLL_MS);
+  } else if (!shouldPoll && followPollTimer !== null) {
+    clearInterval(followPollTimer);
+    followPollTimer = null;
+  }
+}
+
 followToggle.addEventListener('change', function() {
   try { localStorage.setItem('diagnosticsFollow', followToggle.checked ? '1' : '0'); } catch (e) {}
   followIfEnabled();
+  updateFollowPolling();
 });
 
 rawToggle.addEventListener('click', function() {
@@ -109,9 +141,11 @@ rawToggle.addEventListener('click', function() {
   document.getElementById('structured-logs').hidden = showRaw;
   rawToggle.setAttribute('aria-expanded', String(showRaw));
   followIfEnabled();
+  updateFollowPolling();
 });
 
 followIfEnabled();  // on page load -- covers Refresh, the unit/lines selects, and reopening this page
+updateFollowPolling();  // Raw log always starts hidden on a fresh load, so this is a no-op here -- polling only actually starts once Raw log is opened while Follow is checked
 
 var logEntries = Array.prototype.slice.call(document.querySelectorAll('#structured-logs .log-entry'));
 var levelFilters = Array.prototype.slice.call(document.querySelectorAll('.log-level-filter'));

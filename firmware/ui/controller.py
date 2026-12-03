@@ -836,6 +836,18 @@ class ControllerUI:
         except (NotImplementedError, ConnectionError) as exc:
             logger.debug("INDI diagnostics not available: %s", exc)
             return
+        try:
+            # Written unconditionally on every successful read, unlike the
+            # per-value keys below (which only write -- and so only bump
+            # their own updated_at -- when the value actually changed).
+            # Codex review on PR #187: Status page's "Last polled" used
+            # indi_time_utc's updated_at as a stand-in for "polled", but a
+            # driver reporting the same TIME_UTC across several polls
+            # would freeze that timestamp even though polling kept
+            # succeeding.
+            self.runtime.set("diagnostics_polled_at", "1")
+        except sqlite3.OperationalError as exc:
+            logger.warning("Skipping diagnostics poll-time write: %s", exc)
         values = {
             "indi_latitude": "" if diagnostics.latitude is None else str(diagnostics.latitude),
             "indi_longitude": "" if diagnostics.longitude is None else str(diagnostics.longitude),
