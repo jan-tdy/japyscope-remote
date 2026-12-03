@@ -683,9 +683,7 @@
       case "TRACK": return renderTrack();
       case "MENU": return renderMenu();
       case "TIME_SYNC": return setLines(["Synchronizing time…","","NTP: pool.ntp.org"]);
-      case "ALIGN_CHOOSE": return renderAlignChoose();
       case "ALIGN_STAR_PICK": return renderAlignStarPick();
-      case "ALIGN_SMART_NA": return setLines(["Smart align (plate-solve)","Not available in this mockup."]);
       case "ALIGN_JOG": return renderAlignJog();
       case "ALIGN_MORE": return renderAlignMore();
       case "ALIGN_SAVE": return setLines(["ALIGNED!","Saving to SD…","Navigating to Venus…"]);
@@ -851,13 +849,6 @@
     }
   }
 
-  function renderAlignChoose(){
-    var items = ["Smart (plate-solve)","Manual (2 stars)"];
-    var lines = ["ALIGNMENT — choose mode"];
-    items.forEach(function(it,i){ lines.push((i===st.alignIndex?"&gt; ":"  ")+it); });
-    setLines(lines);
-  }
-
   function renderAlignJog(){
     var lines = [
       "Point to "+st.jogTarget,
@@ -1006,9 +997,7 @@
       case "SLEW_ABORTED": return handleSlewAborted(key);
       case "TRACK": return handleTrack(key);
       case "MENU": return handleMenu(key);
-      case "ALIGN_CHOOSE": return handleAlignChoose(key);
       case "ALIGN_STAR_PICK": return handleAlignStarPick(key);
-      case "ALIGN_SMART_NA": if(key==="9" || key==="ENC_PUSH"){ st.screen="ALIGN_CHOOSE"; render(); } return;
       case "ALIGN_JOG": return handleAlignJog(key);
       case "ALIGN_MORE": return handleAlignMore(key);
       case "ALIGN_CONFIRM": return handleAlignConfirm(key);
@@ -1217,7 +1206,9 @@
         st.screen="TIME_SYNC"; render();
         addTimer(setTimeout(function(){ st.screen="MENU"; render(); }, 1200));
       } else if(st.menuIndex===1){
-        st.screen="ALIGN_CHOOSE"; st.alignIndex=0; render();
+        // No ALIGN_CHOOSE step: Smart (plate-solve) isn't implemented, so
+        // Manual (2 stars) was the only real choice there.
+        st.starIdx = 0; st.speed = 1; enterStarPick();
       } else if(st.menuIndex===2){
         if(SHARED.parked){
           SHARED.parked = false;
@@ -1468,16 +1459,6 @@
     }
   }
 
-  function handleAlignChoose(key){
-    if(key === "ENC_UP" || key === "ENC_DOWN"){ st.alignIndex = 1-st.alignIndex; return render(); }
-    if(key === "9"){ st.screen="MENU"; return render(); }
-    if(key === "ENC_PUSH"){
-      if(st.alignIndex===0){ st.screen="ALIGN_SMART_NA"; return render(); }
-      st.starIdx = 0; st.speed = 1;
-      return enterStarPick();
-    }
-  }
-
   function enterStarPick(){
     st.starPickIndex = 0;
     st.screen = "ALIGN_STAR_PICK";
@@ -1497,7 +1478,7 @@
     var count = STARS.length;
     if(key === "ENC_UP"){ st.starPickIndex = (st.starPickIndex+count-1)%count; return render(); }
     if(key === "ENC_DOWN"){ st.starPickIndex = (st.starPickIndex+1)%count; return render(); }
-    if(key === "9"){ st.screen="ALIGN_CHOOSE"; return render(); }
+    if(key === "9"){ st.screen="MENU"; return render(); }
     if(key === "ENC_PUSH"){
       st.jogTarget = STARS[st.starPickIndex];
       st.screen = "ALIGN_JOG";
@@ -1512,7 +1493,7 @@
       logAction("Fine adjust "+dirs2[key]);
       return noteJog("adjust "+dirs2[key]);
     }
-    if(key === "9"){ st.screen="ALIGN_CHOOSE"; return render(); }
+    if(key === "9"){ st.screen="MENU"; return render(); }
     if(key === "ENC_PUSH"){
       st.starIdx++;
       logAction("Alignment point confirmed ("+st.jogTarget+")");
@@ -1532,7 +1513,7 @@
 
   function handleAlignMore(key){
     if(key === "ENC_UP" || key === "ENC_DOWN"){ st.alignMoreIndex = 1-st.alignMoreIndex; return render(); }
-    if(key === "9"){ st.screen = "ALIGN_CHOOSE"; return render(); }
+    if(key === "9"){ st.screen = "MENU"; return render(); }
     if(key === "ENC_PUSH"){
       if(st.alignMoreIndex === 0){ return enterStarPick(); }
       st.screen = "ALIGN_SAVE";
@@ -1550,7 +1531,7 @@
 
   function handleAlignConfirm(key){
     if(key === "ENC_UP" || key === "ENC_DOWN"){ st.alignConfirmIndex = 1-st.alignConfirmIndex; return render(); }
-    if(key === "9"){ st.screen = "ALIGN_CHOOSE"; return render(); }
+    if(key === "9"){ st.screen = "MENU"; return render(); }
     if(key === "ENC_PUSH"){
       if(st.alignConfirmIndex === 0){
         logAction("Alignment complete");

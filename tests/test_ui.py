@@ -314,7 +314,10 @@ def test_menu_alignment_unparks_before_offering_stars():
         StateRepo(conn).set("parked", "true")
         ui._set("MENU", 1)  # Alignment's slot in ControllerUI.MENU
         ui.handle(ENC_PUSH)
-        assert ui.state.screen == "ALIGN_CHOOSE"
+        # No ALIGN_CHOOSE step: Smart alignment isn't implemented, so
+        # Manual (2 stars) -- straight to star-picking -- was the only
+        # real choice there.
+        assert ui.state.screen == "ALIGN_STAR_PICK"
         assert ui.indi.parked is False
         assert StateRepo(conn).get("parked") == "false"
     finally: conn.close(); os.unlink(path)
@@ -1270,6 +1273,44 @@ def test_slew_without_coordinates_shows_error():
     finally: conn.close(); os.unlink(path)
 
 
+def test_slew_screen_shows_remaining_separation_and_percentage():
+    # Close to J2000 so the target's J2000->date precession is
+    # negligible and doesn't fuzz the expected separation.
+    ui, conn, path = make_ui()
+    try:
+        ui.clock = lambda: 946684800.0  # 2000-01-01T00:00:00Z
+        StateRepo(conn).set("ra", "0h00m00.0s")
+        StateRepo(conn).set("dec", "+00d00m00.0s")
+        ui.state.selected = SearchResult("Polaris", ra="0h00m00s", dec="+10d00m00s")
+
+        ui._begin_slew()
+        assert ui.state.screen == "SLEW"
+        assert ui.state.slew_start_separation_deg == pytest.approx(10.0, abs=0.02)
+
+        ui.render()
+        assert any("10.0° left" in line and "(0%)" in line for line in ui.display.lines)
+
+        # Mount has covered half the distance -- remaining and percentage both update.
+        StateRepo(conn).set("dec", "+05d00m00.0s")
+        ui.render()
+        assert any("5.0° left" in line and "(50%)" in line for line in ui.display.lines)
+    finally: conn.close(); os.unlink(path)
+
+
+def test_slew_screen_shows_no_progress_line_without_a_known_current_position():
+    # Default Indi fake / fresh boot: runtime["ra"]/["dec"] are empty until
+    # the first status poll -- must not show a bogus "0.0 left" or crash.
+    ui, conn, path = make_ui()
+    try:
+        ui.state.selected = SearchResult("Moon", ra="1h", dec="+1d")
+        ui._begin_slew()
+        assert ui.state.screen == "SLEW"
+        assert ui.state.slew_start_separation_deg is None
+        ui.render()
+        assert ui.display.lines[2] == ""
+    finally: conn.close(); os.unlink(path)
+
+
 def test_slew_waits_for_driver_confirmation_before_showing_track():
     # goto() only issues the command -- a real driver slews
     # asynchronously, so SLEW must not claim TRACK until
@@ -1537,12 +1578,15 @@ def test_devtools_1001_is_coming_soon():
     finally: conn.close(); os.unlink(path)
 
 
-def test_devtools_invalid_code_shows_message():
+def test_devtools_invalid_code_shows_message_with_a_pointer_to_the_full_list():
+    # No on-device way to discover/recall the codes otherwise (docs/CODES.md
+    # is the only full list) -- point there right when a wrong one is typed.
     ui, conn, path = make_ui()
     try:
         enter_devtools_code(ui, "6666")
         assert ui.state.screen == "DEV_MESSAGE"
-        assert ui.state.dev_message == ["Invalid code."]
+        assert ui.state.dev_message[0] == "Invalid code."
+        assert any("CODES.md" in line for line in ui.state.dev_message)
         ui.handle(ENC_PUSH)
         assert ui.state.screen == "IDLE"
     finally: conn.close(); os.unlink(path)
@@ -2648,7 +2692,7 @@ def test_align_jog_survives_indi_not_implemented():
         ui.handle(ENC_UP)  # must not raise, and must not leave the jog screen
         assert ui.state.screen == "ALIGN_JOG"
         ui.handle("9")
-        assert ui.state.screen == "ALIGN_CHOOSE"
+        assert ui.state.screen == "MENU"
     finally: conn.close(); os.unlink(path)
 
 
