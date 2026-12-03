@@ -26,6 +26,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +67,17 @@ private val UNITS = listOf(
     "update" to "japyscope-update (Updater)",
 )
 private val LINE_COUNTS = listOf(50, 100, 200, 500)
+// Order and default (all on) match diagnostics.html's own three .log-level-filter checkboxes.
+private val LOG_LEVELS = listOf("error" to "Error", "warning" to "Warning", "info" to "Info")
+
+/** Mirrors diagnostics.html's filterLogs(): level membership, then a
+ * case-insensitive substring match across unit + message + the full raw line. */
+private fun LogEntry.matchesFilter(selectedLevels: Set<String>, query: String): Boolean {
+    if (level !in selectedLevels) return false
+    val needle = query.trim()
+    if (needle.isEmpty()) return true
+    return "$unit $message $raw".contains(needle, ignoreCase = true)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,6 +87,8 @@ fun DiagnosticsScreen(modifier: Modifier = Modifier, repository: JapyRepository,
     var lines by remember { mutableIntStateOf(100) }
     var diagnostics by remember { mutableStateOf<Diagnostics?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var selectedLevels by remember { mutableStateOf(LOG_LEVELS.map { it.first }.toSet()) }
+    var textFilter by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     suspend fun refresh() {
@@ -134,13 +148,38 @@ fun DiagnosticsScreen(modifier: Modifier = Modifier, repository: JapyRepository,
             }
             Spacer(Modifier.height(4.dp))
 
+            val allEntries = diagnostics?.entries.orEmpty()
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for ((value, label) in LOG_LEVELS) {
+                    FilterChip(
+                        selected = value in selectedLevels,
+                        onClick = { selectedLevels = if (value in selectedLevels) selectedLevels - value else selectedLevels + value },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = textFilter,
+                onValueChange = { textFilter = it },
+                label = { Text("Search message or service") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+
+            val filteredEntries = allEntries.filter { it.matchesFilter(selectedLevels, textFilter) }
             when {
                 loading && diagnostics == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
-                diagnostics?.entries.isNullOrEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                allEntries.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) {
                     Text("No structured log entries.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                filteredEntries.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                    Text("No entries match.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
-                    items(diagnostics?.entries.orEmpty()) { entry -> LogEntryCard(entry) }
+                    items(filteredEntries) { entry -> LogEntryCard(entry) }
                 }
             }
         }
