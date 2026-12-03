@@ -3,8 +3,14 @@
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --bg-page: #f6f8fa;
   --bg-card: #ffffff;
+  --bg-input: #ffffff;
+  --bg-button: #f6f8fa;
+  --bg-button-hover: #eef1f4;
+  --bg-nav-hover: #f0f2f5;
+  --bg-edit-row: #f8fafc;
   --border-color: #d0d7de;
   --border-muted: #e1e4e8;
+  --border-hover: #bbc0c4;
   --text-main: #1f2328;
   --text-muted: #656d76;
   --primary: #0969da;
@@ -14,6 +20,51 @@
   --danger-hover: #a40e26;
   --success: #1a7f37;
   --success-hover: #14632b;
+  --on-accent: #ffffff;
+  --flash-error-bg: #ffebe9;
+  --flash-error-border: #ff8182;
+  --flash-ok-bg: #dafbe1;
+  --flash-ok-border: #4ac26b;
+  --log-info-bg: #ddf4ff;
+  --log-info-fg: #0550ae;
+  --log-warning-bg: #fff8c5;
+  --log-warning-fg: #7d4e00;
+  --log-warning-border: #9a6700;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-page: #0d1117;
+    --bg-card: #161b22;
+    --bg-input: #0d1117;
+    --bg-button: #21262d;
+    --bg-button-hover: #30363d;
+    --bg-nav-hover: #21262d;
+    --bg-edit-row: #1c2128;
+    --border-color: #30363d;
+    --border-muted: #21262d;
+    --border-hover: #6e7681;
+    --text-main: #e6edf3;
+    --text-muted: #8b949e;
+    --primary: #58a6ff;
+    --primary-hover: #79c0ff;
+    --primary-active: #388bfd;
+    --danger: #f85149;
+    --danger-hover: #ff7b72;
+    --success: #3fb950;
+    --success-hover: #56d364;
+    --on-accent: #0d1117;
+    --flash-error-bg: #3d1618;
+    --flash-error-border: #6e2a2a;
+    --flash-ok-bg: #122117;
+    --flash-ok-border: #2e5a3a;
+    --log-info-bg: #0d2d4d;
+    --log-info-fg: #79c0ff;
+    --log-warning-bg: #3b2f05;
+    --log-warning-fg: #e3b341;
+    --log-warning-border: #9e6a03;
+  }
 }
 
 * {
@@ -92,13 +143,13 @@ button.nav-link {
 }
 
 .nav-link:hover {
-  background: #f0f2f5;
-  border-color: #bbc0c4;
+  background: var(--bg-nav-hover);
+  border-color: var(--border-hover);
 }
 
 .nav-link.active {
   background: var(--primary);
-  color: #ffffff;
+  color: var(--on-accent);
   border-color: var(--primary);
 }
 
@@ -149,11 +200,13 @@ input[type="text"],
 input[type="password"],
 input[type="number"],
 input[type="file"],
+input[type="search"],
+input:not([type]),
 select {
   padding: 0.45rem 0.65rem;
   border: 1px solid var(--border-color);
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--bg-input);
   color: var(--text-main);
   width: 100%;
   max-width: 24rem;
@@ -170,7 +223,7 @@ button, .button {
   font-weight: 500;
   border-radius: 6px;
   border: 1px solid var(--border-color);
-  background: #f6f8fa;
+  background: var(--bg-button);
   color: var(--text-main);
   cursor: pointer;
   text-decoration: none;
@@ -178,13 +231,13 @@ button, .button {
 }
 
 button:hover, .button:hover {
-  background: #eef1f4;
-  border-color: #bbc0c4;
+  background: var(--bg-button-hover);
+  border-color: var(--border-hover);
 }
 
 button.primary {
   background: var(--primary);
-  color: #ffffff;
+  color: var(--on-accent);
   border-color: var(--primary);
 }
 
@@ -194,7 +247,7 @@ button.primary:hover {
 
 button.success {
   background: var(--success);
-  color: #ffffff;
+  color: var(--on-accent);
   border-color: var(--success);
 }
 
@@ -204,7 +257,7 @@ button.success:hover {
 
 button.danger {
   background: var(--danger);
-  color: #ffffff;
+  color: var(--on-accent);
   border-color: var(--danger);
 }
 
@@ -226,7 +279,7 @@ th, td {
 }
 
 th {
-  background: #f6f8fa;
+  background: var(--bg-button);
   border-bottom: 2px solid var(--border-color);
   font-weight: 600;
   color: var(--text-main);
@@ -245,15 +298,15 @@ th {
 }
 
 .flash.error {
-  background: #ffebe9;
+  background: var(--flash-error-bg);
   color: var(--danger);
-  border: 1px solid #ff8182;
+  border: 1px solid var(--flash-error-border);
 }
 
 .flash.ok {
-  background: #dafbe1;
+  background: var(--flash-ok-bg);
   color: var(--success);
-  border: 1px solid #4ac26b;
+  border: 1px solid var(--flash-ok-border);
 }
 
 .inline {
@@ -313,7 +366,7 @@ code {
 }
 
 .edit-row td {
-  background: #f8fafc;
+  background: var(--bg-edit-row);
 }
 
 @media (max-width: 768px) {
@@ -492,7 +545,7 @@ body.app-mode .main-content {
 }
 
 .log-entry.log-warning {
-  border-left-color: #9a6700;
+  border-left-color: var(--log-warning-border);
 }
 
 .log-entry.log-error {
@@ -518,8 +571,8 @@ body.app-mode .main-content {
   min-width: 4.25rem;
   padding: 0.1rem 0.4rem;
   border-radius: 999px;
-  background: #ddf4ff;
-  color: #0550ae;
+  background: var(--log-info-bg);
+  color: var(--log-info-fg);
   text-align: center;
   text-transform: uppercase;
   font-size: 0.72rem;
@@ -527,12 +580,12 @@ body.app-mode .main-content {
 }
 
 .log-warning .log-level {
-  background: #fff8c5;
-  color: #7d4e00;
+  background: var(--log-warning-bg);
+  color: var(--log-warning-fg);
 }
 
 .log-error .log-level {
-  background: #ffebe9;
+  background: var(--flash-error-bg);
   color: var(--danger);
 }
 
@@ -603,7 +656,7 @@ body.app-mode .main-content {
   justify-content: center;
   font-size: 0.8rem;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--on-accent);
 }
 
 .connector-info {
