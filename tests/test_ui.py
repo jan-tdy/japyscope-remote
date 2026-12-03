@@ -1206,6 +1206,58 @@ def test_smartsearch_rejects_xml_entities():
     assert online is False
 
 
+def test_smartsearch_resolves_a_catalog_designation_online():
+    # Sesame resolves designations (M31, NGC 7000, ...) across Simbad/NED/
+    # VizieR -- a real response for a query with no local match at all.
+    class Response:
+        text = (
+            "<Sesame><Resolver><oname>NGC 7000</oname>"
+            "<jradeg>313.0375</jradeg><jdedeg>44.3200</jdedeg></Resolver></Sesame>"
+        )
+        def raise_for_status(self): pass
+    class Session:
+        def get(self, *args, **kwargs): return Response()
+    results, online = SmartSearch(session=Session()).search("ngc 7000", [])
+    assert online is True
+    assert [result.name for result in results] == ["NGC 7000"]
+    assert results[0].ra == "313.0375" and results[0].dec == "44.3200"
+    assert results[0].source == "sesame"
+
+
+def test_smartsearch_online_result_merges_with_a_matching_local_object():
+    class Response:
+        text = "<Sesame><Resolver><oname>Vega</oname><jradeg>279.23</jradeg><jdedeg>38.78</jdedeg></Resolver></Sesame>"
+        def raise_for_status(self): pass
+    class Session:
+        def get(self, *args, **kwargs): return Response()
+    results, online = SmartSearch(session=Session()).search("vega", [SearchResult("Vega")])
+    assert online is True
+    # Already present locally -- the online hit must not be appended as a duplicate.
+    assert [result.name for result in results] == ["Vega"]
+
+
+def test_smartsearch_resolve_online_returns_none_without_ra_dec():
+    class Response:
+        text = "<Sesame><Resolver><oname>Nothing useful</oname></Resolver></Sesame>"
+        def raise_for_status(self): pass
+    class Session:
+        def get(self, *args, **kwargs): return Response()
+    results, online = SmartSearch(session=Session()).search("??", [])
+    assert online is True
+    assert results == []
+
+
+def test_smartsearch_resolve_online_returns_none_with_no_resolver_element():
+    class Response:
+        text = "<Sesame></Sesame>"
+        def raise_for_status(self): pass
+    class Session:
+        def get(self, *args, **kwargs): return Response()
+    results, online = SmartSearch(session=Session()).search("??", [])
+    assert online is True
+    assert results == []
+
+
 def test_slew_without_coordinates_shows_error():
     ui, conn, path = make_ui()
     try:
