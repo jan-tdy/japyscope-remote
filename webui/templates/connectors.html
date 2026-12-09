@@ -23,6 +23,9 @@
             Send observed objects from the telescope to Visual Astro's JapyScope tab.
           {% endif %}
         </span>
+        {% if visual_astro_queued %}
+        <span>{{ visual_astro_queued }} event{{ "" if visual_astro_queued == 1 else "s" }} queued, not yet uploaded.</span>
+        {% endif %}
       </div>
       {% if visual_astro_linked %}
       <form method="post" action="{{ url_for('visual_astro_disconnect') }}">
