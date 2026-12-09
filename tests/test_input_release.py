@@ -163,3 +163,67 @@ def test_keypad_scan_never_drives_two_rows_against_each_other(monkeypatch):
     assert {keypad._queue.get_nowait(), keypad._queue.get_nowait()} == {"2", "5"}
     assert keypad._queue.empty()
     assert all(gpio.mode[pin] == gpio.IN for pin in module.ROW_PINS), "rows must idle as inputs"
+
+
+class GhostingGPIO(MatrixGPIO):
+    """Connectivity model: a column reads LOW if a path reaches the driven-LOW row."""
+
+    def input(self, col_pin):
+        driven = {r for r in self.row_pins if self.mode[r] == self.OUT and self.level[r] == self.LOW}
+        reached, frontier = {("c", col_pin)}, [("c", col_pin)]
+        while frontier:
+            kind, pin = frontier.pop()
+            for r, c in self.pressed:
+                other = ("r", r) if kind == "c" and c == pin else ("c", c) if kind == "r" and r == pin else None
+                if other and other not in reached:
+                    reached.add(other)
+                    frontier.append(other)
+        return self.LOW if any(("r", r) in reached for r in driven) else self.HIGH
+
+
+def test_keypad_scan_ignores_ambiguous_rectangle_of_pressed_keys(monkeypatch):
+    import firmware.hal.input.keypad as module
+
+    rows, cols = module.ROW_PINS, module.COL_PINS
+    # "1", "2", "4" held: scanning row of "5" ghosts it via the other three corners.
+    gpio = GhostingGPIO(rows, cols, {(rows[0], cols[0]), (rows[0], cols[1]), (rows[1], cols[0])})
+    keypad = KeypadInput.__new__(KeypadInput)
+    keypad._gpio = gpio
+    keypad._setup_pins()
+    keypad._queue = queue.Queue()
+    keys = [key for row in module.KEY_LAYOUT for key in row]
+    keypad._raw_pressed = {key: False for key in keys}
+    keypad._changed_at = {key: 0.0 for key in keys}
+    keypad._active = {key: False for key in keys}
+    now = [1.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+
+    keypad._scan_matrix()
+    now[0] += module._DEBOUNCE_S + 0.01
+    keypad._scan_matrix()
+
+    assert keypad._queue.empty()
+    assert not keypad._raw_pressed["5"]
+
+
+def test_keypad_scan_still_reads_two_keys_in_one_column(monkeypatch):
+    import firmware.hal.input.keypad as module
+
+    rows, cols = module.ROW_PINS, module.COL_PINS
+    gpio = GhostingGPIO(rows, cols, {(rows[0], cols[1]), (rows[1], cols[1])})
+    keypad = KeypadInput.__new__(KeypadInput)
+    keypad._gpio = gpio
+    keypad._setup_pins()
+    keypad._queue = queue.Queue()
+    keys = [key for row in module.KEY_LAYOUT for key in row]
+    keypad._raw_pressed = {key: False for key in keys}
+    keypad._changed_at = {key: 0.0 for key in keys}
+    keypad._active = {key: False for key in keys}
+    now = [1.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+
+    keypad._scan_matrix()
+    now[0] += module._DEBOUNCE_S + 0.01
+    keypad._scan_matrix()
+
+    assert {keypad._queue.get_nowait(), keypad._queue.get_nowait()} == {"2", "5"}
