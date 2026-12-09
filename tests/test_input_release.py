@@ -227,3 +227,28 @@ def test_keypad_scan_still_reads_two_keys_in_one_column(monkeypatch):
     keypad._scan_matrix()
 
     assert {keypad._queue.get_nowait(), keypad._queue.get_nowait()} == {"2", "5"}
+
+
+def test_keypad_scan_still_emits_release_during_ambiguous_scan(monkeypatch):
+    import firmware.hal.input.keypad as module
+
+    rows, cols = module.ROW_PINS, module.COL_PINS
+    # "6" was held and is now released while "1", "2", "4" form an ambiguous rectangle.
+    gpio = GhostingGPIO(rows, cols, {(rows[0], cols[0]), (rows[0], cols[1]), (rows[1], cols[0])})
+    keypad = KeypadInput.__new__(KeypadInput)
+    keypad._gpio = gpio
+    keypad._setup_pins()
+    keypad._queue = queue.Queue()
+    keys = [key for row in module.KEY_LAYOUT for key in row]
+    keypad._raw_pressed = {key: key == "6" for key in keys}
+    keypad._changed_at = {key: 0.0 for key in keys}
+    keypad._active = {key: key == "6" for key in keys}
+    now = [1.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+
+    keypad._scan_matrix()
+    now[0] += module._DEBOUNCE_S + 0.01
+    keypad._scan_matrix()
+
+    assert keypad._queue.get_nowait() == key_up("6")
+    assert keypad._queue.empty()

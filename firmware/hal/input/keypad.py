@@ -103,10 +103,12 @@ class KeypadInput(InputHAL):
                 readings.append([GPIO.input(col_pin) == GPIO.LOW for col_pin in COL_PINS])
             finally:
                 GPIO.setup(row_pin, GPIO.IN)
-        if _is_ambiguous(readings):
-            return
+        ambiguous = _is_ambiguous(readings)
         for row_idx, row in enumerate(readings):
             for col_idx, pressed in enumerate(row):
+                # Ghosting only adds false presses, so releases stay trustworthy.
+                if pressed and ambiguous:
+                    continue
                 self._update_key(KEY_LAYOUT[row_idx][col_idx], pressed, now)
 
     def _scan_loop(self) -> None:
