@@ -578,3 +578,18 @@ def test_fix_venv_shebangs_points_scripts_at_the_new_venv(tmp_path):
     assert (bin_dir / "python3").is_symlink()
     update_module._fix_venv_shebangs(venv)  # idempotent
     assert (bin_dir / "flask").read_bytes().startswith(f"#!{bin_dir}/python\n".encode())
+
+
+def test_health_check_allows_full_window_when_ready_near_start_timeout(monkeypatch):
+    fake = _FakeSystemd(monkeypatch)
+    fake.active = set()
+    original_sleep = fake._sleep
+
+    def sleep(seconds):
+        original_sleep(seconds)
+        if fake.now >= update_module._HEALTH_START_TIMEOUT_S - 1:
+            fake.active = {"japyscope-app.service", "japyscope-webui.service"}
+
+    monkeypatch.setattr(update_module.time, "sleep", sleep)
+    Updater._health_check()
+    assert fake.now >= update_module._HEALTH_START_TIMEOUT_S + update_module._HEALTH_STABLE_WINDOW_S - 3
