@@ -1386,6 +1386,19 @@ def test_warn_screen_shows_altitude_and_rise_estimate_when_aligned():
     finally: conn.close(); os.unlink(path)
 
 
+def test_rise_estimate_uses_coordinates_precessed_to_the_date():
+    ui, conn, path = make_ui()
+    try:
+        when_epoch = 1_700_000_000.0
+        SettingsRepo(conn).set("latitude", "35.0")
+        SettingsRepo(conn).set("longitude", "0.0")
+        ui.clock = lambda: when_epoch
+        target = _just_set_target(35.0, 10.0, when_epoch)
+        ra, dec = astro.precess_j2000_to_date(astro.ra_to_degrees(target.ra), astro.dec_to_degrees(target.dec), when_epoch)
+        assert ui._rise_estimate(target) == pytest.approx(astro.hours_until_rise(ra, dec, 35.0, 0.0, when_epoch))
+    finally: conn.close(); os.unlink(path)
+
+
 def test_warn_screen_omits_rise_estimate_when_also_not_aligned():
     # Only 2 content rows fit on the 4-line panel (title + footer take
     # the other two) -- "Not aligned" already uses the other slot.
