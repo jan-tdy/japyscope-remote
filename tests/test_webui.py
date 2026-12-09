@@ -906,6 +906,22 @@ def test_api_alerts_report_the_last_crash_until_dismissed(tmp_path):
     assert http.get("/api/v1/alerts").get_json()["fatal"] is None
 
 
+def test_api_connectors_lists_queued_events_for_the_outbox_view(tmp_path):
+    http, db_path = api_authenticated_client(tmp_path)
+    assert http.get("/api/v1/connectors").get_json()["visual_astro"]["queued_events"] == []
+    _queue_events(db_path, 2)
+    events = http.get("/api/v1/connectors").get_json()["visual_astro"]["queued_events"]
+    assert [e["object"] for e in events] == ["M31", "M31"]
+    assert events[0]["ended_at"] == 1060.0
+
+
+def test_api_system_reports_the_installed_version(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(webui_app, "current_version", lambda: "v1.2.3")
+    http, _ = api_authenticated_client(tmp_path)
+    assert http.get("/api/v1/system").get_json()["version"] == "v1.2.3"
+
+
 def test_indi_process_status_finds_driver_child_with_long_name(monkeypatch):
     import webui.app as webui_app
     monkeypatch.setattr(
