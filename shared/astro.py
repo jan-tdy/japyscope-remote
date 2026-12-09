@@ -61,9 +61,17 @@ def dec_to_degrees(dec: str) -> Optional[float]:
     return max(-90.0, min(90.0, value))
 
 
-_RA_CHARS = re.compile(r"^[\d\s.:+hHmMsS'\"′″]+$")
-_DEC_CHARS = re.compile(r"^[\d\s.:+\-−dDmMsS°º'\"′″]+$")
-_SIGN_ONLY_LEADING = re.compile(r"^\s*[+\-−]?[^+\-−]*$")
+_NUM = r"\d+(?:\.\d+)?"
+_PLAIN = rf"{_NUM}(?:(?: ?: ?| ){_NUM}){{0,2}}"  # 12:34:56, 12 34 56, 10.6847
+_RA_UNITS = rf"{_NUM} ?[hH](?: ?{_NUM}(?: ?[mM'′](?: ?{_NUM}(?: ?[sS\"″])?)?)?)?"
+_DEC_UNITS = rf"{_NUM} ?[dD°º](?: ?{_NUM}(?: ?[mM'′](?: ?{_NUM}(?: ?[sS\"″])?)?)?)?"
+_RA_FORMAT = re.compile(rf"\+?(?:{_PLAIN}|{_RA_UNITS})")
+_DEC_FORMAT = re.compile(rf"[+\-−]?(?:{_PLAIN}|{_DEC_UNITS})")
+
+
+def _well_formed(value: str, pattern: re.Pattern) -> bool:
+    # Collapse whitespace runs first so the patterns need only single optional spaces.
+    return pattern.fullmatch(" ".join(value.split())) is not None
 
 
 def ra_error(ra: str) -> Optional[str]:
@@ -71,7 +79,7 @@ def ra_error(ra: str) -> Optional[str]:
     empty). Rejects what ra_to_degrees() would silently wrap or misread."""
     if not ra or not ra.strip():
         return None
-    parsed = _sexagesimal_tokens(ra) if _RA_CHARS.match(ra.strip()) and _SIGN_ONLY_LEADING.match(ra) else None
+    parsed = _sexagesimal_tokens(ra) if _well_formed(ra, _RA_FORMAT) else None
     if parsed is None:
         return "RA must look like 12:34:56, 12h34m56s or decimal degrees"
     _, nums = parsed
@@ -92,7 +100,7 @@ def dec_error(dec: str) -> Optional[str]:
     empty). Rejects what dec_to_degrees() would silently clamp."""
     if not dec or not dec.strip():
         return None
-    parsed = _sexagesimal_tokens(dec) if _DEC_CHARS.match(dec.strip()) and _SIGN_ONLY_LEADING.match(dec) else None
+    parsed = _sexagesimal_tokens(dec) if _well_formed(dec, _DEC_FORMAT) else None
     if parsed is None:
         return "Dec must look like +41:16:09, +41°16′09″ or decimal degrees"
     _, nums = parsed
