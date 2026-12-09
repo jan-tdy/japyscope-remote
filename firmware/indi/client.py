@@ -252,7 +252,12 @@ class IndiClient:
             dec_deg = float(self._getprop("EQUATORIAL_EOD_COORD.DEC"))
             connected = self._getprop("CONNECTION.CONNECT") == "On"
             tracking = self._getprop("TELESCOPE_TRACK_STATE.TRACK_ON") == "On"
+            # The driver sets TRACK_ON/PARK=On as a slew starts; the property state is Busy until it ends.
+            if tracking:
+                tracking = self._getprop("EQUATORIAL_EOD_COORD._STATE") == "Ok"
             parked = self._getprop("TELESCOPE_PARK.PARK") == "On"
+            if parked:
+                parked = self._getprop("TELESCOPE_PARK._STATE") != "Busy"
         except (ConnectionError, ValueError) as exc:
             logger.debug("INDI status read failed: %s", exc)
             return None

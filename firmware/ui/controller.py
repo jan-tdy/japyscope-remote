@@ -56,7 +56,8 @@ JOG_HOLD_TIMEOUT_SECONDS = 45
 # How long PARKING waits for the driver to actually confirm parked
 # (polled via runtime["parked"] — see _poll_parking()) before giving up
 # and reporting a timeout instead of assuming the mount finished moving.
-PARK_CONFIRM_TIMEOUT_SECONDS = 60
+# Silent-mode goto runs at 128x sidereal (~0.53 deg/s): a 180 deg park slew takes ~340 s.
+PARK_CONFIRM_TIMEOUT_SECONDS = 600
 # How long SLEW waits for the driver to actually confirm tracking
 # (polled via runtime["tracking"] — see _poll_slew()) before giving up.
 # A full-sky alt-az GOTO can take several minutes, so leave a generous
@@ -1998,11 +1999,17 @@ class ControllerUI:
             logger.warning("Cannot slew to %s: %s", obj.name, coordinate_error)
             self._set("ERROR")
             return
+        # The driver silently rejects a goto while parked.
+        if self._truth(self.runtime.get("parked", "false")) and not self._unpark():
+            self.state.return_screen = self.state.return_screen or "IDLE"
+            self._devtools_message(["Could not unpark mount", "check INDI connection"])
+            return
         try:
             self.indi.goto(obj.ra, obj.dec)
         except (NotImplementedError, ConnectionError, OSError, subprocess.SubprocessError) as exc:
             logger.error("INDI-002 goto failed: %s", exc)
-            self._set(self.state.return_screen)
+            self.state.return_screen = self.state.return_screen or "IDLE"
+            self._devtools_message(["Goto failed", "Check Diagnostics"])
             return
         # The mount has accepted a new target -- whatever JapyScope event
         # was open for the previous one ends here, the instant it stopped

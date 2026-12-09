@@ -579,6 +579,20 @@ def test_park_does_not_proceed_if_setting_position_fails(monkeypatch):
     finally: conn.close(); os.unlink(path)
 
 
+def test_parking_keeps_waiting_through_a_multi_minute_park_slew(monkeypatch):
+    ui, conn, path = make_ui()
+    try:
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        monkeypatch.setattr(ui.indi, "get_status", lambda: None)
+        ui.state.screen = "PARK_CONFIRM"; ui.state.index = 0
+        ui.handle(ENC_PUSH)
+        now[0] += 340  # a 180 deg park slew at 128x sidereal
+        ui.tick()
+        assert ui.state.screen == "PARKING"
+    finally: conn.close(); os.unlink(path)
+
+
 def test_park_confirmation_timeout_does_not_silently_claim_parked(monkeypatch):
     ui, conn, path = make_ui()
     try:
@@ -1430,6 +1444,50 @@ def test_warn_screen_below_horizon_without_a_rise_estimate_when_never_visible():
         lines = ui.display.lines
         assert any("Below horizon" in line for line in lines)
         assert not any("Rises" in line or "Rising now" in line for line in lines)
+    finally: conn.close(); os.unlink(path)
+
+
+def test_slew_from_parked_unparks_before_goto():
+    ui, conn, path = make_ui()
+    try:
+        StateRepo(conn).set("aligned", "true")
+        ui.runtime.set("parked", "true")
+        ui.indi.parked = True
+        ui.state.selected = SearchResult("Moon", ra="1h", dec="+1d"); ui.state.return_screen = "LIST"
+        ui._begin_slew()
+        assert ui.indi.parked is False
+        assert ui.indi.goto_target == ("1h", "+1d")
+        assert ui.state.screen == "SLEW"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_slew_from_parked_reports_failed_unpark_without_goto():
+    ui, conn, path = make_ui()
+    try:
+        StateRepo(conn).set("aligned", "true")
+        ui.runtime.set("parked", "true")
+        def fail(): raise ConnectionError("driver unreachable")
+        ui.indi.unpark = fail
+        ui.state.selected = SearchResult("Moon", ra="1h", dec="+1d"); ui.state.return_screen = "LIST"
+        ui._begin_slew()
+        assert ui.state.screen == "DEV_MESSAGE"
+        assert ui.state.return_screen == "LIST"
+        assert ui.indi.goto_target is None
+    finally: conn.close(); os.unlink(path)
+
+
+def test_goto_failure_shows_a_message_and_dismisses_to_the_return_screen():
+    ui, conn, path = make_ui()
+    try:
+        StateRepo(conn).set("aligned", "true")
+        def fail(ra, dec): raise ConnectionError("driver unreachable")
+        ui.indi.goto = fail
+        ui.state.selected = SearchResult("Moon", ra="1h", dec="+1d"); ui.state.return_screen = "LIST"
+        ui._begin_slew()
+        assert ui.state.screen == "DEV_MESSAGE"
+        assert ui.state.dev_message == ["Goto failed", "Check Diagnostics"]
+        assert ui.state.return_screen == "LIST"
+        assert ui.state.transition_at == 0
     finally: conn.close(); os.unlink(path)
 
 
@@ -3058,7 +3116,8 @@ def test_failed_goto_start_does_not_safety_abort():
         ui.state.return_screen = "TRACK"
         ui._begin_slew()
         assert ui.indi.aborted is False
-        assert ui.state.screen == "TRACK"
+        assert ui.state.screen == "DEV_MESSAGE"
+        assert ui.state.return_screen == "TRACK"
     finally: conn.close(); os.unlink(path)
 
 
