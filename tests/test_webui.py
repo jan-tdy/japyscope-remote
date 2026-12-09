@@ -1431,6 +1431,27 @@ def test_api_update_status_reports_progress_and_blocks_a_second_start(tmp_path):
     assert response.status_code == 409
 
 
+def test_update_now_is_blocked_while_the_scheduled_updater_unit_is_active(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(webui_app, "_update_unit_active", lambda: True)
+    triggered = []
+    http, _ = _controls_client(tmp_path, triggered)
+    assert http.post("/api/v1/system", json={"action": "update-now"}, headers=API_HEADERS).status_code == 409
+
+    db_path = str(tmp_path / "web2.db")
+    with db_session(db_path) as conn: AccessCodeRepo(conn).issue("123456", 60)
+    app = create_app(db_path, wifi_configurator=lambda *_: None, action_runner=triggered.append)
+    app.config.update(TESTING=True)
+    client = app.test_client()
+    client.get("/")
+    client.post("/", data={"code": "123456", "csrf_token": csrf(client)})
+    response = client.post(
+        "/system", data={"csrf_token": csrf(client), "action": "update-now"}, follow_redirects=True
+    )
+    assert "An update is already running." in response.get_data(as_text=True)
+    assert triggered == []
+
+
 def _controls_client(tmp_path, triggered):
     db_path = str(tmp_path / "web.db")
     with db_session(db_path) as conn: AccessCodeRepo(conn).issue("123456", 60)

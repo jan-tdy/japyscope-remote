@@ -481,6 +481,21 @@ UPDATE_SCOPES = ("apt", "fw")
 UPDATE_UNITS = ("japyscope-update-now.service", "japyscope-update.service")
 
 
+def _update_unit_active() -> bool:
+    """True while the manual or the scheduled updater unit is active (the latter publishes no state)."""
+    try:
+        return any(
+            subprocess.run(["systemctl", "is-active", "--quiet", unit], check=False).returncode == 0
+            for unit in UPDATE_UNITS
+        )
+    except OSError:
+        return False
+
+
+def _update_busy(conn) -> bool:
+    return _update_status(conn)["running"] or _update_unit_active()
+
+
 def _update_status(conn) -> dict:
     """Progress the update unit (install/update.py run-scoped) publishes to `state.update_*`."""
     state = StateRepo(conn)
@@ -1220,6 +1235,9 @@ def create_app(
                         )
                 elif action in commands:
                     if action == "update-now":
+                        if _update_busy(conn):
+                            flash("An update is already running.", "error")
+                            return redirect(url_for("system"))
                         repo.set("update_scope_request", ",".join(UPDATE_SCOPES))
                     try:
                         action_runner(commands[action])
@@ -1568,7 +1586,7 @@ def create_app(
                         return jsonify(error="Unknown update scope."), 400
                     if not requested:
                         return jsonify(ok=True, message="Nothing to update on the device.")
-                    if _update_status(conn)["running"]:
+                    if _update_busy(conn):
                         return jsonify(error="An update is already running."), 409
                     repo.set("update_scope_request", ",".join(requested))
                 if action in SYSTEM_COMMANDS:
