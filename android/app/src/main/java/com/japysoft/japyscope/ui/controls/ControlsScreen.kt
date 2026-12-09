@@ -138,6 +138,7 @@ private fun MenuRow(icon: ImageVector, title: String, subtitle: String?, onClick
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SubScaffold(
     title: String,
