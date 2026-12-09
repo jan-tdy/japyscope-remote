@@ -478,7 +478,7 @@ SYSTEM_COMMANDS = {
 }
 
 UPDATE_SCOPES = ("apt", "fw")
-UPDATE_UNIT = "japyscope-update-now.service"
+UPDATE_UNITS = ("japyscope-update-now.service", "japyscope-update.service")
 
 
 def _update_status(conn) -> dict:
@@ -489,7 +489,10 @@ def _update_status(conn) -> dict:
     running = status == "running" and age < 3 * 3600
     if running and age > 60:
         try:
-            running = subprocess.run(["systemctl", "is-active", "--quiet", UPDATE_UNIT], check=False).returncode == 0
+            running = any(
+                subprocess.run(["systemctl", "is-active", "--quiet", unit], check=False).returncode == 0
+                for unit in UPDATE_UNITS
+            )
         except OSError:
             pass
     return {

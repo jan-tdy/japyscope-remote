@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -1395,6 +1396,23 @@ def test_api_system_queues_action_and_rejects_unknown(tmp_path):
     assert response.status_code == 200 and triggered == []
 
     assert client.post("/api/v1/system", json={"action": "not-a-real-action"}, headers=API_HEADERS).status_code == 400
+
+
+def test_update_status_counts_the_scheduled_updater_unit_as_running(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    http, db_path = api_authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        StateRepo(conn).set("update_status", "running")
+        conn.execute("UPDATE state SET updated_at = ? WHERE key = 'update_status'", (time.time() - 300,))
+        conn.commit()
+
+    def fake_run(command, check=False):
+        return SimpleNamespace(returncode=0 if command[-1] == "japyscope-update.service" else 3)
+    monkeypatch.setattr(webui_app.subprocess, "run", fake_run)
+    assert http.get("/api/v1/update/status").get_json()["running"] is True
+
+    monkeypatch.setattr(webui_app.subprocess, "run", lambda command, check=False: SimpleNamespace(returncode=3))
+    assert http.get("/api/v1/update/status").get_json()["running"] is False
 
 
 def test_api_update_status_reports_progress_and_blocks_a_second_start(tmp_path):
