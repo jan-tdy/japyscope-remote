@@ -259,12 +259,13 @@ data class Diagnostics(
     }
 }
 
-data class FatalAlert(val code: String, val detail: String, val issueUrl: String) {
+data class FatalAlert(val id: String, val code: String, val detail: String, val issueUrl: String) {
     companion object {
         /** Null when the device reports no undismissed crash. */
         fun fromJson(json: JSONObject): FatalAlert? {
             val fatal = json.optJSONObject("fatal") ?: return null
             return FatalAlert(
+                id = fatal.optString("id", ""),
                 code = fatal.optString("code", ""),
                 detail = fatal.optString("detail", ""),
                 issueUrl = fatal.optString("issue_url", ""),

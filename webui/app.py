@@ -278,6 +278,7 @@ def _fatal_alert(conn) -> Optional[dict]:
         "code": code,
         "detail": state.get("last_fatal_detail", ""),
         "at": when,
+        "id": at,
         "issue_url": build_crash_issue_url(current_version() or "dev", code),
     }
 
@@ -1388,7 +1389,7 @@ def create_app(
     @auth_required
     def dismiss_fatal_alert():
         with db_session(app.config["DATABASE"]) as conn:
-            SettingsRepo(conn).set(FATAL_ALERT_ACK_SETTING, StateRepo(conn).get("last_fatal_at", "") or "")
+            SettingsRepo(conn).set(FATAL_ALERT_ACK_SETTING, request.form.get("id", ""))
         return redirect(url_for("status"))
 
     @app.route("/api/v1/alerts")
@@ -1400,8 +1401,9 @@ def create_app(
     @app.route("/api/v1/alerts/dismiss", methods=["POST"])
     @auth_required
     def api_dismiss_fatal_alert():
+        payload = request.get_json(silent=True) or {}
         with db_session(app.config["DATABASE"]) as conn:
-            SettingsRepo(conn).set(FATAL_ALERT_ACK_SETTING, StateRepo(conn).get("last_fatal_at", "") or "")
+            SettingsRepo(conn).set(FATAL_ALERT_ACK_SETTING, str(payload.get("id", "")))
         return jsonify(ok=True)
 
     @app.route("/api/v1/connectors")

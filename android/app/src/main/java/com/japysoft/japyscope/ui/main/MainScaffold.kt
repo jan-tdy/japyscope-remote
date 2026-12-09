@@ -133,7 +133,7 @@ fun MainScaffold(
                         }) { Text("Report on GitHub") }
                         TextButton(onClick = {
                             scope.launch {
-                                repository.dismissFatalAlert()
+                                repository.dismissFatalAlert(current.id)
                                 alert = null
                             }
                         }) { Text("Dismiss") }
