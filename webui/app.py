@@ -252,6 +252,36 @@ def build_issue_url(version: str) -> str:
     return f"{ISSUES_NEW_URL}?{query}"
 
 
+def build_crash_issue_url(version: str, code: str) -> str:
+    query = urllib.parse.urlencode(
+        {"template": "bug_report.yml", "title": f"[{code}] japyscope-app crashed", "version": version},
+        quote_via=urllib.parse.quote,
+    )
+    return f"{ISSUES_NEW_URL}?{query}"
+
+
+FATAL_ALERT_ACK_SETTING = "fatal_alert_ack"
+
+
+def _fatal_alert(conn) -> Optional[dict]:
+    """The controller's last crash (written by firmware.main) until the owner dismisses it."""
+    state = StateRepo(conn)
+    code = state.get("last_fatal_code", "")
+    at = state.get("last_fatal_at", "")
+    if not code or SettingsRepo(conn).get(FATAL_ALERT_ACK_SETTING, "") == at:
+        return None
+    try:
+        when = float(at)
+    except ValueError:
+        when = 0.0
+    return {
+        "code": code,
+        "detail": state.get("last_fatal_detail", ""),
+        "at": when,
+        "issue_url": build_crash_issue_url(current_version() or "dev", code),
+    }
+
+
 def get_system_telemetry() -> dict[str, str]:
     telemetry = {
         "cpu_temp": "N/A",
@@ -690,7 +720,12 @@ def create_app(
     @app.context_processor
     def common_template_values():
         token = session.setdefault("csrf_token", secrets.token_urlsafe(24))
+        fatal_alert = None
+        if session.get("authenticated"):
+            with db_session(app.config["DATABASE"]) as conn:
+                fatal_alert = _fatal_alert(conn)
         return {
+            "fatal_alert": fatal_alert,
             "csrf_token": token,
             "telemetry": get_system_telemetry(),
             # Set by the Android wrapper app's WebView (see android/), which
@@ -1348,6 +1383,26 @@ def create_app(
                 return jsonify(ok=True, inserted=inserted, updated=updated)
             repo.add_items(catalog_id, items)
         return jsonify(ok=True, imported=len(items))
+
+    @app.route("/alerts/dismiss", methods=["POST"])
+    @auth_required
+    def dismiss_fatal_alert():
+        with db_session(app.config["DATABASE"]) as conn:
+            SettingsRepo(conn).set(FATAL_ALERT_ACK_SETTING, StateRepo(conn).get("last_fatal_at", "") or "")
+        return redirect(url_for("status"))
+
+    @app.route("/api/v1/alerts")
+    @auth_required
+    def api_alerts():
+        with db_session(app.config["DATABASE"]) as conn:
+            return jsonify(fatal=_fatal_alert(conn))
+
+    @app.route("/api/v1/alerts/dismiss", methods=["POST"])
+    @auth_required
+    def api_dismiss_fatal_alert():
+        with db_session(app.config["DATABASE"]) as conn:
+            SettingsRepo(conn).set(FATAL_ALERT_ACK_SETTING, StateRepo(conn).get("last_fatal_at", "") or "")
+        return jsonify(ok=True)
 
     @app.route("/api/v1/connectors")
     @auth_required

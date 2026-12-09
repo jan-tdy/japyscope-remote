@@ -16,7 +16,7 @@ import tarfile
 import tempfile
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -359,7 +359,7 @@ def _wait_for_mount_idle(timeout: float = _MOUNT_BUSY_WAIT_TIMEOUT_S) -> None:
     logger.warning("mount still reports busy after %ss -- proceeding with upgrade anyway", timeout)
 
 
-def _apt_upgrade() -> None:
+def _apt_upgrade(progress: Optional[Callable[[str], None]] = None) -> None:
     """Refresh and upgrade system packages within the currently configured
     the installed release's repos. Deliberately just `apt-get update && apt-get upgrade`
     — never `full-upgrade`/`dist-upgrade`, and this never touches apt
@@ -393,7 +393,9 @@ def _apt_upgrade() -> None:
         _wait_for_apt_lock()
         _heal_dpkg()
         try:
+            if progress: progress("apt_checking")
             subprocess.run(["apt-get", "update"], check=True, timeout=300, env=env)
+            if progress: progress("apt_upgrading")
             subprocess.run(upgrade_command, check=True, timeout=1800, env=env)
             return
         except (OSError, subprocess.SubprocessError) as exc:
@@ -684,9 +686,59 @@ class Updater:
             return False
 
 
+UPDATE_SCOPES = ("apt", "fw")
+
+
+def _read_update_scope() -> list[str]:
+    """Steps the Web UI/app asked for (setting `update_scope_request`), in run order."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from shared.db import SettingsRepo, db_session
+
+        with db_session() as conn:
+            raw = SettingsRepo(conn).get("update_scope_request", "") or ""
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not read update_scope_request from shared.db: %s", exc)
+        raw = ""
+    requested = {part.strip() for part in raw.split(",")}
+    return [step for step in UPDATE_SCOPES if step in requested] or list(UPDATE_SCOPES)
+
+
+def run_scoped(root: Path, repo: str, channel: str, api_url: Optional[str] = None) -> int:
+    """Run the requested steps (apt, then the JapyScope release) while publishing
+    step/phase to `state.update_*` for the Web UI and Android app. A failed apt step
+    is recorded but never blocks the release step, same as the timer unit."""
+    scope = _read_update_scope()
+    _write_update_status(
+        status="running", step="", phase="starting", error="", apt_error="", result="", scope=",".join(scope),
+    )
+    outcome, rc = "success", 0
+    if "apt" in scope:
+        _write_update_status(step="apt", phase="apt_checking")
+        try:
+            _apt_upgrade(progress=lambda phase: _write_update_status(phase=phase))
+        except (UpdateError, OSError, subprocess.SubprocessError) as exc:
+            logger.error("system package upgrade failed: %s", exc)
+            _write_update_status(apt_error=str(exc)[:160])
+    if "fw" in scope:
+        _write_update_status(step="fw", phase="checking")
+        updater = Updater(root, repo=repo, channel=channel, api_url=api_url)
+        before = updater.current_version()
+        try:
+            tag = updater.apply()
+            outcome = "up_to_date" if tag == before else "success"
+        except (UpdateError, HTTPError, URLError, TimeoutError) as exc:
+            logger.error("OTA-001 update failed: %s", exc)
+            outcome, rc = "failed", 1
+    else:
+        _write_update_status(status="idle", phase="apt_done")
+    _write_update_status(step="", result=outcome, result_at=str(time.time()))
+    return rc
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "apply", "system-upgrade"))
+    parser.add_argument("action", choices=("check", "apply", "system-upgrade", "run-scoped"))
     parser.add_argument("--root", type=Path, default=Path("/opt/japyscope"))
     parser.add_argument("--repo", default=None, help="owner/repo (default: read from shared.db, else %s" % DEFAULT_REPO)
     parser.add_argument("--channel", choices=("stable", "prerelease"), default=None, help="default: read from shared.db, else stable")
@@ -696,6 +748,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         if args.action == "system-upgrade":
             _apt_upgrade(); print("system packages upgraded")
+        elif args.action == "run-scoped":
+            repo, channel = args.repo, args.channel
+            if repo is None or channel is None:
+                db_repo, db_channel = _read_update_settings()
+                repo = repo or db_repo
+                channel = channel or db_channel
+            return run_scoped(args.root, repo, channel, args.api_url)
         else:
             repo, channel = args.repo, args.channel
             if repo is None or channel is None:
