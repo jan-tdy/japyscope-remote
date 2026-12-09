@@ -33,9 +33,13 @@ per day with a randomized delay (`japyscope-update.service` has two `ExecStart`
 lines). `apply` is idempotent when the latest tag is already active.
 
 The Web UI's System tab has a "Check for update now" button that runs
-`sudo systemctl start japyscope-update.service` immediately, without waiting for
+`sudo systemctl start japyscope-update-now.service` immediately, without waiting for
 the timer. Progress and results can be followed in Diagnostics under the
 `japyscope-update` service.
+
+The Android app's Controls > Updates screen starts the same unit with a scope
+(apt, JapyScope firmware, and the app itself, run in that order) and follows the
+unit's step and phase through `GET /api/v1/update/status`.
 
 ## System package upgrades
 

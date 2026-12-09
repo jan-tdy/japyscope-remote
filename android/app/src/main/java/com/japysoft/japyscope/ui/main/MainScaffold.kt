@@ -44,6 +44,9 @@ import com.japysoft.japyscope.ui.controls.ControlsScreen
 import com.japysoft.japyscope.ui.more.MoreScreen
 import com.japysoft.japyscope.ui.settings.SettingsScreen
 import com.japysoft.japyscope.ui.status.StatusScreen
+import com.japysoft.japyscope.ui.update.UpdateBanner
+import com.japysoft.japyscope.ui.update.UpdateController
+import com.japysoft.japyscope.ui.update.UpdateOverlay
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -68,6 +71,9 @@ fun MainScaffold(
     var alert by remember { mutableStateOf<FatalAlert?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val updateController = remember(repository, device) {
+        UpdateController(repository, device, context.applicationContext, scope)
+    }
 
     LaunchedEffect(repository) {
         while (true) {
@@ -115,6 +121,7 @@ fun MainScaffold(
     ) { padding ->
         val content = Modifier
         Column(Modifier.padding(padding)) {
+        UpdateBanner(updateController)
         alert?.let { current ->
             Card(
                 Modifier.fillMaxWidth().padding(8.dp),
@@ -141,12 +148,13 @@ fun MainScaffold(
                 }
             }
         }
+        UpdateOverlay(updateController)
         Box(Modifier.weight(1f)) {
         when (tab) {
             MainTab.Home -> StatusScreen(modifier = content, repository = repository)
             MainTab.Catalog -> CatalogScreen(modifier = content, repository = repository)
             MainTab.Settings -> SettingsScreen(modifier = content, repository = repository)
-            MainTab.Controls -> ControlsScreen(modifier = content, repository = repository)
+            MainTab.Controls -> ControlsScreen(modifier = content, repository = repository, updateController = updateController)
             MainTab.More -> MoreScreen(
                 modifier = content,
                 device = device,

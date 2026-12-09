@@ -84,7 +84,7 @@ fun AppUpdatePrompt(device: JapyDevice) {
     )
 }
 
-private fun downloadAndInstall(context: Context, url: String) {
+fun downloadAndInstall(context: Context, url: String) {
     val appContext = context.applicationContext
     val target = File(appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), UPDATE_FILE_NAME)
     target.delete()

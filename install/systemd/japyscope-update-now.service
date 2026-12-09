@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the requested JapyScope update steps (Web UI / app "Update now")
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/japyscope/current
+EnvironmentFile=-/etc/japyscope/environment
+ExecStart=/opt/japyscope/current/.venv/bin/python /opt/japyscope/current/install/update.py run-scoped

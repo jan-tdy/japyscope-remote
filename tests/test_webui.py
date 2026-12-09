@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -548,7 +549,7 @@ def test_system_update_action_starts_update_service(tmp_path):
         "/system", data={"csrf_token": csrf(client), "action": "update-now"}, follow_redirects=True
     )
     assert response.status_code == 200
-    assert triggered == [["sudo", "systemctl", "start", "japyscope-update.service"]]
+    assert triggered == [["sudo", "systemctl", "start", "japyscope-update-now.service"]]
 
 
 def test_system_wifi_page_shows_configured_ssids(tmp_path):
@@ -1382,9 +1383,73 @@ def test_api_system_queues_action_and_rejects_unknown(tmp_path):
 
     response = client.post("/api/v1/system", json={"action": "update-now"}, headers=API_HEADERS)
     assert response.status_code == 200 and response.get_json()["ok"] is True
-    assert triggered == [["sudo", "systemctl", "start", "japyscope-update.service"]]
+    assert triggered == [["sudo", "systemctl", "start", "japyscope-update-now.service"]]
+
+    triggered.clear()
+    response = client.post("/api/v1/system", json={"action": "update-now", "scope": ["apt"]}, headers=API_HEADERS)
+    assert response.status_code == 200 and triggered == [["sudo", "systemctl", "start", "japyscope-update-now.service"]]
+    with db_session(db_path) as conn: assert SettingsRepo(conn).get("update_scope_request") == "apt"
+
+    triggered.clear()
+    assert client.post("/api/v1/system", json={"action": "update-now", "scope": ["bogus"]}, headers=API_HEADERS).status_code == 400
+    response = client.post("/api/v1/system", json={"action": "update-now", "scope": []}, headers=API_HEADERS)
+    assert response.status_code == 200 and triggered == []
 
     assert client.post("/api/v1/system", json={"action": "not-a-real-action"}, headers=API_HEADERS).status_code == 400
+
+
+def test_update_status_counts_the_scheduled_updater_unit_as_running(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    http, db_path = api_authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        StateRepo(conn).set("update_status", "running")
+        conn.execute("UPDATE state SET updated_at = ? WHERE key = 'update_status'", (time.time() - 300,))
+        conn.commit()
+
+    def fake_run(command, check=False):
+        return SimpleNamespace(returncode=0 if command[-1] == "japyscope-update.service" else 3)
+    monkeypatch.setattr(webui_app.subprocess, "run", fake_run)
+    assert http.get("/api/v1/update/status").get_json()["running"] is True
+
+    monkeypatch.setattr(webui_app.subprocess, "run", lambda command, check=False: SimpleNamespace(returncode=3))
+    assert http.get("/api/v1/update/status").get_json()["running"] is False
+
+
+def test_api_update_status_reports_progress_and_blocks_a_second_start(tmp_path):
+    http, db_path = api_authenticated_client(tmp_path)
+    assert http.get("/api/v1/update/status").get_json()["running"] is False
+    with db_session(db_path) as conn:
+        state = StateRepo(conn)
+        state.set("update_status", "running")
+        state.set("update_step", "apt")
+        state.set("update_phase", "apt_upgrading")
+        state.set("update_scope", "apt,fw")
+    status = http.get("/api/v1/update/status").get_json()
+    assert status["running"] is True and status["step"] == "apt" and status["phase"] == "apt_upgrading"
+    assert status["scope"] == ["apt", "fw"]
+    response = http.post("/api/v1/system", json={"action": "update-now"}, headers=API_HEADERS)
+    assert response.status_code == 409
+
+
+def test_update_now_is_blocked_while_the_scheduled_updater_unit_is_active(tmp_path, monkeypatch):
+    import webui.app as webui_app
+    monkeypatch.setattr(webui_app, "_update_unit_active", lambda: True)
+    triggered = []
+    http, _ = _controls_client(tmp_path, triggered)
+    assert http.post("/api/v1/system", json={"action": "update-now"}, headers=API_HEADERS).status_code == 409
+
+    db_path = str(tmp_path / "web2.db")
+    with db_session(db_path) as conn: AccessCodeRepo(conn).issue("123456", 60)
+    app = create_app(db_path, wifi_configurator=lambda *_: None, action_runner=triggered.append)
+    app.config.update(TESTING=True)
+    client = app.test_client()
+    client.get("/")
+    client.post("/", data={"code": "123456", "csrf_token": csrf(client)})
+    response = client.post(
+        "/system", data={"csrf_token": csrf(client), "action": "update-now"}, follow_redirects=True
+    )
+    assert "An update is already running." in response.get_data(as_text=True)
+    assert triggered == []
 
 
 def _controls_client(tmp_path, triggered):

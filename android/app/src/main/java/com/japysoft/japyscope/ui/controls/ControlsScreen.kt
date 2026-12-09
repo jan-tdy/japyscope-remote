@@ -36,6 +36,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -73,6 +74,8 @@ import com.japysoft.japyscope.data.api.ControlsState
 import com.japysoft.japyscope.data.api.JapyRepository
 import com.japysoft.japyscope.data.api.SystemState
 import com.japysoft.japyscope.data.requestCurrentLocation
+import com.japysoft.japyscope.ui.update.UpdateController
+import com.japysoft.japyscope.ui.update.UpdateStep
 import kotlinx.coroutines.launch
 
 /** Controls tab: a menu mirroring the hand controller's own on-device Menu
@@ -86,7 +89,7 @@ import kotlinx.coroutines.launch
  * before), Backlight, mount interface/Bluetooth pairing ("Connection"),
  * Wi-Fi access code, and Time Sync (status-only, nothing to control). */
 @Composable
-fun ControlsScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
+fun ControlsScreen(modifier: Modifier = Modifier, repository: JapyRepository, updateController: UpdateController) {
     var destination by remember { mutableStateOf<ControlsDestination>(ControlsDestination.Menu) }
 
     when (destination) {
@@ -101,7 +104,7 @@ fun ControlsScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
             modifier = modifier, repository = repository, official = true, onBack = { destination = ControlsDestination.Menu },
         )
         ControlsDestination.Network -> NetworkScreen(modifier = modifier, repository = repository, onBack = { destination = ControlsDestination.Menu })
-        ControlsDestination.Updates -> UpdatesScreen(modifier = modifier, repository = repository, onBack = { destination = ControlsDestination.Menu })
+        ControlsDestination.Updates -> UpdatesScreen(modifier = modifier, controller = updateController, onBack = { destination = ControlsDestination.Menu })
     }
 }
 
@@ -556,24 +559,49 @@ private fun NetworkScreen(modifier: Modifier, repository: JapyRepository, onBack
 }
 
 @Composable
-private fun UpdatesScreen(modifier: Modifier, repository: JapyRepository, onBack: () -> Unit) {
+private fun UpdatesScreen(modifier: Modifier, controller: UpdateController, onBack: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+    var selected by remember { mutableStateOf(UpdateStep.entries.toSet()) }
     var confirm by remember { mutableStateOf(false) }
 
     SubScaffold(title = "Updates", onBack = onBack, modifier = modifier, snackbar = snackbar) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
-                    Text("Software update", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("Select the upgrade scope", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Checks GitHub for a newer JapyScope release and installs it; the controller and Web UI restart automatically.",
+                        "Steps run in this order. The controller and Web UI restart when the JapyScope firmware is installed.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Button(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) { Text("Check for update now") }
+                    for (step in UpdateStep.entries) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable(enabled = !controller.running) {
+                                selected = if (step in selected) selected - step else selected + step
+                            },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = step in selected,
+                                onCheckedChange = null,
+                                enabled = !controller.running,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(step.title)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (controller.running) {
+                        Button(onClick = { controller.expand() }, modifier = Modifier.fillMaxWidth()) { Text("Show progress") }
+                    } else {
+                        Button(
+                            onClick = { confirm = true },
+                            enabled = selected.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Start update") }
+                    }
                 }
             }
         }
@@ -582,18 +610,13 @@ private fun UpdatesScreen(modifier: Modifier, repository: JapyRepository, onBack
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text("Confirm") },
-            text = { Text("Check for and install a JapyScope update now?") },
+            title = { Text("Start update?") },
+            text = { Text(UpdateStep.entries.filter { it in selected }.joinToString("\n") { "• ${it.title}" }) },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
-                    scope.launch {
-                        when (val result = repository.runSystemAction("update-now")) {
-                            is ApiResult.Success -> snackbar.showSnackbar(result.value)
-                            is ApiResult.Failure -> snackbar.showSnackbar(result.message)
-                        }
-                    }
-                }) { Text("Confirm") }
+                    controller.start(selected)
+                }) { Text("Start") }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
         )

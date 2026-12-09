@@ -285,3 +285,25 @@ data class FatalAlert(val id: String, val code: String, val detail: String, val 
         }
     }
 }
+
+data class UpdateStatus(
+    val running: Boolean,
+    val step: String,
+    val phase: String,
+    val error: String,
+    val aptError: String,
+    val result: String,
+    val resultAt: String,
+) {
+    companion object {
+        fun fromJson(json: JSONObject) = UpdateStatus(
+            running = json.optBoolean("running", false),
+            step = json.optString("step", ""),
+            phase = json.optString("phase", ""),
+            error = json.optString("error", ""),
+            aptError = json.optString("apt_error", ""),
+            result = json.optString("result", ""),
+            resultAt = json.optString("result_at", ""),
+        )
+    }
+}
