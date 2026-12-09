@@ -324,6 +324,9 @@ def _heal_dpkg() -> None:
 
 
 _MOUNT_BUSY_WAIT_TIMEOUT_S = 600.0
+_HEALTH_SERVICES = ("japyscope-app.service", "japyscope-webui.service")
+_HEALTH_START_TIMEOUT_S = 30
+_HEALTH_STABLE_WINDOW_S = 20
 
 
 def _mount_is_busy() -> bool:
@@ -638,23 +641,45 @@ class Updater:
         os.replace(temporary, self.current)
 
     @staticmethod
+    def _service_snapshot(service: str) -> Optional[tuple[str, str]]:
+        """(NRestarts, ActiveEnterTimestamp) while active, else None."""
+        if subprocess.run(["systemctl", "is-active", "--quiet", service], check=False).returncode != 0:
+            return None
+        shown = subprocess.run(
+            ["systemctl", "show", "-p", "NRestarts", "-p", "ActiveEnterTimestamp", service],
+            check=False, capture_output=True, text=True,
+        )
+        fields = dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)
+        return fields.get("NRestarts", ""), fields.get("ActiveEnterTimestamp", "")
+
+    @staticmethod
     def _health_check() -> None:
-        deadline = time.monotonic() + 30
+        # Type=simple units report active while crash-looping, so require an unchanged restart
+        # counter and start time over a stable window; the window starts once healthy.
+        start = time.monotonic()
+        deadline = start + _HEALTH_START_TIMEOUT_S + _HEALTH_STABLE_WINDOW_S
+        baseline = None
+        stable_since = 0.0
         while time.monotonic() < deadline:
-            service_results = [
-                subprocess.run(
-                    ["systemctl", "is-active", "--quiet", service], check=False
-                ).returncode
-                for service in ("japyscope-app.service", "japyscope-webui.service")
-            ]
-            if all(returncode == 0 for returncode in service_results):
-                try:
-                    with urlopen("http://127.0.0.1:8080/healthz", timeout=2) as response:
-                        if response.status == 200: return
-                except (OSError, URLError):
-                    pass
+            snapshot = tuple(Updater._service_snapshot(service) for service in _HEALTH_SERVICES)
+            if None in snapshot:
+                baseline = None
+            elif baseline != snapshot:
+                baseline, stable_since = snapshot, time.monotonic()
+                if not Updater._healthz_ok():
+                    baseline = None
+            elif time.monotonic() - stable_since >= _HEALTH_STABLE_WINDOW_S and Updater._healthz_ok():
+                return
             time.sleep(2)
-        raise UpdateError("services did not become healthy within 30 seconds")
+        raise UpdateError("services did not stay healthy for %ds" % _HEALTH_STABLE_WINDOW_S)
+
+    @staticmethod
+    def _healthz_ok() -> bool:
+        try:
+            with urlopen("http://127.0.0.1:8080/healthz", timeout=2) as response:
+                return response.status == 200
+        except (OSError, URLError):
+            return False
 
 
 def main(argv: Optional[list[str]] = None) -> int:
