@@ -1,0 +1,27 @@
+name: Android build
+
+# The release workflow builds the app with continue-on-error so a broken app
+# never blocks a device release; this catches the breakage on the PR instead.
+
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/android-build.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build and lint the debug app
+        run: cd android && ./gradlew --no-daemon :app:assembleDebug :app:lintDebug
