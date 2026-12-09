@@ -84,6 +84,7 @@ data class MountStatus(
 data class VisualAstroState(
     val linked: Boolean,
     val authFailed: Boolean,
+    val queued: Int,
     val code: String?,
     val remainingSeconds: Int,
     val deviceIp: String,
@@ -94,6 +95,7 @@ data class VisualAstroState(
             return VisualAstroState(
                 linked = va.optBoolean("linked", false),
                 authFailed = va.optBoolean("auth_failed", false),
+                queued = va.optInt("queued", 0),
                 // org.json's optString() renders a JSON null value as the literal string "null".
                 code = va.optString("code", "").takeIf { it.isNotBlank() && it != "null" },
                 remainingSeconds = va.optInt("remaining", 0),

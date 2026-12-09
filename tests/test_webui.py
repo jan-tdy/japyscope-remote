@@ -860,6 +860,28 @@ def test_connectors_page_warns_when_visual_astro_refuses_the_link(tmp_path):
     assert "Disconnect" in page
 
 
+def _queue_events(db_path, count):
+    from shared.db import TelescopeEventOutboxRepo
+    with db_session(db_path) as conn:
+        repo = TelescopeEventOutboxRepo(conn)
+        for i in range(count):
+            repo.enqueue(f"evt-{i}", "M31", 1000.0 + i, 1060.0 + i)
+
+
+def test_connectors_page_shows_queued_visual_astro_events(tmp_path):
+    http, db_path = authenticated_client(tmp_path)
+    assert "queued, not yet uploaded" not in http.get("/connectors").get_data(as_text=True)
+    _queue_events(db_path, 3)
+    assert "3 events queued, not yet uploaded" in http.get("/connectors").get_data(as_text=True)
+
+
+def test_api_connectors_reports_queued_visual_astro_events(tmp_path):
+    http, db_path = api_authenticated_client(tmp_path)
+    assert http.get("/api/v1/connectors").get_json()["visual_astro"]["queued"] == 0
+    _queue_events(db_path, 2)
+    assert http.get("/api/v1/connectors").get_json()["visual_astro"]["queued"] == 2
+
+
 def test_indi_process_status_finds_driver_child_with_long_name(monkeypatch):
     import webui.app as webui_app
     monkeypatch.setattr(

@@ -33,7 +33,10 @@ from firmware.ui.i18n import DEFAULT_LANGUAGE, LANGUAGES
 from firmware.ui.search import SmartSearch
 from firmware.ui.themes import DEFAULT_THEME, THEMES
 from shared import astro
-from shared.db import AccessCodeRepo, CatalogRepo, HARDWARE_COMPONENTS, SettingsRepo, StateRepo, TelescopePairingRepo, db_session
+from shared.db import (
+    AccessCodeRepo, CatalogRepo, HARDWARE_COMPONENTS, SettingsRepo, StateRepo, TelescopeEventOutboxRepo,
+    TelescopePairingRepo, db_session,
+)
 from shared.scripts import custom_scripts_dir, list_custom_scripts, list_official_scripts
 from shared.version import current_version
 from shared.visual_astro import AUTH_FAILED_SETTING as VISUAL_ASTRO_AUTH_FAILED_SETTING, VisualAstroClient
@@ -952,11 +955,13 @@ def create_app(
             linked = bool(settings.get("visual_astro_device_token"))
             auth_failed = linked and settings.get(VISUAL_ASTRO_AUTH_FAILED_SETTING) == "1"
             pairing = TelescopePairingRepo(conn).current()
+            queued = TelescopeEventOutboxRepo(conn).count()
         remaining = max(0, int(pairing["expires_at"] - time.time())) if pairing is not None else 0
         return render_template(
             "connectors.html",
             visual_astro_linked=linked,
             visual_astro_auth_failed=auth_failed,
+            visual_astro_queued=queued,
             visual_astro_code=(pairing["code"] if pairing is not None else None),
             visual_astro_remaining=remaining,
             visual_astro_web_url=VISUAL_ASTRO_WEB_URL,
@@ -1352,11 +1357,13 @@ def create_app(
             linked = bool(settings.get("visual_astro_device_token"))
             auth_failed = linked and settings.get(VISUAL_ASTRO_AUTH_FAILED_SETTING) == "1"
             pairing = TelescopePairingRepo(conn).current()
+            queued = TelescopeEventOutboxRepo(conn).count()
         remaining = max(0, int(pairing["expires_at"] - time.time())) if pairing is not None else 0
         return jsonify(
             visual_astro={
                 "linked": linked,
                 "auth_failed": auth_failed,
+                "queued": queued,
                 "code": pairing["code"] if pairing is not None else None,
                 "remaining": remaining,
             },

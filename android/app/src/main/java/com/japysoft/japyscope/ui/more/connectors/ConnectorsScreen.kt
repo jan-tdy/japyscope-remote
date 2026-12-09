@@ -150,6 +150,12 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                            if (current.queued > 0) {
+                                Text(
+                                    text = "${current.queued} event${if (current.queued == 1) "" else "s"} queued, not yet uploaded.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                         if (current.linked) {
                             OutlinedButton(onClick = {
