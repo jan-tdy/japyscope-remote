@@ -1920,7 +1920,10 @@ class ControllerUI:
             longitude = float(self.settings.get("longitude", "0.0"))
         except (TypeError, ValueError):
             return obj
-        alt = astro.altitude_degrees(ra_deg, dec_deg, latitude, longitude, self.clock())
+        now = self.clock()
+        # Catalog RA/Dec are J2000; GOTO precesses to the date, so the altitude must too.
+        ra_deg, dec_deg = astro.precess_j2000_to_date(ra_deg, dec_deg, now)
+        alt = astro.altitude_degrees(ra_deg, dec_deg, latitude, longitude, now)
         return replace(obj, alt=alt)
 
     def _rise_estimate(self, obj: SearchResult) -> Optional[float]:

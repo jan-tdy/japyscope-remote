@@ -1001,6 +1001,7 @@ def test_builtin_catalog_items_get_a_live_altitude():
         assert ui.state.screen == "LIST"
         m42 = next(item for item in ui.state.list_items if item.name.startswith("M42"))
         ra = astro.ra_to_degrees(m42.ra); dec = astro.dec_to_degrees(m42.dec)
+        ra, dec = astro.precess_j2000_to_date(ra, dec, 1_700_000_000.0)
         assert m42.alt == pytest.approx(astro.altitude_degrees(ra, dec, 38.18, -5.46, 1_700_000_000.0))
         for items in BUILTIN_CATALOGS.values():
             for item in items:
