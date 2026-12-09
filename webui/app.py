@@ -471,10 +471,39 @@ SYSTEM_COMMANDS = {
     "restart-indi": ["pkill", "-x", "indiserver"],
     "restart-controller": ["sudo", "systemctl", "restart", "japyscope-app.service"],
     "wifi-setup": ["sudo", "/usr/local/sbin/japyscope-wifi-ap", "--force"],
-    "update-now": ["sudo", "systemctl", "start", "japyscope-update.service"],
+    "update-now": ["sudo", "systemctl", "start", "japyscope-update-now.service"],
     "reboot": ["sudo", "systemctl", "reboot"],
     "poweroff": ["sudo", "systemctl", "poweroff"],
 }
+
+UPDATE_SCOPES = ("apt", "fw")
+UPDATE_UNIT = "japyscope-update-now.service"
+
+
+def _update_status(conn) -> dict:
+    """Progress the update unit (install/update.py run-scoped) publishes to `state.update_*`."""
+    state = StateRepo(conn)
+    status = state.get("update_status", "") or ""
+    age = time.time() - (state.get_updated_at("update_status") or 0)
+    running = status == "running" and age < 3 * 3600
+    if running and age > 60:
+        try:
+            running = subprocess.run(["systemctl", "is-active", "--quiet", UPDATE_UNIT], check=False).returncode == 0
+        except OSError:
+            pass
+    return {
+        "running": running,
+        "step": state.get("update_step", "") or "",
+        "phase": state.get("update_phase", "") or "",
+        "tag": state.get("update_tag", "") or "",
+        "error": state.get("update_error", "") or "",
+        "apt_error": state.get("update_apt_error", "") or "",
+        "scope": [s for s in (state.get("update_scope", "") or "").split(",") if s],
+        "result": state.get("update_result", "") or "",
+        "result_at": state.get("update_result_at", "") or "",
+        "version": current_version() or "dev",
+    }
+
 
 # Header the Android app (android/) sends on every mutating JSON API request.
 # Standing in for the HTML pages' csrf_token field, which a JSON caller has no
@@ -1186,6 +1215,8 @@ def create_app(
                             "ok",
                         )
                 elif action in commands:
+                    if action == "update-now":
+                        repo.set("update_scope_request", ",".join(UPDATE_SCOPES))
                     try:
                         action_runner(commands[action])
                     except (OSError, subprocess.SubprocessError) as exc:
@@ -1526,6 +1557,15 @@ def create_app(
                         return jsonify(error="Enter a valid IPv4/IPv6 address."), 400
                     repo.set("mount_wifi_host", host)
                     return jsonify(ok=True, message=f"Mount WiFi IP saved as {host}.")
+                if action == "update-now":
+                    requested = payload.get("scope", list(UPDATE_SCOPES))
+                    if not isinstance(requested, list) or any(s not in UPDATE_SCOPES for s in requested):
+                        return jsonify(error="Unknown update scope."), 400
+                    if not requested:
+                        return jsonify(ok=True, message="Nothing to update on the device.")
+                    if _update_status(conn)["running"]:
+                        return jsonify(error="An update is already running."), 409
+                    repo.set("update_scope_request", ",".join(requested))
                 if action in SYSTEM_COMMANDS:
                     try:
                         action_runner(SYSTEM_COMMANDS[action])
@@ -1541,6 +1581,12 @@ def create_app(
                 mount_wifi_host=repo.get("mount_wifi_host", ""),
                 version=current_version() or "dev",
             )
+
+    @app.route("/api/v1/update/status")
+    @auth_required
+    def api_update_status():
+        with db_session(app.config["DATABASE"]) as conn:
+            return jsonify(_update_status(conn))
 
     @app.route("/api/v1/controls", methods=["GET", "POST"])
     @auth_required

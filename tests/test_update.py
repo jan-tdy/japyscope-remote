@@ -600,3 +600,64 @@ def test_health_check_fails_when_healthz_drops_during_the_window(monkeypatch):
     monkeypatch.setattr(update_module, "urlopen", lambda *a, **k: _Ok() if fake.now % 8 else (_ for _ in ()).throw(OSError("down")))
     with pytest.raises(UpdateError):
         Updater._health_check()
+
+
+def _scoped_run(monkeypatch, tmp_path, scope, apply_result="v2", apply_error=None, apt_error=None, before="v1"):
+    written, steps = [], []
+    monkeypatch.setattr(update_module, "_read_update_scope", lambda: scope)
+    monkeypatch.setattr(update_module, "_write_update_status", lambda **fields: written.append(fields))
+
+    def fake_apt(progress=None):
+        steps.append("apt")
+        progress("apt_checking"); progress("apt_upgrading")
+        if apt_error: raise UpdateError(apt_error)
+    monkeypatch.setattr(update_module, "_apt_upgrade", fake_apt)
+
+    class FakeUpdater:
+        def __init__(self, *a, **k): pass
+        def current_version(self): return before
+        def apply(self):
+            steps.append("fw")
+            if apply_error: raise UpdateError(apply_error)
+            return apply_result
+    monkeypatch.setattr(update_module, "Updater", FakeUpdater)
+    rc = update_module.run_scoped(tmp_path, "o/r", "stable")
+    return rc, steps, written
+
+
+def test_run_scoped_runs_only_the_requested_steps_in_order(monkeypatch, tmp_path):
+    rc, steps, written = _scoped_run(monkeypatch, tmp_path, ["apt", "fw"])
+    assert rc == 0 and steps == ["apt", "fw"]
+    assert [w["phase"] for w in written if "phase" in w][:3] == ["starting", "apt_checking", "apt_checking"]
+    assert written[-1]["result"] == "success"
+
+    rc, steps, written = _scoped_run(monkeypatch, tmp_path, ["apt"])
+    assert steps == ["apt"] and written[-1]["result"] == "success"
+    assert {"status": "idle", "phase": "apt_done"} in written
+
+    rc, steps, _ = _scoped_run(monkeypatch, tmp_path, ["fw"])
+    assert steps == ["fw"]
+
+
+def test_run_scoped_apt_failure_is_recorded_but_does_not_block_the_release(monkeypatch, tmp_path):
+    rc, steps, written = _scoped_run(monkeypatch, tmp_path, ["apt", "fw"], apt_error="SYS-001 broke")
+    assert rc == 0 and steps == ["apt", "fw"]
+    assert any(w.get("apt_error", "").startswith("SYS-001") for w in written)
+
+
+def test_run_scoped_reports_up_to_date_and_failure(monkeypatch, tmp_path):
+    rc, _, written = _scoped_run(monkeypatch, tmp_path, ["fw"], apply_result="v1", before="v1")
+    assert rc == 0 and written[-1]["result"] == "up_to_date"
+    rc, _, written = _scoped_run(monkeypatch, tmp_path, ["fw"], apply_error="OTA-001 down")
+    assert rc == 1 and written[-1]["result"] == "failed"
+
+
+def test_read_update_scope_defaults_to_everything(tmp_path, monkeypatch):
+    import shared.db as db_module
+    db_path = str(tmp_path / "japyscope.db")
+    original = db_module.db_session
+    monkeypatch.setattr(db_module, "db_session", lambda *a, **k: original(db_path))
+    assert update_module._read_update_scope() == ["apt", "fw"]
+    with original(db_path) as conn:
+        db_module.SettingsRepo(conn).set("update_scope_request", "fw,bogus")
+    assert update_module._read_update_scope() == ["fw"]

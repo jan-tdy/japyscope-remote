@@ -548,7 +548,7 @@ def test_system_update_action_starts_update_service(tmp_path):
         "/system", data={"csrf_token": csrf(client), "action": "update-now"}, follow_redirects=True
     )
     assert response.status_code == 200
-    assert triggered == [["sudo", "systemctl", "start", "japyscope-update.service"]]
+    assert triggered == [["sudo", "systemctl", "start", "japyscope-update-now.service"]]
 
 
 def test_system_wifi_page_shows_configured_ssids(tmp_path):
@@ -1379,9 +1379,35 @@ def test_api_system_queues_action_and_rejects_unknown(tmp_path):
 
     response = client.post("/api/v1/system", json={"action": "update-now"}, headers=API_HEADERS)
     assert response.status_code == 200 and response.get_json()["ok"] is True
-    assert triggered == [["sudo", "systemctl", "start", "japyscope-update.service"]]
+    assert triggered == [["sudo", "systemctl", "start", "japyscope-update-now.service"]]
+
+    triggered.clear()
+    response = client.post("/api/v1/system", json={"action": "update-now", "scope": ["apt"]}, headers=API_HEADERS)
+    assert response.status_code == 200 and triggered == [["sudo", "systemctl", "start", "japyscope-update-now.service"]]
+    with db_session(db_path) as conn: assert SettingsRepo(conn).get("update_scope_request") == "apt"
+
+    triggered.clear()
+    assert client.post("/api/v1/system", json={"action": "update-now", "scope": ["bogus"]}, headers=API_HEADERS).status_code == 400
+    response = client.post("/api/v1/system", json={"action": "update-now", "scope": []}, headers=API_HEADERS)
+    assert response.status_code == 200 and triggered == []
 
     assert client.post("/api/v1/system", json={"action": "not-a-real-action"}, headers=API_HEADERS).status_code == 400
+
+
+def test_api_update_status_reports_progress_and_blocks_a_second_start(tmp_path):
+    http, db_path = api_authenticated_client(tmp_path)
+    assert http.get("/api/v1/update/status").get_json()["running"] is False
+    with db_session(db_path) as conn:
+        state = StateRepo(conn)
+        state.set("update_status", "running")
+        state.set("update_step", "apt")
+        state.set("update_phase", "apt_upgrading")
+        state.set("update_scope", "apt,fw")
+    status = http.get("/api/v1/update/status").get_json()
+    assert status["running"] is True and status["step"] == "apt" and status["phase"] == "apt_upgrading"
+    assert status["scope"] == ["apt", "fw"]
+    response = http.post("/api/v1/system", json={"action": "update-now"}, headers=API_HEADERS)
+    assert response.status_code == 409
 
 
 def _controls_client(tmp_path, triggered):
