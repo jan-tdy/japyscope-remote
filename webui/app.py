@@ -1357,13 +1357,19 @@ def create_app(
             linked = bool(settings.get("visual_astro_device_token"))
             auth_failed = linked and settings.get(VISUAL_ASTRO_AUTH_FAILED_SETTING) == "1"
             pairing = TelescopePairingRepo(conn).current()
-            queued = TelescopeEventOutboxRepo(conn).count()
+            outbox = TelescopeEventOutboxRepo(conn)
+            queued = outbox.count()
+            queued_events = [
+                {"object": row["object_name"], "started_at": row["started_at"], "ended_at": row["ended_at"]}
+                for row in outbox.list_batch(25)
+            ]
         remaining = max(0, int(pairing["expires_at"] - time.time())) if pairing is not None else 0
         return jsonify(
             visual_astro={
                 "linked": linked,
                 "auth_failed": auth_failed,
                 "queued": queued,
+                "queued_events": queued_events,
                 "code": pairing["code"] if pairing is not None else None,
                 "remaining": remaining,
             },
@@ -1478,6 +1484,7 @@ def create_app(
                 secondary_ssid=repo.get("wifi_ssid_secondary", ""),
                 active_slot=repo.get("wifi_active_slot", "primary"),
                 mount_wifi_host=repo.get("mount_wifi_host", ""),
+                version=current_version() or "dev",
             )
 
     @app.route("/api/v1/controls", methods=["GET", "POST"])

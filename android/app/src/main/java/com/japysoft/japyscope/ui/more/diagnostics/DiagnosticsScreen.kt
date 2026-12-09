@@ -138,6 +138,7 @@ fun DiagnosticsScreen(modifier: Modifier = Modifier, repository: JapyRepository,
             }
 
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { scope.launch { refresh() } }, enabled = !loading) { Text("Refresh") }
                 TextButton(onClick = {
                     enqueueAuthenticatedDownload(context, repository, "/diagnostics/logs.txt", "japyscope-logs.txt")
                 }) { Text("Download logs") }

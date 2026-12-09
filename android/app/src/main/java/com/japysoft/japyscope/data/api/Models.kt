@@ -81,10 +81,13 @@ data class MountStatus(
     }
 }
 
+data class QueuedEvent(val objectName: String, val endedAt: Double)
+
 data class VisualAstroState(
     val linked: Boolean,
     val authFailed: Boolean,
     val queued: Int,
+    val queuedEvents: List<QueuedEvent>,
     val code: String?,
     val remainingSeconds: Int,
     val deviceIp: String,
@@ -96,6 +99,13 @@ data class VisualAstroState(
                 linked = va.optBoolean("linked", false),
                 authFailed = va.optBoolean("auth_failed", false),
                 queued = va.optInt("queued", 0),
+                queuedEvents = buildList {
+                    val array = va.optJSONArrayOrEmpty("queued_events")
+                    for (i in 0 until array.length()) {
+                        val item = array.getJSONObject(i)
+                        add(QueuedEvent(item.optString("object", ""), item.optDouble("ended_at", 0.0)))
+                    }
+                },
                 // org.json's optString() renders a JSON null value as the literal string "null".
                 code = va.optString("code", "").takeIf { it.isNotBlank() && it != "null" },
                 remainingSeconds = va.optInt("remaining", 0),
@@ -164,6 +174,7 @@ data class SystemState(
     val secondarySsid: String,
     val activeSlot: String,
     val mountWifiHost: String,
+    val version: String,
 ) {
     companion object {
         fun fromJson(json: JSONObject) = SystemState(
@@ -171,6 +182,7 @@ data class SystemState(
             secondarySsid = json.optString("secondary_ssid", ""),
             activeSlot = json.optString("active_slot", "primary"),
             mountWifiHost = json.optString("mount_wifi_host", ""),
+            version = json.optString("version", "unknown"),
         )
     }
 }

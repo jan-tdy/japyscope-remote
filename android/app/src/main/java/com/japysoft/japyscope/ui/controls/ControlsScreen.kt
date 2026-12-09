@@ -23,7 +23,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Code
@@ -75,9 +77,9 @@ import kotlinx.coroutines.launch
 
 /** Controls tab: a menu mirroring the hand controller's own on-device Menu
  * (Location, Display language, Interface theme, maintenance scripts) plus
- * System (Wi-Fi, service restarts, updates, power) -- moved here from the
+ * Reconnect mount, Network (Wi-Fi) and Updates -- moved here from the
  * Settings tab, since these are one-off actions, not settings saved
- * together. Deliberately excludes Sudo Password (no reason to make it
+ * together. Service restarts and power live in More > Power & services. Deliberately excludes Sudo Password (no reason to make it
  * reachable from a phone that stays logged in), and anything that's only
  * ever controller-process-local runtime state with no Web UI/API handle at
  * all: Alignment and Park (mount motion, out of scope here same as
@@ -88,7 +90,7 @@ fun ControlsScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
     var destination by remember { mutableStateOf<ControlsDestination>(ControlsDestination.Menu) }
 
     when (destination) {
-        ControlsDestination.Menu -> ControlsMenu(modifier = modifier, onNavigate = { destination = it })
+        ControlsDestination.Menu -> ControlsMenu(modifier = modifier, repository = repository, onNavigate = { destination = it })
         ControlsDestination.Location -> LocationScreen(modifier = modifier, repository = repository, onBack = { destination = ControlsDestination.Menu })
         ControlsDestination.Language -> LanguageScreen(modifier = modifier, repository = repository, onBack = { destination = ControlsDestination.Menu })
         ControlsDestination.Theme -> ThemeScreen(modifier = modifier, repository = repository, onBack = { destination = ControlsDestination.Menu })
@@ -98,7 +100,8 @@ fun ControlsScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
         ControlsDestination.OfficialScripts -> ScriptsScreen(
             modifier = modifier, repository = repository, official = true, onBack = { destination = ControlsDestination.Menu },
         )
-        ControlsDestination.System -> SystemScreen(modifier = modifier, repository = repository, onBack = { destination = ControlsDestination.Menu })
+        ControlsDestination.Network -> NetworkScreen(modifier = modifier, repository = repository, onBack = { destination = ControlsDestination.Menu })
+        ControlsDestination.Updates -> UpdatesScreen(modifier = modifier, repository = repository, onBack = { destination = ControlsDestination.Menu })
     }
 }
 
@@ -109,21 +112,48 @@ private sealed interface ControlsDestination {
     data object Theme : ControlsDestination
     data object CustomScripts : ControlsDestination
     data object OfficialScripts : ControlsDestination
-    data object System : ControlsDestination
+    data object Network : ControlsDestination
+    data object Updates : ControlsDestination
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ControlsMenu(modifier: Modifier, onNavigate: (ControlsDestination) -> Unit) {
-    Scaffold(modifier = modifier, topBar = { TopAppBar(title = { Text("Controls") }) }) { padding ->
+private fun ControlsMenu(modifier: Modifier, repository: JapyRepository, onNavigate: (ControlsDestination) -> Unit) {
+    var confirmReconnect by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    Scaffold(modifier = modifier, topBar = { TopAppBar(title = { Text("Controls") }) }, snackbarHost = { SnackbarHost(snackbar) }) { padding ->
         Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
+            MenuRow(Icons.Default.Link, "Reconnect mount", "Restarts the INDI server; the controller reconnects the mount on its own") { confirmReconnect = true }
             MenuRow(Icons.Default.LocationOn, "Location", "Latitude, longitude, elevation, timezone") { onNavigate(ControlsDestination.Location) }
             MenuRow(Icons.Default.Language, "Display language", "The hand controller's own e-ink screen") { onNavigate(ControlsDestination.Language) }
             MenuRow(Icons.Default.Palette, "Interface theme", null) { onNavigate(ControlsDestination.Theme) }
             MenuRow(Icons.Default.Code, "Custom scripts", "Found in the device's custom scripts folder") { onNavigate(ControlsDestination.CustomScripts) }
             MenuRow(Icons.Default.CloudDownload, "Official scripts", "From the japyscope/scripts repository") { onNavigate(ControlsDestination.OfficialScripts) }
-            MenuRow(Icons.Default.Build, "System", "Wi-Fi, service restarts, updates, power") { onNavigate(ControlsDestination.System) }
+            MenuRow(Icons.Default.Wifi, "Network", "Wi-Fi networks and the mount's own WiFi") { onNavigate(ControlsDestination.Network) }
+            MenuRow(Icons.Default.SystemUpdate, "Updates", "Check for and install a JapyScope update") { onNavigate(ControlsDestination.Updates) }
         }
+    }
+
+    if (confirmReconnect) {
+        AlertDialog(
+            onDismissRequest = { confirmReconnect = false },
+            title = { Text("Reconnect mount?") },
+            text = { Text("Restart the INDI server? The mount connection drops for a few seconds.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReconnect = false
+                    scope.launch {
+                        when (val result = repository.runSystemAction("restart-indi")) {
+                            is ApiResult.Success -> snackbar.showSnackbar("Reconnecting mount…")
+                            is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+                        }
+                    }
+                }) { Text("Reconnect") }
+            },
+            dismissButton = { TextButton(onClick = { confirmReconnect = false }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -447,7 +477,7 @@ private fun EmptyScriptsHint(text: String) {
 }
 
 @Composable
-private fun SystemScreen(modifier: Modifier, repository: JapyRepository, onBack: () -> Unit) {
+private fun NetworkScreen(modifier: Modifier, repository: JapyRepository, onBack: () -> Unit) {
     var system by remember { mutableStateOf<SystemState?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -460,150 +490,112 @@ private fun SystemScreen(modifier: Modifier, repository: JapyRepository, onBack:
     }
     LaunchedEffect(Unit) { refresh() }
 
-    SubScaffold(title = "System", onBack = onBack, modifier = modifier, snackbar = snackbar) { padding ->
+    SubScaffold(title = "Network", onBack = onBack, modifier = modifier, snackbar = snackbar) { padding ->
         val current = system
         if (current == null) {
             Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { CircularProgressIndicator() }
             return@SubScaffold
         }
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp)) {
-            item {
-                SystemSection(
-                    system = current,
-                    repository = repository,
-                    onRefresh = { scope.launch { refresh() } },
-                    onMessage = { message -> scope.launch { snackbar.showSnackbar(message) } },
-                )
+        var secondarySsid by remember(current) { mutableStateOf(current.secondarySsid) }
+        var secondaryPassword by remember { mutableStateOf("") }
+        var mountWifiHost by remember(current) { mutableStateOf(current.mountWifiHost) }
+
+        fun run(action: String, params: Map<String, String>) {
+            scope.launch {
+                when (val result = repository.runSystemAction(action, params)) {
+                    is ApiResult.Success -> { snackbar.showSnackbar(result.value); refresh() }
+                    is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+                }
+            }
+        }
+
+        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState())) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Wi-Fi networks", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Primary (${if (current.activeSlot == "primary") "active" else "standby"}): ${current.primarySsid.ifBlank { "not set up through this device" }}")
+                    Text("Secondary (${if (current.activeSlot == "secondary") "active" else "standby"}): ${current.secondarySsid.ifBlank { "not configured" }}")
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = secondarySsid, onValueChange = { secondarySsid = it },
+                        label = { Text("Secondary SSID") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = secondaryPassword, onValueChange = { secondaryPassword = it },
+                        label = { Text("Secondary password") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { run("configure-wifi-secondary", mapOf("ssid" to secondarySsid, "password" to secondaryPassword)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Save secondary network") }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Mount WiFi (SynScan)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = mountWifiHost, onValueChange = { mountWifiHost = it },
+                        label = { Text("Mount WiFi IP") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(onClick = { run("configure-mount-wifi", mapOf("mount_wifi_host" to mountWifiHost)) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Save mount WiFi")
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SystemSection(
-    system: SystemState,
-    repository: JapyRepository,
-    onRefresh: () -> Unit,
-    onMessage: (String) -> Unit,
-) {
+private fun UpdatesScreen(modifier: Modifier, repository: JapyRepository, onBack: () -> Unit) {
+    val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var confirmAction by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var secondarySsid by remember(system) { mutableStateOf(system.secondarySsid) }
-    var secondaryPassword by remember { mutableStateOf("") }
-    var mountWifiHost by remember(system) { mutableStateOf(system.mountWifiHost) }
+    var confirm by remember { mutableStateOf(false) }
 
-    fun run(action: String, params: Map<String, String> = emptyMap()) {
-        scope.launch {
-            when (val result = repository.runSystemAction(action, params)) {
-                is ApiResult.Success -> { onMessage(result.value); onRefresh() }
-                is ApiResult.Failure -> onMessage(result.message)
+    SubScaffold(title = "Updates", onBack = onBack, modifier = modifier, snackbar = snackbar) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Software update", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Checks GitHub for a newer JapyScope release and installs it; the controller and Web UI restart automatically.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) { Text("Check for update now") }
+                }
             }
         }
     }
 
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            Text("Wi-Fi networks", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
-            Text("Primary (${if (system.activeSlot == "primary") "active" else "standby"}): ${system.primarySsid.ifBlank { "not set up through this device" }}")
-            Text("Secondary (${if (system.activeSlot == "secondary") "active" else "standby"}): ${system.secondarySsid.ifBlank { "not configured" }}")
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = secondarySsid, onValueChange = { secondarySsid = it },
-                label = { Text("Secondary SSID") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = secondaryPassword, onValueChange = { secondaryPassword = it },
-                label = { Text("Secondary password") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = { run("configure-wifi-secondary", mapOf("ssid" to secondarySsid, "password" to secondaryPassword)) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Save secondary network") }
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            Text("Mount WiFi (SynScan)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
-            OutlinedTextField(
-                value = mountWifiHost, onValueChange = { mountWifiHost = it },
-                label = { Text("Mount WiFi IP") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(onClick = { run("configure-mount-wifi", mapOf("mount_wifi_host" to mountWifiHost)) }, modifier = Modifier.fillMaxWidth()) {
-                Text("Save mount WiFi")
-            }
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            Text("Service control", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { run("restart-controller") }, modifier = Modifier.fillMaxWidth()) { Text("Restart controller service") }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = { confirmAction = "restart-indi" to "Restart the INDI server? The mount connection drops for a few seconds." },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Restart INDI") }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { run("wifi-setup") }, modifier = Modifier.fillMaxWidth()) { Text("Restart Wi-Fi setup") }
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            Text("Software update", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Checks GitHub for a newer JapyScope release and installs it; the controller and Web UI restart automatically.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = { confirmAction = "update-now" to "Check for and install a JapyScope update now?" },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Check for update now") }
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            Text("Power management", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = { confirmAction = "reboot" to "Reboot the Raspberry Pi?" },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Reboot Raspberry Pi") }
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = { confirmAction = "poweroff" to "Power off the Raspberry Pi completely?" },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Power off Raspberry Pi") }
-        }
-    }
-
-    confirmAction?.let { (action, message) ->
+    if (confirm) {
         AlertDialog(
-            onDismissRequest = { confirmAction = null },
+            onDismissRequest = { confirm = false },
             title = { Text("Confirm") },
-            text = { Text(message) },
-            confirmButton = { TextButton(onClick = { confirmAction = null; run(action) }) { Text("Confirm") } },
-            dismissButton = { TextButton(onClick = { confirmAction = null }) { Text("Cancel") } },
+            text = { Text("Check for and install a JapyScope update now?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    scope.launch {
+                        when (val result = repository.runSystemAction("update-now")) {
+                            is ApiResult.Success -> snackbar.showSnackbar(result.value)
+                            is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+                        }
+                    }
+                }) { Text("Confirm") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
         )
     }
 }

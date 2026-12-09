@@ -30,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -50,6 +51,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.japysoft.japyscope.data.api.ApiResult
 import com.japysoft.japyscope.data.api.JapyRepository
 import com.japysoft.japyscope.data.api.VisualAstroState
@@ -70,6 +73,7 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
     var starting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var showEmbeddedVisualAstro by remember { mutableStateOf(false) }
+    var showOutbox by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     suspend fun refresh() {
@@ -110,6 +114,24 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
             }
         }
         onDispose { job.cancel() }
+    }
+
+    if (showEmbeddedVisualAstro) {
+        // Its own full-screen window: inside the list, the WebView took every scroll gesture.
+        Dialog(
+            onDismissRequest = { showEmbeddedVisualAstro = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true),
+        ) {
+            Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Visual Astro  ·  code ${pairingCode ?: ""}", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp))
+                        TextButton(onClick = { showEmbeddedVisualAstro = false }) { Text("Close") }
+                    }
+                    EmbeddedWebView(url = VISUAL_ASTRO_WEB_URL, modifier = Modifier.fillMaxSize())
+                }
+            }
+        }
     }
 
     Scaffold(
@@ -155,6 +177,9 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
                                     text = "${current.queued} event${if (current.queued == 1) "" else "s"} queued, not yet uploaded.",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
+                                TextButton(onClick = { showOutbox = !showOutbox }) {
+                                    Text(if (showOutbox) "Hide outbox" else "Show outbox")
+                                }
                             }
                         }
                         if (current.linked) {
@@ -181,6 +206,26 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
                             ) { Text("Connect") }
                         }
                     }
+                    if (current.queued > 0 && showOutbox) {
+                        Spacer(Modifier.height(4.dp))
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                for (event in current.queuedEvents) {
+                                    Text(
+                                        "${event.objectName.ifBlank { "Unnamed target" }} — ${formatEventTime(event.endedAt)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                if (current.queued > current.queuedEvents.size) {
+                                    Text(
+                                        "…and ${current.queued - current.queuedEvents.size} more",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (!current.linked && pairingCode != null) {
                         Spacer(Modifier.height(4.dp))
                         Card(Modifier.fillMaxWidth()) {
@@ -199,12 +244,6 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
                                 TextButton(onClick = { showEmbeddedVisualAstro = !showEmbeddedVisualAstro }) {
                                     Text(if (showEmbeddedVisualAstro) "Hide Visual Astro" else "Open Visual Astro here")
                                 }
-                            }
-                        }
-                        if (showEmbeddedVisualAstro) {
-                            Spacer(Modifier.height(4.dp))
-                            Card(Modifier.fillMaxWidth()) {
-                                EmbeddedWebView(url = VISUAL_ASTRO_WEB_URL, modifier = Modifier.fillMaxWidth().height(420.dp))
                             }
                         }
                     }
@@ -270,6 +309,10 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
         }
     }
 }
+
+private fun formatEventTime(epochSeconds: Double): String =
+    java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+        .format(java.util.Date((epochSeconds * 1000).toLong()))
 
 @Composable
 private fun ConnectorCard(badge: String, badgeColor: Color, content: @Composable RowScope.() -> Unit) {
