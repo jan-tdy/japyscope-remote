@@ -3968,3 +3968,21 @@ def test_align_jog_does_not_open_a_japyscope_event():
 
         assert ui._active_japyscope_event is None
     finally: conn.close(); os.unlink(path)
+
+
+def test_t9_multitap_uses_press_time_when_the_loop_was_busy_refreshing():
+    # A slow e-ink refresh / INDI status read blocks the loop; the second
+    # press of a quick repeat then gets dequeued after the 0.65 s window.
+    # It must still cycle the letter, timed by when the key was pressed.
+    ui, conn, path = make_ui()
+    try:
+        ui._set("TYPE")
+        ui.clock = lambda: 1000.0
+        ui._event_at = 1000.0
+        ui.handle("2")
+        ui.clock = lambda: 1001.5  # loop was blocked for 1.5 s
+        ui._event_at = 1000.3      # but the user pressed again after 0.3 s
+        ui.handle("2")
+        assert ui.state.text == "e"
+    finally:
+        conn.close(); os.unlink(path)

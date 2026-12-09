@@ -51,13 +51,16 @@ class CompositeInput(InputHAL):
 
     def poll(self, timeout: float = 0.1) -> Optional[str]:
         if len(self._groups) == 1:
-            return self._groups[0][0].poll(timeout)
+            key = self._groups[0][0].poll(timeout)
+            self.last_event_at = self._groups[0][0].last_event_at
+            return key
         budget = max(timeout / len(self._groups), 0.01)
         for source, predicates in self._groups:
             key = source.poll(budget)
             physical_key = released_key(key) or tapped_key(key) if key is not None else None
             routed_key = physical_key or key
             if key is not None and any(predicate(routed_key) for predicate in predicates):
+                self.last_event_at = source.last_event_at
                 return key
         return None
 

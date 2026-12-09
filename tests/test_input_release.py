@@ -17,10 +17,10 @@ def test_keypad_emits_key_up_after_existing_stable_release_debounce():
 
     keypad._update_key("2", True, 0.01)
     keypad._update_key("2", True, 0.07)
-    assert keypad._queue.get_nowait() == "2"
+    assert keypad._queue.get_nowait()[1] == "2"
     keypad._update_key("2", False, 0.08)
     keypad._update_key("2", False, 0.14)
-    assert keypad._queue.get_nowait() == key_up("2")
+    assert keypad._queue.get_nowait()[1] == key_up("2")
 
 
 class FakeGPIO:
@@ -160,7 +160,7 @@ def test_keypad_scan_never_drives_two_rows_against_each_other(monkeypatch):
     keypad._scan_matrix()
 
     assert gpio.shorts == []
-    assert {keypad._queue.get_nowait(), keypad._queue.get_nowait()} == {"2", "5"}
+    assert {keypad._queue.get_nowait()[1], keypad._queue.get_nowait()[1]} == {"2", "5"}
     assert keypad._queue.empty()
     assert all(gpio.mode[pin] == gpio.IN for pin in module.ROW_PINS), "rows must idle as inputs"
 
@@ -226,7 +226,7 @@ def test_keypad_scan_still_reads_two_keys_in_one_column(monkeypatch):
     now[0] += module._DEBOUNCE_S + 0.01
     keypad._scan_matrix()
 
-    assert {keypad._queue.get_nowait(), keypad._queue.get_nowait()} == {"2", "5"}
+    assert {keypad._queue.get_nowait()[1], keypad._queue.get_nowait()[1]} == {"2", "5"}
 
 
 def test_keypad_scan_still_emits_release_during_ambiguous_scan(monkeypatch):
@@ -250,5 +250,13 @@ def test_keypad_scan_still_emits_release_during_ambiguous_scan(monkeypatch):
     now[0] += module._DEBOUNCE_S + 0.01
     keypad._scan_matrix()
 
-    assert keypad._queue.get_nowait() == key_up("6")
+    assert keypad._queue.get_nowait()[1] == key_up("6")
     assert keypad._queue.empty()
+
+
+def test_keypad_poll_reports_when_the_press_happened_not_when_it_was_dequeued():
+    keypad = KeypadInput.__new__(KeypadInput)
+    keypad._queue = queue.Queue()
+    keypad._queue.put((100.0, "2"))
+    assert keypad.poll(0) == "2"
+    assert keypad.last_event_at == 100.0

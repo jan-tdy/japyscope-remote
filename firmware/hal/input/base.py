@@ -29,6 +29,12 @@ def tapped_key(event: str) -> Optional[str]:
 
 
 class InputHAL(ABC):
+    # Wall-clock time (time.time()) the last event returned by poll() was
+    # generated, when the backend knows it. The UI loop can be busy (e-ink
+    # refresh, INDI status reads) while keys queue up, so timing-sensitive
+    # gestures such as T9 multi-tap must use this, not the dequeue time.
+    last_event_at: Optional[float] = None
+
     @abstractmethod
     def poll(self, timeout: float = 0.1) -> Optional[str]:
         """Return the next key code (see keys.ALL_KEYS) within `timeout`

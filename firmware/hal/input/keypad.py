@@ -58,7 +58,7 @@ class KeypadInput(InputHAL):
         GPIO.setmode(GPIO.BCM)
         self._setup_pins()
 
-        self._queue: "queue.Queue[str]" = queue.Queue()
+        self._queue: "queue.Queue[tuple[float, str]]" = queue.Queue()
         self._stop = threading.Event()
         # Per-key raw level + when it last changed, so a reading only counts
         # once it has held steady for _DEBOUNCE_S (see module docstring).
@@ -87,10 +87,10 @@ class KeypadInput(InputHAL):
             return
         if pressed and not self._active[key]:
             self._active[key] = True
-            self._queue.put(key)
+            self._queue.put((time.time(), key))
         elif not pressed:
             if self._active[key]:
-                self._queue.put(key_up(key))
+                self._queue.put((time.time(), key_up(key)))
             self._active[key] = False
 
     def _scan_matrix(self) -> None:
@@ -118,7 +118,8 @@ class KeypadInput(InputHAL):
 
     def poll(self, timeout: float = 0.1) -> Optional[str]:
         try:
-            return self._queue.get(timeout=timeout)
+            self.last_event_at, key = self._queue.get(timeout=timeout)
+            return key
         except queue.Empty:
             return None
 

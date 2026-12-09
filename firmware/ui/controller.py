@@ -339,6 +339,7 @@ class ControllerUI:
         self.events = TelescopeEventOutboxRepo(conn)
         self.search = search or SmartSearch()
         self.clock = clock
+        self._event_at: Optional[float] = None
         self.state = UIState()
         self.running = True
         # The currently-open JapyScope observing event, if any -- see
@@ -398,7 +399,13 @@ class ControllerUI:
         while self.running:
             key = self.input.poll(0.2)
             if key:
-                self.handle(key)
+                # Presses queue while a refresh/status read blocks this loop;
+                # T9 multi-tap must time them by when they happened.
+                self._event_at = getattr(self.input, "last_event_at", None)
+                try:
+                    self.handle(key)
+                finally:
+                    self._event_at = None
             self.tick()
 
     def stop_motion(self) -> None:
@@ -1967,7 +1974,7 @@ class ControllerUI:
             self.render(coalesce=True)
             return
         if key not in T9: return
-        now = self.clock(); letters = T9[key]
+        now = self._event_at if self._event_at is not None else self.clock(); letters = T9[key]
         if s.t9_key == key and now - s.t9_at <= 0.65 and s.text:
             s.t9_pos = (s.t9_pos + 1) % len(letters); s.text = s.text[:-1] + letters[s.t9_pos]
         else:
