@@ -593,3 +593,10 @@ def test_health_check_allows_full_window_when_ready_near_start_timeout(monkeypat
     monkeypatch.setattr(update_module.time, "sleep", sleep)
     Updater._health_check()
     assert fake.now >= update_module._HEALTH_START_TIMEOUT_S + update_module._HEALTH_STABLE_WINDOW_S - 3
+
+
+def test_health_check_fails_when_healthz_drops_during_the_window(monkeypatch):
+    fake = _FakeSystemd(monkeypatch)
+    monkeypatch.setattr(update_module, "urlopen", lambda *a, **k: _Ok() if fake.now % 8 else (_ for _ in ()).throw(OSError("down")))
+    with pytest.raises(UpdateError):
+        Updater._health_check()

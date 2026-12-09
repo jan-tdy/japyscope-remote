@@ -664,18 +664,14 @@ class Updater:
         while time.monotonic() <= (start + _HEALTH_START_TIMEOUT_S if ready_at is None
                                   else ready_at + 2 * _HEALTH_STABLE_WINDOW_S):
             snapshot = tuple(Updater._service_snapshot(service) for service in _HEALTH_SERVICES)
-            if None in snapshot:
+            if None in snapshot or not Updater._healthz_ok():
                 baseline = None
             elif baseline != snapshot:
                 baseline, stable_since = snapshot, time.monotonic()
-                if not Updater._healthz_ok():
-                    baseline = None
-                elif ready_at is None:
+                if ready_at is None:
                     ready_at = stable_since
             elif time.monotonic() - stable_since >= _HEALTH_STABLE_WINDOW_S:
-                if Updater._healthz_ok():
-                    return
-                baseline = None
+                return
             time.sleep(2)
         raise UpdateError("services did not stay healthy for %ds" % _HEALTH_STABLE_WINDOW_S)
 
