@@ -911,12 +911,15 @@ def test_api_alerts_report_the_last_crash_until_dismissed(tmp_path):
     assert "SYS-980" in fatal["issue_url"] and "issues/new" in fatal["issue_url"]
     assert "SYS-980" in http.get("/status").get_data(as_text=True)
 
-    assert http.post("/api/v1/alerts/dismiss", headers=API_HEADERS).get_json()["ok"] is True
-    assert http.get("/api/v1/alerts").get_json()["fatal"] is None
-
+    # A newer crash arriving after the banner was rendered must stay visible.
     with db_session(db_path) as conn:
         StateRepo(conn).set("last_fatal_at", "1700000999.0")
-    assert http.get("/api/v1/alerts").get_json()["fatal"]["code"] == "SYS-980"
+    assert http.post("/api/v1/alerts/dismiss", json={"id": fatal["id"]}, headers=API_HEADERS).get_json()["ok"] is True
+    newer = http.get("/api/v1/alerts").get_json()["fatal"]
+    assert newer["code"] == "SYS-980" and newer["id"] == "1700000999.0"
+
+    http.post("/api/v1/alerts/dismiss", json={"id": newer["id"]}, headers=API_HEADERS)
+    assert http.get("/api/v1/alerts").get_json()["fatal"] is None
 
 
 def test_indi_process_status_finds_driver_child_with_long_name(monkeypatch):

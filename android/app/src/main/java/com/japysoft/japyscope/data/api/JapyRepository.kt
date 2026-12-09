@@ -88,7 +88,8 @@ class JapyRepository(private val api: ApiClient) {
 
     suspend fun fetchFatalAlert(): ApiResult<FatalAlert?> = api.get("/api/v1/alerts").map(FatalAlert::fromJson)
 
-    suspend fun dismissFatalAlert(): ApiResult<Unit> = api.postEmpty("/api/v1/alerts/dismiss").map { }
+    suspend fun dismissFatalAlert(id: String): ApiResult<Unit> =
+        api.postJson("/api/v1/alerts/dismiss", JSONObject().put("id", id)).map { }
 
     suspend fun fetchUpdateStatus(): ApiResult<UpdateStatus> = api.get("/api/v1/update/status").map(UpdateStatus::fromJson)
 
