@@ -3048,6 +3048,20 @@ def test_failed_goto_start_does_not_safety_abort():
     finally: conn.close(); os.unlink(path)
 
 
+def test_out_of_range_coordinates_never_reach_the_mount():
+    ui, conn, path = make_ui()
+    try:
+        sent = []
+        ui.indi.goto = lambda ra, dec: sent.append((ra, dec))
+        ui.state.selected = SearchResult("Typo", ra="00:42:44", dec="+410:16:09")
+        ui.state.return_screen = "LIST"
+        ui._begin_slew()
+        assert sent == []
+        assert ui.state.screen == "ERROR"
+        assert ui.state.error_message == "Invalid RA / Dec"
+    finally: conn.close(); os.unlink(path)
+
+
 def test_scrolling_never_forces_a_full_refresh_mid_burst():
     # A fixed "every Nth scroll is full" cadence used to interrupt
     # otherwise-smooth scrolling with an unwanted full, visibly-flashing

@@ -1987,6 +1987,13 @@ class ControllerUI:
             logger.warning("Cannot slew without both RA and Dec coordinates")
             self._set("ERROR")
             return
+        # Out-of-range values would otherwise be wrapped or clamped into a different target.
+        coordinate_error = astro.ra_error(obj.ra) or astro.dec_error(obj.dec)
+        if coordinate_error:
+            self.state.error_message = "Invalid RA / Dec"
+            logger.warning("Cannot slew to %s: %s", obj.name, coordinate_error)
+            self._set("ERROR")
+            return
         try:
             self.indi.goto(obj.ra, obj.dec)
         except (NotImplementedError, ConnectionError, OSError, subprocess.SubprocessError) as exc:

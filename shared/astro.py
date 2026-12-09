@@ -61,6 +61,49 @@ def dec_to_degrees(dec: str) -> Optional[float]:
     return max(-90.0, min(90.0, value))
 
 
+_RA_CHARS = re.compile(r"^[\d\s.:+hHmMsS'\"′″]+$")
+_DEC_CHARS = re.compile(r"^[\d\s.:+\-−dDmMsS°º'\"′″]+$")
+
+
+def ra_error(ra: str) -> Optional[str]:
+    """Why `ra` isn't a usable right ascension, or None when it is (or is
+    empty). Rejects what ra_to_degrees() would silently wrap or misread."""
+    if not ra or not ra.strip():
+        return None
+    parsed = _sexagesimal_tokens(ra) if _RA_CHARS.match(ra.strip()) else None
+    if parsed is None:
+        return "RA must look like 12:34:56, 12h34m56s or decimal degrees"
+    _, nums = parsed
+    if len(nums) > 3:
+        return "RA has more than hours, minutes and seconds"
+    if len(nums) >= 2 or "h" in ra.lower():
+        if any(part >= 60 for part in nums[1:]):
+            return "RA minutes and seconds must be below 60"
+        if nums[0] + sum(part / 60 ** i for i, part in enumerate(nums[1:], start=1)) >= 24:
+            return "RA must be below 24h"
+    elif nums[0] >= 360:
+        return "RA in decimal degrees must be below 360"
+    return None
+
+
+def dec_error(dec: str) -> Optional[str]:
+    """Why `dec` isn't a usable declination, or None when it is (or is
+    empty). Rejects what dec_to_degrees() would silently clamp."""
+    if not dec or not dec.strip():
+        return None
+    parsed = _sexagesimal_tokens(dec) if _DEC_CHARS.match(dec.strip()) else None
+    if parsed is None:
+        return "Dec must look like +41:16:09, +41°16′09″ or decimal degrees"
+    _, nums = parsed
+    if len(nums) > 3:
+        return "Dec has more than degrees, minutes and seconds"
+    if any(part >= 60 for part in nums[1:]):
+        return "Dec minutes and seconds must be below 60"
+    if nums[0] + sum(part / 60 ** i for i, part in enumerate(nums[1:], start=1)) > 90:
+        return "Dec must be between -90° and +90°"
+    return None
+
+
 def angular_separation_degrees(ra1_deg: float, dec1_deg: float, ra2_deg: float, dec2_deg: float) -> float:
     """Great-circle separation between two RA/Dec points, in degrees
     (spherical law of cosines). Both points must already be in the same

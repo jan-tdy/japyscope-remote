@@ -1223,6 +1223,45 @@ def test_api_catalog_crud_and_csv_import(tmp_path):
     with db_session(db_path) as conn: assert CatalogRepo(conn).get_catalog(catalog_id) is None
 
 
+def test_catalog_item_with_out_of_range_coordinates_is_rejected(tmp_path):
+    # A typo like Dec +410:16:09 used to be stored and then clamped to the pole at GoTo.
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        catalog_id = CatalogRepo(conn).create_catalog("Mine")
+    page = client.post(
+        f"/catalog/{catalog_id}/items",
+        data={"csrf_token": csrf(client), "name": "Typo", "ra": "00:42:44", "dec": "+410:16:09"},
+        follow_redirects=True,
+    ).get_data(as_text=True)
+    assert "Dec must be between" in page
+    with db_session(db_path) as conn:
+        assert CatalogRepo(conn).list_items(catalog_id) == []
+
+
+def test_catalog_csv_import_names_the_row_with_bad_coordinates(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        catalog_id = CatalogRepo(conn).create_catalog("Import")
+    page = client.post(
+        f"/catalog/{catalog_id}/import",
+        data={"csrf_token": csrf(client), "file": (io.BytesIO(b"name,ra,dec\nM31,00:42:44,+41:16:09\nBad,25:00:00,+10\n"), "o.csv")},
+        content_type="multipart/form-data", follow_redirects=True,
+    ).get_data(as_text=True)
+    assert "CSV row 3 (Bad): RA must be below 24h" in page
+    with db_session(db_path) as conn:
+        assert CatalogRepo(conn).list_items(catalog_id) == []
+
+
+def test_api_catalog_item_rejects_unparseable_coordinates(tmp_path):
+    client, _ = api_authenticated_client(tmp_path)
+    catalog_id = client.post("/api/v1/catalog", json={"name": "Mine"}, headers=API_HEADERS).get_json()["id"]
+    response = client.post(
+        f"/api/v1/catalog/{catalog_id}/items", json={"name": "X", "ra": "abc", "dec": "+10"}, headers=API_HEADERS,
+    )
+    assert response.status_code == 400
+    assert "RA must look like" in response.get_json()["error"]
+
+
 def test_api_catalog_lookup_fills_ra_dec(tmp_path, monkeypatch):
     import webui.app as webui_app
     monkeypatch.setattr(
