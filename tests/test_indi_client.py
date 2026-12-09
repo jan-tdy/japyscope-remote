@@ -175,6 +175,7 @@ def test_get_status_reads_properties_and_computes_alt_az(monkeypatch):
         "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.DEC": "36.466667",
         "Skywatcher Alt-Az.CONNECTION.CONNECT": "On",
         "Skywatcher Alt-Az.TELESCOPE_TRACK_STATE.TRACK_ON": "On",
+        "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD._STATE": "Ok",
         "Skywatcher Alt-Az.TELESCOPE_PARK.PARK": "Off",
     }
 
@@ -214,6 +215,7 @@ def test_get_status_without_settings_reports_zero_alt_az(monkeypatch):
         "Skywatcher Alt-Az.CONNECTION.CONNECT": "Off",
         "Skywatcher Alt-Az.TELESCOPE_TRACK_STATE.TRACK_ON": "Off",
         "Skywatcher Alt-Az.TELESCOPE_PARK.PARK": "On",
+        "Skywatcher Alt-Az.TELESCOPE_PARK._STATE": "Ok",
     }
 
     def fake_run(cmd, **kw):
@@ -407,3 +409,45 @@ def test_set_time_sends_current_utc_with_zero_offset(monkeypatch):
         "indi_setprop", "-h", "localhost", "-p", "7624",
         "Skywatcher Alt-Az.TIME_UTC.UTC=2023-11-14T22:13:20;OFFSET=0",
     ]]
+
+
+def _status_with(monkeypatch, **props):
+    responses = {
+        "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.RA": "12.0",
+        "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.DEC": "0.0",
+        "Skywatcher Alt-Az.CONNECTION.CONNECT": "On",
+        "Skywatcher Alt-Az.TELESCOPE_TRACK_STATE.TRACK_ON": "Off",
+        "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD._STATE": "Ok",
+        "Skywatcher Alt-Az.TELESCOPE_PARK.PARK": "Off",
+        "Skywatcher Alt-Az.TELESCOPE_PARK._STATE": "Ok",
+    }
+    responses.update({f"Skywatcher Alt-Az.{key.replace('__', '.')}": value for key, value in props.items()})
+    monkeypatch.setattr(
+        client_module.subprocess, "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=responses[cmd[-1]] + "\n"),
+    )
+    return make_client().get_status()
+
+
+def test_get_status_not_parked_while_park_slew_is_busy(monkeypatch):
+    status = _status_with(monkeypatch, TELESCOPE_PARK__PARK="On", TELESCOPE_PARK___STATE="Busy")
+    assert status.parked is False
+
+
+def test_get_status_parked_once_park_state_is_ok(monkeypatch):
+    status = _status_with(monkeypatch, TELESCOPE_PARK__PARK="On", TELESCOPE_PARK___STATE="Ok")
+    assert status.parked is True
+
+
+def test_get_status_not_tracking_while_goto_is_busy(monkeypatch):
+    status = _status_with(
+        monkeypatch, TELESCOPE_TRACK_STATE__TRACK_ON="On", EQUATORIAL_EOD_COORD___STATE="Busy",
+    )
+    assert status.tracking is False
+
+
+def test_get_status_tracking_once_coordinates_are_ok(monkeypatch):
+    status = _status_with(
+        monkeypatch, TELESCOPE_TRACK_STATE__TRACK_ON="On", EQUATORIAL_EOD_COORD___STATE="Ok",
+    )
+    assert status.tracking is True
