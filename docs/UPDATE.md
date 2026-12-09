@@ -37,6 +37,10 @@ The Web UI's System tab has a "Check for update now" button that runs
 the timer. Progress and results can be followed in Diagnostics under the
 `japyscope-update` service.
 
+The Android app's Controls > Updates screen starts the same unit with a scope
+(apt, JapyScope firmware, and the app itself, run in that order) and follows the
+unit's step and phase through `GET /api/v1/update/status`.
+
 ## System package upgrades
 
 `system-upgrade` runs `apt-get update && apt-get upgrade` — patches within the

@@ -1,5 +1,6 @@
 package com.japysoft.japyscope.data.api
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 
@@ -88,6 +89,14 @@ class JapyRepository(private val api: ApiClient) {
     suspend fun fetchFatalAlert(): ApiResult<FatalAlert?> = api.get("/api/v1/alerts").map(FatalAlert::fromJson)
 
     suspend fun dismissFatalAlert(): ApiResult<Unit> = api.postEmpty("/api/v1/alerts/dismiss").map { }
+
+    suspend fun fetchUpdateStatus(): ApiResult<UpdateStatus> = api.get("/api/v1/update/status").map(UpdateStatus::fromJson)
+
+    /** [scope] holds device-side steps only: "apt" and/or "fw". */
+    suspend fun startUpdate(scope: List<String>): ApiResult<String> {
+        val payload = JSONObject().put("action", "update-now").put("scope", JSONArray(scope))
+        return api.postJson("/api/v1/system", payload).map { it.optString("message", "Update started.") }
+    }
 
     suspend fun fetchSystem(): ApiResult<SystemState> = api.get("/api/v1/system").map(SystemState::fromJson)
 
