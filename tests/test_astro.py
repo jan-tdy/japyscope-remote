@@ -1,5 +1,6 @@
 import datetime
 import math
+import random
 
 import pytest
 
@@ -214,3 +215,88 @@ def test_dec_error_accepts_usable_declinations(dec):
 @pytest.mark.parametrize("dec", ["+200", "+95:00:00", "+410:16:09", "+41:70:00", "xyz", "+90:00:01", "-90.5", "+41-16", "41:-16", "+41:16+09", "--41", "+41d16d", "41°16′09″′", "+41:"])
 def test_dec_error_rejects_what_dec_to_degrees_would_clamp(dec):
     assert astro.dec_error(dec)
+
+
+# Randomized sweeps (fixed seed, no extra dependencies) over the valid input ranges.
+_RANDOM_CASES = 3000
+_EPOCH_MIN = datetime.datetime(1990, 1, 1, tzinfo=datetime.timezone.utc).timestamp()
+_EPOCH_MAX = datetime.datetime(2050, 1, 1, tzinfo=datetime.timezone.utc).timestamp()
+
+
+def _circular_diff_deg(a, b):
+    return abs((a - b + 180.0) % 360.0 - 180.0)
+
+
+def _random_observer_and_time(rng):
+    return rng.uniform(-90.0, 90.0), rng.uniform(-180.0, 180.0), rng.uniform(_EPOCH_MIN, _EPOCH_MAX)
+
+
+def test_random_ra_dec_round_trips_through_alt_az():
+    rng = random.Random(185)
+    for _ in range(_RANDOM_CASES):
+        lat, lon, when = _random_observer_and_time(rng)
+        ra, dec = rng.uniform(0.0, 360.0), rng.uniform(-90.0, 90.0)
+        alt = astro.altitude_degrees(ra, dec, lat, lon, when)
+        az = astro.azimuth_degrees(ra, dec, lat, lon, when)
+        assert -90.0 <= alt <= 90.0 and 0.0 <= az < 360.0
+        ra2, dec2 = astro.ra_dec_from_alt_az(alt, az, lat, lon, when)
+        context = (ra, dec, lat, lon, when)
+        assert dec2 == pytest.approx(dec, abs=1e-5), context
+        # RA is undefined at the celestial poles and for an observer at a geographic pole.
+        if abs(math.cos(math.radians(dec))) > 1e-3 and abs(math.cos(math.radians(lat))) > 1e-3:
+            ra_error = _circular_diff_deg(ra2, ra) * math.cos(math.radians(dec))
+            assert ra_error < 1e-5, context
+
+
+def test_random_alt_az_round_trips_through_ra_dec():
+    rng = random.Random(186)
+    for _ in range(_RANDOM_CASES):
+        lat, lon, when = _random_observer_and_time(rng)
+        alt, az = rng.uniform(-89.0, 89.0), rng.uniform(0.0, 360.0)
+        ra, dec = astro.ra_dec_from_alt_az(alt, az, lat, lon, when)
+        assert 0.0 <= ra < 360.0 and -90.0 <= dec <= 90.0
+        alt2 = astro.altitude_degrees(ra, dec, lat, lon, when)
+        az2 = astro.azimuth_degrees(ra, dec, lat, lon, when)
+        context = (alt, az, lat, lon, when)
+        assert alt2 == pytest.approx(alt, abs=1e-5), context
+        # Azimuth is undefined at the horizontal zenith/nadir and for an observer at a pole.
+        if abs(math.cos(math.radians(lat))) > 1e-3 and abs(alt) < 89.0:
+            assert _circular_diff_deg(az2, az) * math.cos(math.radians(alt)) < 1e-5, context
+
+
+def test_random_angular_separation_is_the_same_in_both_coordinate_systems():
+    # A rotation of the sphere preserves separations, independent of the conversion's own algebra.
+    rng = random.Random(187)
+    for _ in range(_RANDOM_CASES):
+        lat, lon, when = _random_observer_and_time(rng)
+        ra1, ra2 = rng.uniform(0.0, 360.0), rng.uniform(0.0, 360.0)
+        dec1, dec2 = rng.uniform(-90.0, 90.0), rng.uniform(-90.0, 90.0)
+        equatorial = astro.angular_separation_degrees(ra1, dec1, ra2, dec2)
+        horizontal = astro.angular_separation_degrees(
+            astro.azimuth_degrees(ra1, dec1, lat, lon, when), astro.altitude_degrees(ra1, dec1, lat, lon, when),
+            astro.azimuth_degrees(ra2, dec2, lat, lon, when), astro.altitude_degrees(ra2, dec2, lat, lon, when),
+        )
+        assert horizontal == pytest.approx(equatorial, abs=1e-5), (ra1, dec1, ra2, dec2, lat, lon, when)
+
+
+@pytest.mark.parametrize("az", [0.0, 1e-9, 359.999999999, 360.0 - 1e-12])
+def test_alt_az_round_trip_at_the_north_azimuth_wraparound(az):
+    rng = random.Random(188)
+    for _ in range(200):
+        lat, lon, when = _random_observer_and_time(rng)
+        if abs(lat) > 89.0:
+            continue
+        alt = rng.uniform(-80.0, 80.0)
+        ra, dec = astro.ra_dec_from_alt_az(alt, az, lat, lon, when)
+        az2 = astro.azimuth_degrees(ra, dec, lat, lon, when)
+        assert _circular_diff_deg(az2, az) < 1e-5, (alt, az, lat, lon, when)
+
+
+@pytest.mark.parametrize("dec", [90.0, -90.0, 89.999999, -89.999999])
+def test_alt_az_of_a_celestial_pole_is_finite_and_matches_latitude(dec):
+    rng = random.Random(189)
+    for _ in range(200):
+        lat, lon, when = _random_observer_and_time(rng)
+        alt = astro.altitude_degrees(rng.uniform(0.0, 360.0), dec, lat, lon, when)
+        assert alt == pytest.approx(math.copysign(1.0, dec) * lat, abs=1e-4)
+        assert 0.0 <= astro.azimuth_degrees(0.0, dec, lat, lon, when) < 360.0

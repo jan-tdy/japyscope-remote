@@ -146,6 +146,12 @@ def _gmst_degrees(when_utc: datetime) -> float:
     return gmst % 360.0
 
 
+def _wrap_360(angle_deg: float) -> float:
+    """`angle_deg` in [0, 360); float `%` can round a tiny negative angle up to exactly 360.0."""
+    wrapped = angle_deg % 360.0
+    return 0.0 if wrapped >= 360.0 else wrapped
+
+
 def _hour_angle_radians(ra_deg: float, longitude_deg: float, when_epoch: float) -> float:
     when_utc = datetime.fromtimestamp(when_epoch, tz=timezone.utc)
     lst = (_gmst_degrees(when_utc) + longitude_deg) % 360.0
@@ -187,7 +193,7 @@ def azimuth_degrees(
         -math.sin(hour_angle),
         math.cos(lat) * math.tan(dec) - math.sin(lat) * math.cos(hour_angle),
     )
-    return math.degrees(az) % 360.0
+    return _wrap_360(math.degrees(az))
 
 
 def hours_until_rise(
@@ -261,7 +267,7 @@ def ra_dec_from_alt_az(
 
     when_utc = datetime.fromtimestamp(when_epoch, tz=timezone.utc)
     lst_deg = _gmst_degrees(when_utc) + longitude_deg
-    ra_deg_result = (lst_deg - math.degrees(hour_angle)) % 360.0
+    ra_deg_result = _wrap_360(lst_deg - math.degrees(hour_angle))
     return ra_deg_result, math.degrees(dec)
 
 
