@@ -882,6 +882,27 @@ def test_api_connectors_reports_queued_visual_astro_events(tmp_path):
     assert http.get("/api/v1/connectors").get_json()["visual_astro"]["queued"] == 2
 
 
+def test_api_alerts_report_the_last_crash_until_dismissed(tmp_path):
+    http, db_path = api_authenticated_client(tmp_path)
+    assert http.get("/api/v1/alerts").get_json()["fatal"] is None
+    with db_session(db_path) as conn:
+        state = StateRepo(conn)
+        state.set("last_fatal_code", "SYS-980")
+        state.set("last_fatal_detail", "readonly database")
+        state.set("last_fatal_at", "1700000000.0")
+    fatal = http.get("/api/v1/alerts").get_json()["fatal"]
+    assert fatal["code"] == "SYS-980" and fatal["detail"] == "readonly database"
+    assert "SYS-980" in fatal["issue_url"] and "issues/new" in fatal["issue_url"]
+    assert "SYS-980" in http.get("/status").get_data(as_text=True)
+
+    assert http.post("/api/v1/alerts/dismiss", headers=API_HEADERS).get_json()["ok"] is True
+    assert http.get("/api/v1/alerts").get_json()["fatal"] is None
+
+    with db_session(db_path) as conn:
+        StateRepo(conn).set("last_fatal_at", "1700000999.0")
+    assert http.get("/api/v1/alerts").get_json()["fatal"]["code"] == "SYS-980"
+
+
 def test_indi_process_status_finds_driver_child_with_long_name(monkeypatch):
     import webui.app as webui_app
     monkeypatch.setattr(

@@ -93,6 +93,21 @@ def test_sys_980_painted_to_display_on_filesystem_failure(monkeypatch, tmp_path)
     assert recorder.lines[0] == "SYS-980"
 
 
+def test_fatal_code_is_persisted_for_the_web_ui_and_app(monkeypatch, tmp_path):
+    from shared.db import StateRepo, db_session
+
+    monkeypatch.setattr(main_module, "make_display", lambda simulate: _RecordingDisplay())
+    monkeypatch.setattr(main_module, "ControllerUI", _ControllerUIThatRaises)
+    db_path = str(tmp_path / "test.db")
+
+    main_module.main(["--simulate", "--db", db_path])
+
+    with db_session(db_path) as conn:
+        state = StateRepo(conn)
+        assert state.get("last_fatal_code") == "SYS-980"
+        assert "readonly" in state.get("last_fatal_detail")
+
+
 def test_sys_980_handler_swallows_a_broken_display_instead_of_masking_the_real_error(monkeypatch, tmp_path):
     class _BrokenDisplay(_RecordingDisplay):
         def draw_lines(self, lines, invert_row=None, partial=False):

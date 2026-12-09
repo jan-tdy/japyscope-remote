@@ -18,7 +18,7 @@ from firmware.hal.input import make_input
 from firmware.indi.client import IndiClient, MountStatus
 from firmware.indi.manager import DEFAULT_DRIVER_BINARY, IndiServerManager
 from firmware.ui import ControllerUI
-from shared.db import DEFAULT_DB_PATH, HARDWARE_COMPONENTS, SettingsRepo, db_session
+from shared.db import DEFAULT_DB_PATH, HARDWARE_COMPONENTS, SettingsRepo, StateRepo, db_session
 from shared.visual_astro import VisualAstroClient, flush_outbox
 
 # How often the background flush loop below wakes up to check for a device
@@ -66,6 +66,19 @@ def _show_fatal_error(display, code: str, detail: str) -> None:
         display.draw_lines([code, detail[:24], "Check journalctl", "docs/TROUBLESHOOTING.md"])
     except Exception:
         logging.getLogger(__name__).exception("Could not paint %s to the display", code)
+
+
+def _record_fatal_error(db_path: str, code: str, detail: str) -> None:
+    """Best-effort: persist the crash so the Web UI and Android app can show
+    it after the restart. The database may itself be what failed (SYS-980)."""
+    try:
+        with db_session(db_path) as conn:
+            state = StateRepo(conn)
+            state.set("last_fatal_detail", detail[:300])
+            state.set("last_fatal_at", str(time.time()))
+            state.set("last_fatal_code", code)
+    except Exception:
+        logging.getLogger(__name__).warning("Could not persist %s for the Web UI", code)
 
 
 def _poweroff() -> None:
@@ -226,6 +239,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     except (FileNotFoundError, ConnectionError) as exc:
         logging.getLogger(__name__).error("INDI-001/INDI-002 startup failed: %s", exc)
         _show_fatal_error(display, "INDI-001", str(exc))
+        _record_fatal_error(db_path, "INDI-001", str(exc))
         return 1
     except (sqlite3.OperationalError, sqlite3.DatabaseError, OSError) as exc:
         # SYS-980 (docs/CODES.md): an OS/storage-level failure (confirmed
@@ -237,6 +251,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         # broke, go look" goes on the panel.
         logging.getLogger(__name__).error("SYS-980 OS/storage-level failure: %s", exc)
         _show_fatal_error(display, "SYS-980", str(exc))
+        _record_fatal_error(db_path, "SYS-980", str(exc))
         return 1
     except Exception as exc:
         # Catch-all for anything the two specific branches above don't name
@@ -249,6 +264,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         # journal.
         logging.getLogger(__name__).exception("SYS-970 unhandled crash: %s", exc)
         _show_fatal_error(display, "SYS-970", str(exc))
+        _record_fatal_error(db_path, "SYS-970", str(exc))
         return 1
     finally:
         flush_stop_event.set()

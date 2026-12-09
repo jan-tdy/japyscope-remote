@@ -85,6 +85,10 @@ class JapyRepository(private val api: ApiClient) {
     suspend fun saveSettings(settings: AppSettings): ApiResult<Unit> =
         api.postJson("/api/v1/settings", settings.toJsonPayload()).map { }
 
+    suspend fun fetchFatalAlert(): ApiResult<FatalAlert?> = api.get("/api/v1/alerts").map(FatalAlert::fromJson)
+
+    suspend fun dismissFatalAlert(): ApiResult<Unit> = api.postEmpty("/api/v1/alerts/dismiss").map { }
+
     suspend fun fetchSystem(): ApiResult<SystemState> = api.get("/api/v1/system").map(SystemState::fromJson)
 
     suspend fun runSystemAction(action: String, params: Map<String, String> = emptyMap()): ApiResult<String> {
