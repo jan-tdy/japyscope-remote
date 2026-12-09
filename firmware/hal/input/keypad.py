@@ -41,6 +41,15 @@ _SCAN_INTERVAL_S = 0.02
 _DEBOUNCE_S = 0.05
 
 
+def _is_ambiguous(readings: list[list[bool]]) -> bool:
+    """Diode-less matrix: two rows sharing 2+ pressed columns may include a ghost key."""
+    for i, a in enumerate(readings):
+        for b in readings[i + 1:]:
+            if sum(1 for x, y in zip(a, b) if x and y) >= 2:
+                return True
+    return False
+
+
 class KeypadInput(InputHAL):
     def __init__(self):
         import RPi.GPIO as GPIO  # noqa: N814
@@ -87,14 +96,20 @@ class KeypadInput(InputHAL):
     def _scan_matrix(self) -> None:
         GPIO = self._gpio
         now = time.monotonic()
-        for row_idx, row_pin in enumerate(ROW_PINS):
+        readings = []
+        for row_pin in ROW_PINS:
             GPIO.setup(row_pin, GPIO.OUT, initial=GPIO.LOW)
             try:
-                for col_idx, col_pin in enumerate(COL_PINS):
-                    key = KEY_LAYOUT[row_idx][col_idx]
-                    self._update_key(key, GPIO.input(col_pin) == GPIO.LOW, now)
+                readings.append([GPIO.input(col_pin) == GPIO.LOW for col_pin in COL_PINS])
             finally:
                 GPIO.setup(row_pin, GPIO.IN)
+        ambiguous = _is_ambiguous(readings)
+        for row_idx, row in enumerate(readings):
+            for col_idx, pressed in enumerate(row):
+                # Ghosting only adds false presses, so releases stay trustworthy.
+                if pressed and ambiguous:
+                    continue
+                self._update_key(KEY_LAYOUT[row_idx][col_idx], pressed, now)
 
     def _scan_loop(self) -> None:
         while not self._stop.is_set():
