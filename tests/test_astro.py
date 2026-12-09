@@ -194,3 +194,23 @@ def test_hours_until_rise_predicts_when_altitude_crosses_back_above_zero():
 
     alt_at_predicted_rise = astro.altitude_degrees(ra_deg, dec, latitude, 0.0, when_epoch + hours * 3600.0)
     assert abs(alt_at_predicted_rise) < 0.05
+
+
+@pytest.mark.parametrize("ra", ["", "16h41m41s", "16:41:41", "00 42 44.3", "10.68470833", "23:59:59.9", "16h41.7m"])
+def test_ra_error_accepts_usable_right_ascensions(ra):
+    assert astro.ra_error(ra) is None
+
+
+@pytest.mark.parametrize("ra", ["99:00:00", "25h", "24:00:00", "12:70:00", "abc", "12abc", "360", "-1:00:00", "1:2:3:4", "12+30", "12h30h", "12h30m30m", "12m", "12h30s", "12:30:"])
+def test_ra_error_rejects_what_ra_to_degrees_would_wrap_or_misread(ra):
+    assert astro.ra_error(ra)
+
+
+@pytest.mark.parametrize("dec", ["", "+36°28′", "+41:16:09", "-89:59:59", "41.2692", "-00:30", "+90"])
+def test_dec_error_accepts_usable_declinations(dec):
+    assert astro.dec_error(dec) is None
+
+
+@pytest.mark.parametrize("dec", ["+200", "+95:00:00", "+410:16:09", "+41:70:00", "xyz", "+90:00:01", "-90.5", "+41-16", "41:-16", "+41:16+09", "--41", "+41d16d", "41°16′09″′", "+41:"])
+def test_dec_error_rejects_what_dec_to_degrees_would_clamp(dec):
+    assert astro.dec_error(dec)

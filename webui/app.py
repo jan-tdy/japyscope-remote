@@ -32,6 +32,7 @@ from firmware.indi.manager import DEFAULT_DRIVER_BINARY, find_driver_child
 from firmware.ui.i18n import DEFAULT_LANGUAGE, LANGUAGES
 from firmware.ui.search import SmartSearch
 from firmware.ui.themes import DEFAULT_THEME, THEMES
+from shared import astro
 from shared.db import AccessCodeRepo, CatalogRepo, HARDWARE_COMPONENTS, SettingsRepo, StateRepo, TelescopePairingRepo, db_session
 from shared.scripts import custom_scripts_dir, list_custom_scripts, list_official_scripts
 from shared.version import current_version
@@ -475,6 +476,11 @@ def _catalog_csv_rows(items) -> str:
     return buffer.getvalue()
 
 
+def _coordinate_error(ra: str, dec: str) -> Optional[str]:
+    """First reason RA/Dec can't be stored, or None (empty values are allowed)."""
+    return astro.ra_error(ra) or astro.dec_error(dec)
+
+
 def _parse_catalog_csv(upload) -> list[tuple[str, str, str, str, str]]:
     """Parses an uploaded catalog CSV into (name, ra, dec, type, note) rows,
     raising ValueError with a user-facing message on any problem. Used by
@@ -499,6 +505,9 @@ def _parse_catalog_csv(upload) -> list[tuple[str, str, str, str, str]]:
             raise ValueError(f"CSV row {number} has an invalid object name")
         if any(len(value) > 1000 for value in values[1:]):
             raise ValueError(f"CSV row {number} contains an overlong field")
+        coordinate_error = _coordinate_error(values[1], values[2])
+        if coordinate_error:
+            raise ValueError(f"CSV row {number} ({values[0]}): {coordinate_error}")
         items.append((values[0], values[1], values[2], values[3], values[4]))
     return items
 
@@ -844,6 +853,10 @@ def create_app(
     def item_add(catalog_id: int):
         name = request.form.get("name", "").strip()
         if not name or len(name) > 120: abort(400)
+        coordinate_error = _coordinate_error(request.form.get("ra", "").strip(), request.form.get("dec", "").strip())
+        if coordinate_error:
+            flash(f"{name}: {coordinate_error}. Nothing was saved.", "error")
+            return redirect(url_for("catalog"))
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if repo.get_catalog(catalog_id) is None: abort(404)
@@ -864,6 +877,10 @@ def create_app(
     def item_edit(item_id: int):
         name = request.form.get("name", "").strip()
         if not name or len(name) > 120: abort(400)
+        coordinate_error = _coordinate_error(request.form.get("ra", "").strip(), request.form.get("dec", "").strip())
+        if coordinate_error:
+            flash(f"{name}: {coordinate_error}. Nothing was saved.", "error")
+            return redirect(url_for("catalog"))
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if repo.get_item(item_id) is None: abort(404)
@@ -1253,6 +1270,9 @@ def create_app(
         name = str(payload.get("name", "")).strip()
         if not name or len(name) > 120:
             return jsonify(error="Object name is required and must be at most 120 characters"), 400
+        coordinate_error = _coordinate_error(str(payload.get("ra", "")).strip(), str(payload.get("dec", "")).strip())
+        if coordinate_error:
+            return jsonify(error=coordinate_error), 400
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if repo.get_catalog(catalog_id) is None:
@@ -1272,6 +1292,9 @@ def create_app(
         name = str(payload.get("name", "")).strip()
         if not name or len(name) > 120:
             return jsonify(error="Object name is required and must be at most 120 characters"), 400
+        coordinate_error = _coordinate_error(str(payload.get("ra", "")).strip(), str(payload.get("dec", "")).strip())
+        if coordinate_error:
+            return jsonify(error=coordinate_error), 400
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if repo.get_item(item_id) is None:
