@@ -882,6 +882,30 @@ def test_api_connectors_reports_queued_visual_astro_events(tmp_path):
     assert http.get("/api/v1/connectors").get_json()["visual_astro"]["queued"] == 2
 
 
+def test_api_alerts_report_the_last_crash_until_dismissed(tmp_path):
+    http, db_path = api_authenticated_client(tmp_path)
+    assert http.get("/api/v1/alerts").get_json()["fatal"] is None
+    with db_session(db_path) as conn:
+        state = StateRepo(conn)
+        state.set("last_fatal_code", "SYS-980")
+        state.set("last_fatal_detail", "readonly database")
+        state.set("last_fatal_at", "1700000000.0")
+    fatal = http.get("/api/v1/alerts").get_json()["fatal"]
+    assert fatal["code"] == "SYS-980" and fatal["detail"] == "readonly database"
+    assert "SYS-980" in fatal["issue_url"] and "issues/new" in fatal["issue_url"]
+    assert "SYS-980" in http.get("/status").get_data(as_text=True)
+
+    # A newer crash arriving after the banner was rendered must stay visible.
+    with db_session(db_path) as conn:
+        StateRepo(conn).set("last_fatal_at", "1700000999.0")
+    assert http.post("/api/v1/alerts/dismiss", json={"id": fatal["id"]}, headers=API_HEADERS).get_json()["ok"] is True
+    newer = http.get("/api/v1/alerts").get_json()["fatal"]
+    assert newer["code"] == "SYS-980" and newer["id"] == "1700000999.0"
+
+    http.post("/api/v1/alerts/dismiss", json={"id": newer["id"]}, headers=API_HEADERS)
+    assert http.get("/api/v1/alerts").get_json()["fatal"] is None
+
+
 def test_api_connectors_lists_queued_events_for_the_outbox_view(tmp_path):
     http, db_path = api_authenticated_client(tmp_path)
     assert http.get("/api/v1/connectors").get_json()["visual_astro"]["queued_events"] == []

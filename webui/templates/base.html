@@ -54,6 +54,17 @@
   {% endif %}
 
   <main class="main-content">
+    {% if fatal_alert %}
+    <div class="flash error">
+      The controller crashed with <strong>{{ fatal_alert.code }}</strong>: {{ fatal_alert.detail }}
+      <a href="{{ fatal_alert.issue_url }}" target="_blank" rel="noopener">Report on GitHub</a>
+      <form method="post" action="{{ url_for('dismiss_fatal_alert') }}" style="display:inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="id" value="{{ fatal_alert.id }}">
+        <button type="submit" class="connector-toggle">Dismiss</button>
+      </form>
+    </div>
+    {% endif %}
     {% for category, message in get_flashed_messages(with_categories=true) %}
     <div class="flash {{ category }}">{{ message }}</div>
     {% endfor %}
