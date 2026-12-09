@@ -1389,7 +1389,7 @@ def create_app(
     def dismiss_fatal_alert():
         with db_session(app.config["DATABASE"]) as conn:
             SettingsRepo(conn).set(FATAL_ALERT_ACK_SETTING, StateRepo(conn).get("last_fatal_at", "") or "")
-        return redirect(request.referrer or url_for("status"))
+        return redirect(url_for("status"))
 
     @app.route("/api/v1/alerts")
     @auth_required
