@@ -23,5 +23,5 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Build and lint the debug app
-        run: cd android && ./gradlew --no-daemon :app:assembleDebug :app:lintDebug
+      - name: Unit-test, build and lint the debug app
+        run: cd android && ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug

@@ -4,10 +4,14 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 
 private const val TAG = "NsdDeviceDiscovery"
 
@@ -20,6 +24,16 @@ data class JapyDevice(
     val host: String,
     val port: Int,
 )
+
+/**
+ * Host string for `http://$host:$port`: the first IPv4 address, else a bracketed IPv6 address
+ * without its `%interface` zone, else null.
+ */
+internal fun hostForUrl(addresses: List<InetAddress>): String? {
+    addresses.firstOrNull { it is Inet4Address }?.hostAddress?.let { return it }
+    val v6 = addresses.firstOrNull { it is Inet6Address }?.hostAddress ?: return null
+    return "[${v6.substringBefore('%')}]"
+}
 
 /**
  * Browses for `_japyscope._tcp.` services with [NsdManager] and resolves each one found.
@@ -132,7 +146,12 @@ class NsdDeviceDiscovery(context: Context) {
             }
 
             override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-                val host = serviceInfo.host?.hostAddress
+                val addresses = if (Build.VERSION.SDK_INT >= 34) {
+                    serviceInfo.hostAddresses
+                } else {
+                    listOfNotNull(serviceInfo.host)
+                }
+                val host = hostForUrl(addresses)
                 if (host != null) {
                     val device = JapyDevice(
                         name = serviceInfo.serviceName,
