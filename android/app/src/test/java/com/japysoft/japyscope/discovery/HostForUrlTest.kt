@@ -7,6 +7,7 @@ import org.junit.Test
 
 class HostForUrlTest {
     private val linkLocal6 = InetAddress.getByName("fe80:0:0:0:1:2:3:4")
+    private val global6 = InetAddress.getByName("2001:db8:0:0:1:2:3:4")
     private val v4 = InetAddress.getByName("192.168.1.50")
 
     @Test
@@ -15,8 +16,13 @@ class HostForUrlTest {
     }
 
     @Test
-    fun bracketsIpv6WhenNoIpv4() {
-        assertEquals("[fe80:0:0:0:1:2:3:4]", hostForUrl(listOf(linkLocal6)))
+    fun bracketsGlobalIpv6WhenNoIpv4() {
+        assertEquals("[2001:db8:0:0:1:2:3:4]", hostForUrl(listOf(linkLocal6, global6)))
+    }
+
+    @Test
+    fun nullForLinkLocalIpv6Only() {
+        assertNull(hostForUrl(listOf(linkLocal6)))
     }
 
     @Test

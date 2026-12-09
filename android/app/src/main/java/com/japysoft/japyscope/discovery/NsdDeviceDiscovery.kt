@@ -26,12 +26,14 @@ data class JapyDevice(
 )
 
 /**
- * Host string for `http://$host:$port`: the first IPv4 address, else a bracketed IPv6 address
- * without its `%interface` zone, else null.
+ * Host string for `http://$host:$port`: the first IPv4 address, else the first non-link-local
+ * IPv6 address in brackets, else null. A link-local IPv6 address is unusable without its
+ * interface zone, which URLs cannot carry.
  */
 internal fun hostForUrl(addresses: List<InetAddress>): String? {
     addresses.firstOrNull { it is Inet4Address }?.hostAddress?.let { return it }
-    val v6 = addresses.firstOrNull { it is Inet6Address }?.hostAddress ?: return null
+    val v6 = addresses.firstOrNull { it is Inet6Address && !it.isLinkLocalAddress }?.hostAddress
+        ?: return null
     return "[${v6.substringBefore('%')}]"
 }
 
