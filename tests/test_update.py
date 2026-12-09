@@ -244,20 +244,57 @@ def test_apt_upgrade_waits_for_mount_idle_before_each_attempt(monkeypatch):
     assert calls == ["waited"]
 
 
-def test_health_check_checks_services_separately(monkeypatch):
-    calls = []
-    times = iter((0, 0, 31))
-    monkeypatch.setattr(update_module.time, "monotonic", lambda: next(times))
-    monkeypatch.setattr(update_module.time, "sleep", lambda _seconds: None)
-    def run(command, check=False):
-        calls.append(command)
-        return SimpleNamespace(returncode=0 if command[-1] == "japyscope-app.service" else 1)
-    monkeypatch.setattr(update_module.subprocess, "run", run)
-    with pytest.raises(UpdateError): Updater._health_check()
-    assert calls == [
-        ["systemctl", "is-active", "--quiet", "japyscope-app.service"],
-        ["systemctl", "is-active", "--quiet", "japyscope-webui.service"],
-    ]
+class _Ok:
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _FakeSystemd:
+    """Fake clock plus systemctl; `crash_every` maps service -> restart period in seconds."""
+
+    def __init__(self, monkeypatch, active=("japyscope-app.service", "japyscope-webui.service"), crash_every=None):
+        self.now = 0.0
+        self.active = set(active)
+        self.crash_every = crash_every or {}
+        monkeypatch.setattr(update_module.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(update_module.time, "sleep", self._sleep)
+        monkeypatch.setattr(update_module.subprocess, "run", self._run)
+        monkeypatch.setattr(update_module, "urlopen", lambda *a, **k: _Ok())
+
+    def _sleep(self, seconds):
+        self.now += seconds
+
+    def _run(self, command, check=False, capture_output=False, text=False):
+        service = command[-1]
+        if command[:2] == ["systemctl", "is-active"]:
+            return SimpleNamespace(returncode=0 if service in self.active else 3)
+        restarts = int(self.now // self.crash_every[service]) if service in self.crash_every else 0
+        return SimpleNamespace(
+            returncode=0, stdout=f"NRestarts={restarts}\nActiveEnterTimestamp=t{restarts}\n"
+        )
+
+
+def test_health_check_fails_when_a_service_is_not_active(monkeypatch):
+    _FakeSystemd(monkeypatch, active=("japyscope-app.service",))
+    with pytest.raises(UpdateError):
+        Updater._health_check()
+
+
+def test_health_check_passes_after_stable_window(monkeypatch):
+    fake = _FakeSystemd(monkeypatch)
+    Updater._health_check()
+    assert fake.now >= update_module._HEALTH_STABLE_WINDOW_S
+
+
+def test_health_check_fails_when_service_crash_loops(monkeypatch):
+    _FakeSystemd(monkeypatch, crash_every={"japyscope-app.service": 8})
+    with pytest.raises(UpdateError):
+        Updater._health_check()
 
 
 def test_releases_url_stable_uses_latest_endpoint():
@@ -541,3 +578,25 @@ def test_fix_venv_shebangs_points_scripts_at_the_new_venv(tmp_path):
     assert (bin_dir / "python3").is_symlink()
     update_module._fix_venv_shebangs(venv)  # idempotent
     assert (bin_dir / "flask").read_bytes().startswith(f"#!{bin_dir}/python\n".encode())
+
+
+def test_health_check_allows_full_window_when_ready_near_start_timeout(monkeypatch):
+    fake = _FakeSystemd(monkeypatch)
+    fake.active = set()
+    original_sleep = fake._sleep
+
+    def sleep(seconds):
+        original_sleep(seconds)
+        if fake.now >= update_module._HEALTH_START_TIMEOUT_S - 1:
+            fake.active = {"japyscope-app.service", "japyscope-webui.service"}
+
+    monkeypatch.setattr(update_module.time, "sleep", sleep)
+    Updater._health_check()
+    assert fake.now >= update_module._HEALTH_START_TIMEOUT_S + update_module._HEALTH_STABLE_WINDOW_S - 3
+
+
+def test_health_check_fails_when_healthz_drops_during_the_window(monkeypatch):
+    fake = _FakeSystemd(monkeypatch)
+    monkeypatch.setattr(update_module, "urlopen", lambda *a, **k: _Ok() if fake.now % 8 else (_ for _ in ()).throw(OSError("down")))
+    with pytest.raises(UpdateError):
+        Updater._health_check()
