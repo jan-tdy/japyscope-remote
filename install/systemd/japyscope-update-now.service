@@ -7,4 +7,5 @@ Wants=network-online.target
 Type=oneshot
 User=root
 WorkingDirectory=/opt/japyscope/current
+EnvironmentFile=-/etc/japyscope/environment
 ExecStart=/opt/japyscope/current/.venv/bin/python /opt/japyscope/current/install/update.py run-scoped
