@@ -54,6 +54,12 @@ if [[ ${JAPYSCOPE_NETWORK_BACKEND:-} == networkmanager ]]; then
   # up a "primary" connection by name.
   nmcli connection modify "$other_con_name" connection.autoconnect no >/dev/null 2>&1 || true
   nmcli connection down id "$other_con_name" >/dev/null 2>&1 || true
+  # Switching to secondary disabled autoconnect on JapyScope's own slot-1 profile,
+  # when one exists; re-enable it so it is not left permanently off.
+  if nmcli -t -f NAME connection show | grep -Fxq "$con_name"; then
+    nmcli connection modify "$con_name" connection.autoconnect yes
+    nmcli connection up id "$con_name" ifname wlan0 >/dev/null 2>&1 || true
+  fi
   exit 0
 fi
 if [[ ${JAPYSCOPE_NETWORK_BACKEND:-} != wpa_supplicant ]]; then
