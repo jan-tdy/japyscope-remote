@@ -63,6 +63,7 @@ def dec_to_degrees(dec: str) -> Optional[float]:
 
 _RA_CHARS = re.compile(r"^[\d\s.:+hHmMsS'\"′″]+$")
 _DEC_CHARS = re.compile(r"^[\d\s.:+\-−dDmMsS°º'\"′″]+$")
+_SIGN_ONLY_LEADING = re.compile(r"^\s*[+\-−]?[^+\-−]*$")
 
 
 def ra_error(ra: str) -> Optional[str]:
@@ -70,7 +71,7 @@ def ra_error(ra: str) -> Optional[str]:
     empty). Rejects what ra_to_degrees() would silently wrap or misread."""
     if not ra or not ra.strip():
         return None
-    parsed = _sexagesimal_tokens(ra) if _RA_CHARS.match(ra.strip()) else None
+    parsed = _sexagesimal_tokens(ra) if _RA_CHARS.match(ra.strip()) and _SIGN_ONLY_LEADING.match(ra) else None
     if parsed is None:
         return "RA must look like 12:34:56, 12h34m56s or decimal degrees"
     _, nums = parsed
@@ -91,7 +92,7 @@ def dec_error(dec: str) -> Optional[str]:
     empty). Rejects what dec_to_degrees() would silently clamp."""
     if not dec or not dec.strip():
         return None
-    parsed = _sexagesimal_tokens(dec) if _DEC_CHARS.match(dec.strip()) else None
+    parsed = _sexagesimal_tokens(dec) if _DEC_CHARS.match(dec.strip()) and _SIGN_ONLY_LEADING.match(dec) else None
     if parsed is None:
         return "Dec must look like +41:16:09, +41°16′09″ or decimal degrees"
     _, nums = parsed

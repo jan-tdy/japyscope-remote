@@ -201,7 +201,7 @@ def test_ra_error_accepts_usable_right_ascensions(ra):
     assert astro.ra_error(ra) is None
 
 
-@pytest.mark.parametrize("ra", ["99:00:00", "25h", "24:00:00", "12:70:00", "abc", "12abc", "360", "-1:00:00", "1:2:3:4"])
+@pytest.mark.parametrize("ra", ["99:00:00", "25h", "24:00:00", "12:70:00", "abc", "12abc", "360", "-1:00:00", "1:2:3:4", "12+30"])
 def test_ra_error_rejects_what_ra_to_degrees_would_wrap_or_misread(ra):
     assert astro.ra_error(ra)
 
@@ -211,6 +211,6 @@ def test_dec_error_accepts_usable_declinations(dec):
     assert astro.dec_error(dec) is None
 
 
-@pytest.mark.parametrize("dec", ["+200", "+95:00:00", "+410:16:09", "+41:70:00", "xyz", "+90:00:01", "-90.5"])
+@pytest.mark.parametrize("dec", ["+200", "+95:00:00", "+410:16:09", "+41:70:00", "xyz", "+90:00:01", "-90.5", "+41-16", "41:-16", "+41:16+09", "--41"])
 def test_dec_error_rejects_what_dec_to_degrees_would_clamp(dec):
     assert astro.dec_error(dec)
