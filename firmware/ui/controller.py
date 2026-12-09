@@ -1920,7 +1920,10 @@ class ControllerUI:
             longitude = float(self.settings.get("longitude", "0.0"))
         except (TypeError, ValueError):
             return obj
-        alt = astro.altitude_degrees(ra_deg, dec_deg, latitude, longitude, self.clock())
+        now = self.clock()
+        # Catalog RA/Dec are J2000; GOTO precesses to the date, so the altitude must too.
+        ra_deg, dec_deg = astro.precess_j2000_to_date(ra_deg, dec_deg, now)
+        alt = astro.altitude_degrees(ra_deg, dec_deg, latitude, longitude, now)
         return replace(obj, alt=alt)
 
     def _rise_estimate(self, obj: SearchResult) -> Optional[float]:
@@ -1928,9 +1931,8 @@ class ControllerUI:
         site, for the WARN screen's "below horizon" message -- None if
         that can't be computed (missing location/unparseable RA/Dec) or
         the object is circumpolar/never visible there, same caveats as
-        `shared.astro.hours_until_rise()`. Deliberately untouched by
-        precession, same as `_with_live_alt()`'s own altitude above --
-        consistent with what's already on screen, not pointing-grade."""
+        `shared.astro.hours_until_rise()`. Coordinates are precessed to the
+        date, like `_with_live_alt()`'s altitude and GOTO."""
         ra_deg = astro.ra_to_degrees(obj.ra)
         dec_deg = astro.dec_to_degrees(obj.dec)
         if ra_deg is None or dec_deg is None:
@@ -1940,7 +1942,9 @@ class ControllerUI:
             longitude = float(self.settings.get("longitude", "0.0"))
         except (TypeError, ValueError):
             return None
-        return astro.hours_until_rise(ra_deg, dec_deg, latitude, longitude, self.clock())
+        now = self.clock()
+        ra_deg, dec_deg = astro.precess_j2000_to_date(ra_deg, dec_deg, now)
+        return astro.hours_until_rise(ra_deg, dec_deg, latitude, longitude, now)
 
     def _type(self, key: str) -> None:
         s = self.state

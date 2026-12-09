@@ -1001,6 +1001,7 @@ def test_builtin_catalog_items_get_a_live_altitude():
         assert ui.state.screen == "LIST"
         m42 = next(item for item in ui.state.list_items if item.name.startswith("M42"))
         ra = astro.ra_to_degrees(m42.ra); dec = astro.dec_to_degrees(m42.dec)
+        ra, dec = astro.precess_j2000_to_date(ra, dec, 1_700_000_000.0)
         assert m42.alt == pytest.approx(astro.altitude_degrees(ra, dec, 38.18, -5.46, 1_700_000_000.0))
         for items in BUILTIN_CATALOGS.values():
             for item in items:
@@ -1382,6 +1383,19 @@ def test_warn_screen_shows_altitude_and_rise_estimate_when_aligned():
         assert any("Below horizon" in line for line in lines)
         assert any(("Rises in" in line) or ("Rising now" in line) for line in lines)
         assert len(lines) == 4
+    finally: conn.close(); os.unlink(path)
+
+
+def test_rise_estimate_uses_coordinates_precessed_to_the_date():
+    ui, conn, path = make_ui()
+    try:
+        when_epoch = 1_700_000_000.0
+        SettingsRepo(conn).set("latitude", "35.0")
+        SettingsRepo(conn).set("longitude", "0.0")
+        ui.clock = lambda: when_epoch
+        target = _just_set_target(35.0, 10.0, when_epoch)
+        ra, dec = astro.precess_j2000_to_date(astro.ra_to_degrees(target.ra), astro.dec_to_degrees(target.dec), when_epoch)
+        assert ui._rise_estimate(target) == pytest.approx(astro.hours_until_rise(ra, dec, 35.0, 0.0, when_epoch))
     finally: conn.close(); os.unlink(path)
 
 
