@@ -28,6 +28,7 @@ from shared.version import current_version
 
 from .i18n import DEFAULT_LANGUAGE, LANGUAGES
 from .i18n import t as translate
+from .menu import MENU_KEYS, MENU_ORDER_SETTING, menu_order
 from .search import SearchResult, SmartSearch
 from .themes import DEFAULT_THEME, THEMES, get_theme
 
@@ -258,11 +259,7 @@ class UIState:
 class ControllerUI:
     # i18n keys, not display text — translated via self._t() at render time.
     HOME = ("home.menu", "home.catalog", "home.dev_tools")
-    MENU = (
-        "menu.time_sync", "menu.alignment", "menu.park_toggle", "menu.wifi_access",
-        "menu.location", "menu.backlight", "menu.language", "menu.theme",
-        "menu.sudo_password", "menu.system", "menu.about", "menu.connection",
-    )
+    MENU = MENU_KEYS
     CATALOG = ("SmartSearch", "Custom Catalogs", *BUILTIN_CATALOGS)
     # Dev Tools codes 0022/0033 — see docs/CODES.md. Single-option for now,
     # same "real placeholder for future hardware/config" spirit as DRIVERS/
@@ -334,6 +331,8 @@ class ControllerUI:
         self.backlight = backlight or SimulatorBacklight()
         self.catalogs = CatalogRepo(conn)
         self.settings = SettingsRepo(conn)
+        # Read once: a new order from the Web UI applies on controller restart.
+        self.menu = menu_order(self.settings.get(MENU_ORDER_SETTING, ""))
         self.runtime = StateRepo(conn)
         self.codes = AccessCodeRepo(conn)
         self.events = TelescopeEventOutboxRepo(conn)
@@ -444,7 +443,7 @@ class ControllerUI:
             if s.screen == "ALIGN_SAVE": self._set("IDLE")
         if s.screen == "WIFI_ACCESS":
             remaining = max(0, int(s.access_expires - now))
-            if now >= s.access_expires: self._set("MENU", 3)
+            if now >= s.access_expires: self._set_menu("menu.wifi_access")
             elif remaining != s.access_last_remaining:
                 s.access_last_remaining = remaining
                 self.render(coalesce=True)
@@ -907,6 +906,10 @@ class ControllerUI:
         self._refresh_mount_busy()
         self.render()
 
+    def _set_menu(self, item: str) -> None:
+        """Back to the Menu with `item` highlighted, wherever the configured order put it."""
+        self._set("MENU", self.menu.index(item))
+
     def _shutdown(self) -> None:
         """Actually power off (see `power_control`'s docstring above),
         then stop this process. The panel is left showing SHUTDOWN —
@@ -1025,14 +1028,14 @@ class ControllerUI:
                 self._t("home.aligned") if aligned else self._t("home.not_aligned"),
             )
         elif screen == "MENU":
-            items = [self._t(k) for k in self.MENU]
+            items = [self._t(k) for k in self.menu]
             if self.settings.get("sudo_password_is_default") == "1":
                 # Nagged on every Menu visit (not just once at first boot,
                 # which is easy to miss) until the owner picks their own
                 # sudo password instead of the random one generated at
                 # install — see docs/CODES.md's "Sudo password" section
                 # and shared/db.py's init_db().
-                sudo_index = self.MENU.index("menu.sudo_password")
+                sudo_index = self.menu.index("menu.sudo_password")
                 items[sudo_index] = f"{items[sudo_index]} (default!)"
             lines = self._visible(self._t("menu.title"), items)
         elif screen == "LANGUAGE":
@@ -1557,7 +1560,7 @@ class ControllerUI:
             elif key == FN2: self._set("FN2_EASTER")
             return
         if s.screen == "MENU":
-            if self._move(key, len(self.MENU)): return
+            if self._move(key, len(self.menu)): return
             if key == "9": self._set("IDLE")
             elif key == ENC_PUSH: self._select_menu()
             return
@@ -1623,7 +1626,7 @@ class ControllerUI:
                     s.boot_sync = False
                     self._set("BOOT_PARK_CHECK", 1)
                 else:
-                    self._set("MENU", 1)
+                    self._set_menu("menu.alignment")
             elif key == ENC_PUSH:
                 s.align_star = STARS[s.index]
                 s.jog_target = s.align_star.name
@@ -1634,18 +1637,18 @@ class ControllerUI:
             if key == "7": self._speed("ALIGN_JOG")
             elif key == "9":
                 if s.boot_sync: self._set("ALIGN_STAR_PICK")
-                else: self._set("MENU", 1)
+                else: self._set_menu("menu.alignment")
             elif key == ENC_PUSH:
                 self._confirm_align_point()
             return
         if s.screen == "ALIGN_MORE":
             if self._move(key, 2): return
-            if key == "9": self._set("MENU", 1)
+            if key == "9": self._set_menu("menu.alignment")
             elif key == ENC_PUSH: self._set("ALIGN_STAR_PICK" if s.index == 0 else "ALIGN_CONFIRM")
             return
         if s.screen == "ALIGN_CONFIRM":
             if self._move(key, 2): return
-            if key == "9": self._set("MENU", 1)
+            if key == "9": self._set_menu("menu.alignment")
             elif key == ENC_PUSH:
                 if s.index == 0:
                     self.runtime.set("aligned", "true")
@@ -1655,7 +1658,7 @@ class ControllerUI:
             return
         if s.screen == "PARK_CONFIRM":
             if self._move(key, 2): return
-            if key == "9" or (key == ENC_PUSH and s.index == 1): self._set("MENU", 2)
+            if key == "9" or (key == ENC_PUSH and s.index == 1): self._set_menu("menu.park_toggle")
             elif key == ENC_PUSH:
                 if not self._park_to_configured_position():
                     return
@@ -1703,7 +1706,7 @@ class ControllerUI:
                 self._set("DEVTOOLS"); s.digits = []
             return
         if s.screen == "WIFI_ACCESS":
-            if key == "9": self._set("MENU", 3)
+            if key == "9": self._set_menu("menu.wifi_access")
             elif key == ENC_PUSH:
                 # Revoke the old code explicitly -- issue() keys on the new
                 # code string, so it would otherwise leave the old one valid
@@ -1719,21 +1722,21 @@ class ControllerUI:
             if key == ENC_PUSH:
                 s.backlight[s.index] = (s.backlight[s.index] + 1) % 3
                 self.backlight.set(*s.backlight); self.render(coalesce=True)
-            elif key == "9": self._set("MENU", 5)
+            elif key == "9": self._set_menu("menu.backlight")
             return
         if s.screen == "LANGUAGE":
             if self._move(key, len(LANGUAGES)): return
-            if key == "9": self._set("MENU", 6)
+            if key == "9": self._set_menu("menu.language")
             elif key == ENC_PUSH:
                 self.settings.set("language", LANGUAGES[s.index][1])
-                self._set("MENU", 6)
+                self._set_menu("menu.language")
             return
         if s.screen == "THEME":
             if self._move(key, len(THEMES)): return
-            if key == "9": self._set("MENU", 7)
+            if key == "9": self._set_menu("menu.theme")
             elif key == ENC_PUSH:
                 self.settings.set("ui_theme", THEMES[s.index].key)
-                self._set("MENU", 7)
+                self._set_menu("menu.theme")
             return
         if s.screen in {"DEVTOOLS", "SUDO_SET"}: self._digits(key); return
         if s.screen == "DEV_REPO_SELECT":
@@ -1769,7 +1772,7 @@ class ControllerUI:
             return
         if s.screen == "CONNECTION":
             if self._move(key, 1): return
-            if key == "9": self._set("MENU", 11); return
+            if key == "9": self._set_menu("menu.connection"); return
             if key == ENC_PUSH:
                 s.return_screen = "CONNECTION"
                 self._menu_reconnect()
@@ -1814,7 +1817,7 @@ class ControllerUI:
             if key in ("9", ENC_PUSH): self._set("BOOT_PARK_CHECK")
             return
         if s.screen == "SYSTEM_CONFIRM":
-            if key == "9": self._set("MENU", 9)
+            if key == "9": self._set_menu("menu.system")
             elif key == ENC_PUSH: self._shutdown()
             return
         if s.screen in {"LOCATION", "ABOUT", "TIME_SYNC"}:
@@ -1856,8 +1859,9 @@ class ControllerUI:
 
     def _select_menu(self) -> None:
         s = self.state
-        if s.index == 0: self._set("TIME_SYNC")
-        elif s.index == 1:
+        item = self.menu[s.index]
+        if item == "menu.time_sync": self._set("TIME_SYNC")
+        elif item == "menu.alignment":
             # Alignment jogs the mount to center each star and then syncs
             # it; the driver rejects both while parked (see BOOT_PARK_CHECK's
             # "No — sync now").
@@ -1870,27 +1874,27 @@ class ControllerUI:
             s.align_points = 0
             s.boot_sync = False
             self._set("ALIGN_STAR_PICK")
-        elif s.index == 2:
+        elif item == "menu.park_toggle":
             if self._truth(self.runtime.get("parked", "false")):
                 if self._unpark(): self._set("IDLE")
             else: self._set("PARK_CONFIRM")
-        elif s.index == 3:
+        elif item == "menu.wifi_access":
             self._mint_or_reuse_access_code()
             self._set("WIFI_ACCESS")
-        elif s.index == 4: self._set("LOCATION")
-        elif s.index == 5: self._set("BACKLIGHT")
-        elif s.index == 6:
+        elif item == "menu.location": self._set("LOCATION")
+        elif item == "menu.backlight": self._set("BACKLIGHT")
+        elif item == "menu.language":
             current = self.settings.get("language", DEFAULT_LANGUAGE)
             codes = [code for _, code in LANGUAGES]
             self._set("LANGUAGE", codes.index(current) if current in codes else 0)
-        elif s.index == 7:
+        elif item == "menu.theme":
             current = self.settings.get("ui_theme", DEFAULT_THEME)
             keys = [theme.key for theme in THEMES]
             self._set("THEME", keys.index(current) if current in keys else 0)
-        elif s.index == 8: s.digits = []; s.digit_value = 0; self._set("SUDO_SET")
-        elif s.index == 9: self._set("SYSTEM_CONFIRM")
-        elif s.index == 10: self._set("ABOUT")
-        else: self._set("CONNECTION")
+        elif item == "menu.sudo_password": s.digits = []; s.digit_value = 0; self._set("SUDO_SET")
+        elif item == "menu.system": self._set("SYSTEM_CONFIRM")
+        elif item == "menu.about": self._set("ABOUT")
+        elif item == "menu.connection": self._set("CONNECTION")
 
     def _open_catalog(self) -> None:
         s = self.state
