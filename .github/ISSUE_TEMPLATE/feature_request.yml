@@ -2,6 +2,11 @@ name: Feature request
 description: Suggest something new or an improvement to existing behavior
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Labels follow the Component you pick. To adjust them later, comment `/label <name>` or `/unlabel <name>` (e.g. `/label android`).
+
   - type: dropdown
     id: component
     attributes:
@@ -9,6 +14,7 @@ body:
       options:
         - Firmware / on-device UI (e-ink display, keypad, encoder, joystick)
         - Web UI (webui/)
+        - Android app (android/)
         - INDI / mount driver integration
         - OTA update / installer (install/)
         - Documentation

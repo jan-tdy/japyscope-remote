@@ -1,0 +1,86 @@
+name: Issue labels
+
+# Lets issue authors label their own issues, which GitHub only allows for
+# collaborators: the form's Component answer becomes an area label, and the
+# author can comment `/label <name>` or `/unlabel <name>` from AUTHOR_LABELS.
+
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+jobs:
+  label:
+    if: github.event.issue.pull_request == null
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const COMPONENT_LABELS = {
+              'Firmware / on-device UI': 'firmware',
+              'Web UI': 'webui',
+              'Android app': 'android',
+              'INDI / mount driver integration': 'indi',
+              'OTA update / installer': 'installer',
+              'Hardware / wiring': 'hardware',
+              'Documentation': 'documentation',
+            };
+            const AUTHOR_LABELS = new Set([
+              'bug', 'enhancement', 'documentation', 'question', 'accessibility',
+              'firmware', 'webui', 'android', 'indi', 'installer', 'hardware', 'ui/ux',
+            ]);
+            const issue = context.payload.issue;
+            const target = { ...context.repo, issue_number: issue.number };
+
+            async function ensureLabel(name) {
+              try {
+                await github.rest.issues.getLabel({ ...context.repo, name });
+              } catch (err) {
+                if (err.status !== 404) throw err;
+                await github.rest.issues.createLabel({ ...context.repo, name, color: 'c5def5' });
+              }
+            }
+
+            if (context.eventName === 'issues') {
+              const body = issue.body || '';
+              const labels = [];
+              const match = /^### Component\s*\n+\s*(.+?)\s*$/m.exec(body);
+              const key = match && Object.keys(COMPONENT_LABELS).find((prefix) => match[1].startsWith(prefix));
+              if (key) labels.push(COMPONENT_LABELS[key]);
+              // GitHub drops a form's `labels:` that don't exist in the repo yet.
+              if (/^### Browser\s*$/m.test(body)) labels.push('webui');
+              if (/^### What feels wrong, and why\s*$/m.test(body)) labels.push('ui/ux', 'firmware');
+              if (!labels.length) return;
+              for (const name of labels) await ensureLabel(name);
+              await github.rest.issues.addLabels({ ...target, labels });
+              return;
+            }
+
+            const comment = context.payload.comment;
+            if (comment.user.id !== issue.user.id) return;
+            const commands = [...comment.body.matchAll(/^\/(label|unlabel)[ \t]+(.+?)\s*$/gm)];
+            const rejected = [];
+            for (const [, verb, name] of commands) {
+              if (!AUTHOR_LABELS.has(name)) {
+                rejected.push(name);
+                continue;
+              }
+              if (verb === 'label') {
+                await ensureLabel(name);
+                await github.rest.issues.addLabels({ ...target, labels: [name] });
+              } else if (issue.labels.some((label) => label.name === name)) {
+                await github.rest.issues.removeLabel({ ...target, name });
+              }
+            }
+            if (rejected.length) {
+              await github.rest.issues.createComment({
+                ...target,
+                body: `Not an author-settable label: ${rejected.map((n) => '`' + n + '`').join(', ')}. ` +
+                  `Allowed: ${[...AUTHOR_LABELS].map((n) => '`' + n + '`').join(', ')}.`,
+              });
+            }

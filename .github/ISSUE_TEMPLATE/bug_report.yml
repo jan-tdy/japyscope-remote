@@ -7,6 +7,8 @@ body:
       value: |
         Thanks for filing a bug. The more concrete detail (logs, exact steps, exact version) the faster this gets fixed — see `docs/TROUBLESHOOTING.md` first in case it's already covered there.
 
+        Labels follow the Component you pick. To adjust them later, comment `/label <name>` or `/unlabel <name>` (e.g. `/label android`).
+
   - type: dropdown
     id: component
     attributes:
@@ -15,6 +17,7 @@ body:
       options:
         - Firmware / on-device UI (e-ink display, keypad, encoder, joystick)
         - Web UI (webui/)
+        - Android app (android/)
         - INDI / mount driver integration
         - OTA update / installer (install/)
         - Hardware / wiring
