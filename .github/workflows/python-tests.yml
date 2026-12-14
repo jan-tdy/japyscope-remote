@@ -1,0 +1,33 @@
+name: Python tests
+
+on:
+  pull_request:
+    paths:
+      - '**.py'
+      - 'webui/templates/**'
+      - 'webui/static/**'
+      - 'requirements*'
+      - '.github/workflows/python-tests.yml'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      # RPi.GPIO and spidev only build on a Pi; the suite fakes the hardware.
+      - name: Install dependencies
+        run: |
+          grep -vE '^(RPi\.GPIO|spidev)==' requirements.txt > /tmp/requirements-ci.txt
+          pip install -r /tmp/requirements-ci.txt "$(grep -E '^pytest==' requirements-dev.txt)"
+      - name: Run the test suite
+        run: python -m pytest tests -q
