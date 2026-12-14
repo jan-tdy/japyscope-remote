@@ -17,6 +17,7 @@ from firmware.indi.client import MountDiagnostics, MountStatus
 from firmware.ui import ControllerUI, SearchResult, SmartSearch
 from firmware.ui import controller as controller_module
 from firmware.ui.controller import INDI_STATUS_FAILURES_BEFORE_DISCONNECTED, MOUNT_RECONNECT_RETRY_SECONDS
+from firmware.ui.menu import MENU_KEYS, MENU_ORDER_SETTING, menu_order
 from shared import astro
 from shared.db import AccessCodeRepo, CatalogRepo, SettingsRepo, StateRepo, connect, init_db
 
@@ -415,6 +416,34 @@ def test_system_menu_still_reachable_after_language_entry_added():
         ui.handle("9")
         assert ui.state.screen == "MENU" and ui.state.index == 9
     finally: conn.close(); os.unlink(path)
+
+
+def test_menu_order_setting_reorders_items_and_navigation_follows_keys():
+    fd, path = tempfile.mkstemp(suffix=".db"); os.close(fd)
+    conn = connect(path); init_db(conn)
+    SettingsRepo(conn).set(MENU_ORDER_SETTING, "menu.system,menu.language,bogus,menu.language")
+    ui = ControllerUI(Display(), Input(), Indi(), conn, backlight=Backlight())
+    try:
+        assert ui.menu[:3] == ("menu.system", "menu.language", "menu.time_sync")
+        assert sorted(ui.menu) == sorted(MENU_KEYS)
+        ui._set("MENU", 0)
+        assert "System" in ui.display.lines[1]
+        ui.handle(ENC_PUSH)
+        assert ui.state.screen == "SYSTEM_CONFIRM"
+        ui.handle("9")  # back lands on System's configured slot, not its default one
+        assert ui.state.screen == "MENU" and ui.state.index == 0
+        ui.state.index = 1; ui.handle(ENC_PUSH)
+        assert ui.state.screen == "LANGUAGE"
+        ui.handle("9")
+        assert ui.state.screen == "MENU" and ui.state.index == 1
+    finally: conn.close(); os.unlink(path)
+
+
+def test_menu_order_ignores_unknown_keys_and_keeps_every_item():
+    assert menu_order("") == MENU_KEYS
+    assert menu_order(None) == MENU_KEYS
+    order = menu_order(" menu.about , nope,menu.about")
+    assert order[0] == "menu.about" and sorted(order) == sorted(MENU_KEYS)
 
 
 def test_render_survives_a_display_error_and_reinitialises_it():

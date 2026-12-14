@@ -1138,6 +1138,36 @@ def test_settings_saves_a_valid_form(tmp_path):
         assert repo.get("park_az") == "180"
 
 
+def test_settings_menu_order_moves_items_and_resets(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    page = client.get("/settings").get_data(as_text=True)
+    assert page.index("Time Sync") < page.index("Connection")
+    response = client.post("/settings/menu-order", data={"csrf_token": csrf(client), "key": "menu.alignment", "move": "up"})
+    assert response.status_code == 302
+    with db_session(db_path) as conn:
+        order = SettingsRepo(conn).get("menu_order").split(",")
+    assert order[:2] == ["menu.alignment", "menu.time_sync"]
+    client.post("/settings/menu-order", data={"csrf_token": csrf(client), "key": "menu.alignment", "move": "up"})
+    with db_session(db_path) as conn:
+        assert SettingsRepo(conn).get("menu_order").split(",")[0] == "menu.alignment"
+    client.post("/settings/menu-order", data={"csrf_token": csrf(client), "move": "reset"})
+    with db_session(db_path) as conn:
+        assert SettingsRepo(conn).get("menu_order").split(",")[:2] == ["menu.time_sync", "menu.alignment"]
+
+
+def test_settings_menu_order_rejects_unknown_keys_and_missing_csrf(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    assert client.post("/settings/menu-order", data={"csrf_token": csrf(client), "key": "menu.nope", "move": "up"}).status_code == 400
+    assert client.post("/settings/menu-order", data={"key": "menu.about", "move": "up"}).status_code in (400, 403)
+
+
+def test_settings_page_lists_menu_order_after_a_rejected_save(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    response = client.post("/settings", data={"csrf_token": csrf(client), "latitude": "999"})
+    assert response.status_code == 400
+    assert "Controller menu order" in response.get_data(as_text=True)
+
+
 def test_settings_debug_logging_toggle_saves_and_applies_immediately(tmp_path):
     # Set before create_app() (inside authenticated_client()) so BASE_LOG_LEVEL
     # actually captures WARNING -- the assertion below is that turning the

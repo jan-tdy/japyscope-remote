@@ -30,6 +30,8 @@ from xml.etree.ElementTree import ParseError
 
 from firmware.indi.manager import DEFAULT_DRIVER_BINARY, find_driver_child
 from firmware.ui.i18n import DEFAULT_LANGUAGE, LANGUAGES
+from firmware.ui.i18n import t as translate
+from firmware.ui.menu import MENU_KEYS, MENU_ORDER_SETTING, menu_order, serialize_menu_order
 from firmware.ui.search import SmartSearch
 from firmware.ui.themes import DEFAULT_THEME, THEMES
 from shared import astro
@@ -428,6 +430,11 @@ SETTINGS_NUMBER_RANGES = {
 }
 SETTINGS_FIELDS = (*SETTINGS_NUMBER_RANGES, "timezone", "park_mode")
 TOGGLE_FIELDS = tuple(f"hw_sim_{name}" for name in HARDWARE_COMPONENTS) + ("joystick_enabled", "debug_logging")
+
+
+def _menu_items(repo: SettingsRepo) -> list[tuple[str, str]]:
+    """(key, English label) of the controller's Menu in its configured order."""
+    return [(key, translate(key, "en")) for key in menu_order(repo.get(MENU_ORDER_SETTING, ""))]
 
 
 def _public_settings(repo: SettingsRepo) -> dict[str, str]:
@@ -1121,7 +1128,10 @@ def create_app(
                     for message in errors:
                         flash(message, "error")
                     values = {**repo.all(), **submitted, **toggles}
-                    return render_template("settings.html", settings=values, hardware_components=HARDWARE_COMPONENTS), 400
+                    return render_template(
+                        "settings.html", settings=values, hardware_components=HARDWARE_COMPONENTS,
+                        menu_items=_menu_items(repo),
+                    ), 400
                 for key, value in {**submitted, **toggles}.items():
                     repo.set(key, value)
                 # Applies to this process immediately -- the controller is a
@@ -1131,7 +1141,29 @@ def create_app(
                 flash("Settings saved. Restart the controller for hardware changes to take effect.", "ok")
                 return redirect(url_for("settings"))
             values = repo.all()
-        return render_template("settings.html", settings=values, hardware_components=HARDWARE_COMPONENTS)
+            items = _menu_items(repo)
+        return render_template("settings.html", settings=values, hardware_components=HARDWARE_COMPONENTS, menu_items=items)
+
+    @app.route("/settings/menu-order", methods=["POST"])
+    @auth_required
+    def settings_menu_order():
+        key = request.form.get("key", "")
+        move = request.form.get("move", "")
+        with db_session(app.config["DATABASE"]) as conn:
+            repo = SettingsRepo(conn)
+            order = list(menu_order(repo.get(MENU_ORDER_SETTING, "")))
+            if move == "reset":
+                order = list(MENU_KEYS)
+            elif key in order and move in ("up", "down"):
+                index = order.index(key)
+                other = index - 1 if move == "up" else index + 1
+                if 0 <= other < len(order):
+                    order[index], order[other] = order[other], order[index]
+            else:
+                abort(400)
+            repo.set(MENU_ORDER_SETTING, serialize_menu_order(order))
+        flash("Menu order saved. Restart the controller (System page) to apply it.", "ok")
+        return redirect(url_for("settings") + "#menu-order")
 
     @app.route("/diagnostics")
     @auth_required

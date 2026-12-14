@@ -119,6 +119,28 @@
 
 <p class="muted" style="margin-top: 1rem;">Mount movement and alignment remain controller-only.</p>
 
+<section id="menu-order">
+  <h3>Controller menu order</h3>
+  <p class="muted">Order of the items in the controller's Menu. Each move is saved immediately; restart the controller (System page) to apply it.</p>
+  <ol>
+    {% for key, label in menu_items %}
+    <li>
+      <form method="post" action="{{ url_for('settings_menu_order') }}" style="display: inline-flex; align-items: center; gap: 0.4rem; margin: 0;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="key" value="{{ key }}">
+        <button type="submit" name="move" value="up" aria-label="Move {{ label }} up" {% if loop.first %}disabled{% endif %}>&uarr;</button>
+        <button type="submit" name="move" value="down" aria-label="Move {{ label }} down" {% if loop.last %}disabled{% endif %}>&darr;</button>
+        {{ label }}
+      </form>
+    </li>
+    {% endfor %}
+  </ol>
+  <form method="post" action="{{ url_for('settings_menu_order') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" name="move" value="reset">Reset to default order</button>
+  </form>
+</section>
+
 <script>
 document.getElementById("use-location").addEventListener("click", function () {
   var status = document.getElementById("location-status");
