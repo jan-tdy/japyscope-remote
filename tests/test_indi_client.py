@@ -11,6 +11,29 @@ def make_client(**kwargs):
     return IndiClient(host="localhost", port=7624, device="Skywatcher Alt-Az", **kwargs)
 
 
+def fake_indi(responses, setprops=None):
+    """subprocess.run stand-in for indi_getprop/indi_setprop. `responses` maps a
+    full spec to its value, or to a callable returning it. indi_getprop prints
+    the bare value with -1 and `spec=value` lines otherwise; a missing spec
+    makes it exit 1, like the real tool's timeout."""
+    def run(cmd, **kw):
+        if cmd[0] == "indi_setprop":
+            if setprops is not None:
+                setprops.append(cmd[-1])
+            return subprocess.CompletedProcess(cmd, 0, stdout="")
+        just_value = "-1" in cmd
+        specs = cmd[6:] if just_value else cmd[5:]
+        lines = []
+        for spec in specs:
+            if spec not in responses:
+                raise subprocess.CalledProcessError(1, cmd, stderr=f"No {spec}\n")
+            value = responses[spec]
+            value = value() if callable(value) else value
+            lines.append(value if just_value else f"{spec}={value}")
+        return subprocess.CompletedProcess(cmd, 0, stdout="\n".join(lines) + "\n")
+    return run
+
+
 def test_connect_succeeds_when_indiserver_reachable(monkeypatch):
     class FakeConn:
         def __enter__(self): return self
@@ -27,28 +50,23 @@ def test_connect_raises_connection_error_when_refused(monkeypatch):
         make_client().connect()
 
 
-def test_sync_appends_alignment_point_for_converted_ra_dec(monkeypatch):
-    calls = []
-    responses = {
-        "Skywatcher Alt-Az.TELESCOPE_PARK.PARK": "Off",
-        "Skywatcher Alt-Az.AXIS1_ENCODER_VALUES.OFFSET_FROM_INITIAL": "324000",
-        "Skywatcher Alt-Az.AXIS2_ENCODER_VALUES.OFFSET_FROM_INITIAL": "108000",
-        "Skywatcher Alt-Az.AXIS1_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC": "1",
-        "Skywatcher Alt-Az.AXIS2_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC": "1",
+def _sync_responses(setprops, parked="Off", size_before=1, coord_state="Ok"):
+    def size():
+        return str(size_before + 1) if any("EQUATORIAL_EOD_COORD" in spec for spec in setprops) else str(size_before)
+    return {
+        "Skywatcher Alt-Az.TELESCOPE_PARK.PARK": parked,
+        "Skywatcher Alt-Az.ALIGNMENT_POINTSET_SIZE.ALIGNMENT_POINTSET_SIZE": size,
+        "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD._STATE": coord_state,
     }
 
-    def fake_run(cmd, **kw):
-        if cmd[0] == "indi_setprop":
-            calls.append(cmd)
-            return subprocess.CompletedProcess(cmd, 0, stdout="")
-        if cmd[-1] == "Skywatcher Alt-Az.ALIGNMENT_POINTSET_SIZE.ALIGNMENT_POINTSET_SIZE":
-            value = "1" if sum(c[0] == "indi_setprop" and "ALIGNMENT_POINTSET_COMMIT" in c[-1] for c in calls) == 0 else "2"
-            return subprocess.CompletedProcess(cmd, 0, stdout=value)
-        return subprocess.CompletedProcess(cmd, 0, stdout=responses[cmd[-1]])
 
-    monkeypatch.setattr(
-        client_module.subprocess, "run", fake_run,
-    )
+def test_sync_uses_driver_sync_for_converted_ra_dec(monkeypatch):
+    # The driver's own Sync() appends the encoder direction with the system
+    # Julian date and re-initialises the math plugin. A direct
+    # ALIGNMENT_POINT_MANDATORY_NUMBERS write is rejected (its Julian date
+    # element is capped at 60000) and never re-initialises the model.
+    setprops = []
+    monkeypatch.setattr(client_module.subprocess, "run", fake_indi(_sync_responses(setprops), setprops))
     epoch = 1700000000.0  # fixed clock -- precession depends on the current date
     c = make_client(clock=lambda: epoch)
     c.sync("16h41m41s", "+36°28′")
@@ -56,18 +74,40 @@ def test_sync_appends_alignment_point_for_converted_ra_dec(monkeypatch):
     dec_deg = 36 + 28 / 60
     ra_hours, dec_deg = astro.precess_j2000_to_date(ra_deg, dec_deg, epoch)
     ra_hours /= 15
-    assert calls[0] == [
-        "indi_setprop", "-h", "localhost", "-p", "7624",
-        "Skywatcher Alt-Az.ALIGNMENT_POINT_MANDATORY_NUMBERS."
-        f"ALIGNMENT_POINT_ENTRY_OBSERVATION_JULIAN_DATE={1700000000.0 / 86400.0 + 2440587.5:.8f};"
-        f"ALIGNMENT_POINT_ENTRY_RA={ra_hours:.8f};ALIGNMENT_POINT_ENTRY_DEC={dec_deg:.8f};"
-        "ALIGNMENT_POINT_ENTRY_VECTOR_X=0.000000000000;"
-        "ALIGNMENT_POINT_ENTRY_VECTOR_Y=-0.866025403784;"
-        "ALIGNMENT_POINT_ENTRY_VECTOR_Z=0.500000000000",
+    assert setprops == [
+        "Skywatcher Alt-Az.ON_COORD_SET.SYNC=On",
+        f"Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.RA={ra_hours:.8f};DEC={dec_deg:.8f}",
     ]
-    assert calls[1][-1] == "Skywatcher Alt-Az.ALIGNMENT_POINTSET_ACTION.APPEND=On"
-    assert calls[2][-1] == "Skywatcher Alt-Az.ALIGNMENT_POINTSET_COMMIT.ALIGNMENT_POINTSET_COMMIT=On"
+    assert not any("ALIGNMENT_POINT" in spec for spec in setprops)
     assert c._aligned is True
+
+
+def test_sync_refuses_while_parked(monkeypatch):
+    # Parked, the driver's Sync() re-zeroes the encoders and clears the
+    # alignment database instead of adding a point.
+    setprops = []
+    monkeypatch.setattr(
+        client_module.subprocess, "run", fake_indi(_sync_responses(setprops, parked="On"), setprops),
+    )
+    c = make_client(clock=lambda: 1700000000.0)
+    with pytest.raises(ConnectionError):
+        c.sync("12", "+10")
+    assert setprops == []
+    assert c._aligned is False
+
+
+def test_sync_rejected_by_driver_raises(monkeypatch):
+    # A point too close to an existing one: Sync() returns false, the
+    # coordinates go to Alert and the pointset size stays.
+    setprops = []
+    responses = _sync_responses(setprops, coord_state="Alert")
+    responses["Skywatcher Alt-Az.ALIGNMENT_POINTSET_SIZE.ALIGNMENT_POINTSET_SIZE"] = "1"
+    monkeypatch.setattr(client_module.subprocess, "run", fake_indi(responses, setprops))
+    monkeypatch.setattr(client_module.time, "sleep", lambda s: None)
+    c = make_client(clock=lambda: 1700000000.0)
+    with pytest.raises(ConnectionError, match="rejected"):
+        c.sync("12", "+10")
+    assert c._aligned is False
 
 
 def test_goto_sets_track_mode_then_sends_converted_ra_dec(monkeypatch):
@@ -174,16 +214,11 @@ def test_get_status_reads_properties_and_computes_alt_az(monkeypatch):
         "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.RA": "16.694667",
         "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.DEC": "36.466667",
         "Skywatcher Alt-Az.CONNECTION.CONNECT": "On",
-        "Skywatcher Alt-Az.TELESCOPE_TRACK_STATE.TRACK_ON": "On",
         "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD._STATE": "Ok",
         "Skywatcher Alt-Az.TELESCOPE_PARK.PARK": "Off",
+        "Skywatcher Alt-Az.TELESCOPE_PARK._STATE": "Idle",
     }
-
-    def fake_run(cmd, **kw):
-        spec = cmd[-1]
-        return subprocess.CompletedProcess(cmd, 0, stdout=responses[spec] + "\n")
-
-    monkeypatch.setattr(client_module.subprocess, "run", fake_run)
+    monkeypatch.setattr(client_module.subprocess, "run", fake_indi(responses))
 
     class Settings:
         def get(self, key, default=None):
@@ -213,89 +248,28 @@ def test_get_status_without_settings_reports_zero_alt_az(monkeypatch):
         "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.RA": "12.0",
         "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.DEC": "0.0",
         "Skywatcher Alt-Az.CONNECTION.CONNECT": "Off",
-        "Skywatcher Alt-Az.TELESCOPE_TRACK_STATE.TRACK_ON": "Off",
+        "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD._STATE": "Idle",
         "Skywatcher Alt-Az.TELESCOPE_PARK.PARK": "On",
         "Skywatcher Alt-Az.TELESCOPE_PARK._STATE": "Ok",
     }
-
-    def fake_run(cmd, **kw):
-        return subprocess.CompletedProcess(cmd, 0, stdout=responses[cmd[-1]] + "\n")
-
-    monkeypatch.setattr(client_module.subprocess, "run", fake_run)
+    monkeypatch.setattr(client_module.subprocess, "run", fake_indi(responses))
     status = make_client().get_status()
     assert status is not None
     assert status.alt == 0.0 and status.az == 0.0
     assert status.parked is True
 
 
-def test_sync_alt_az_appends_eod_point_without_double_precessing(monkeypatch):
-    calls = []
-    responses = {
-        "Skywatcher Alt-Az.TELESCOPE_PARK.PARK": "Off",
-        "Skywatcher Alt-Az.AXIS1_ENCODER_VALUES.OFFSET_FROM_INITIAL": "0",
-        "Skywatcher Alt-Az.AXIS2_ENCODER_VALUES.OFFSET_FROM_INITIAL": "0",
-        "Skywatcher Alt-Az.AXIS1_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC": "1",
-        "Skywatcher Alt-Az.AXIS2_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC": "1",
-    }
-
-    def fake_run(cmd, **kw):
-        if cmd[0] == "indi_setprop":
-            calls.append(cmd)
-            return subprocess.CompletedProcess(cmd, 0, stdout="")
-        if cmd[-1] == "Skywatcher Alt-Az.ALIGNMENT_POINTSET_SIZE.ALIGNMENT_POINTSET_SIZE":
-            value = "1" if sum(c[0] == "indi_setprop" and "ALIGNMENT_POINTSET_COMMIT" in c[-1] for c in calls) == 0 else "2"
-            return subprocess.CompletedProcess(cmd, 0, stdout=value)
-        return subprocess.CompletedProcess(cmd, 0, stdout=responses[cmd[-1]])
-
-    monkeypatch.setattr(
-        client_module.subprocess, "run", fake_run,
-    )
+def test_sync_alt_az_sends_eod_point_without_double_precessing(monkeypatch):
+    setprops = []
+    monkeypatch.setattr(client_module.subprocess, "run", fake_indi(_sync_responses(setprops), setprops))
     epoch = 1700000000.0
     c = make_client(clock=lambda: epoch)
     c.sync_alt_az(45.0, 180.0, 48.0, 17.0)
     ra_deg, dec_deg = astro.ra_dec_from_alt_az(45.0, 180.0, 48.0, 17.0, epoch)
-    assert calls[0][-1].startswith(
-        "Skywatcher Alt-Az.ALIGNMENT_POINT_MANDATORY_NUMBERS."
-        f"ALIGNMENT_POINT_ENTRY_OBSERVATION_JULIAN_DATE={epoch / 86400.0 + 2440587.5:.8f};"
-        f"ALIGNMENT_POINT_ENTRY_RA={ra_deg / 15.0:.8f};ALIGNMENT_POINT_ENTRY_DEC={dec_deg:.8f};"
-    )
-    assert calls[1][-1] == "Skywatcher Alt-Az.ALIGNMENT_POINTSET_ACTION.APPEND=On"
-    assert calls[2][-1] == "Skywatcher Alt-Az.ALIGNMENT_POINTSET_COMMIT.ALIGNMENT_POINTSET_COMMIT=On"
-
-
-def test_sync_while_parked_still_appends_and_confirms(monkeypatch):
-    # Regression: a sync while the driver reported parked took a separate,
-    # unverified path -- EQUATORIAL_EOD_COORD was written and the call
-    # returned success without any read-back, so a sync the driver silently
-    # dropped still counted as done and the position stayed untrusted.
-    # Parked or not, appending a point is confirmed by the pointset size
-    # read-back, and no plain coordinate overwrite is sent at all.
-    calls = []
-    responses = {
-        "Skywatcher Alt-Az.TELESCOPE_PARK.PARK": "On",
-        "Skywatcher Alt-Az.AXIS1_ENCODER_VALUES.OFFSET_FROM_INITIAL": "324000",
-        "Skywatcher Alt-Az.AXIS2_ENCODER_VALUES.OFFSET_FROM_INITIAL": "108000",
-        "Skywatcher Alt-Az.AXIS1_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC": "1",
-        "Skywatcher Alt-Az.AXIS2_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC": "1",
-    }
-
-    def fake_run(cmd, **kw):
-        if cmd[0] == "indi_setprop":
-            calls.append(cmd[-1])
-            return subprocess.CompletedProcess(cmd, 0, stdout="")
-        if cmd[-1] == "Skywatcher Alt-Az.ALIGNMENT_POINTSET_SIZE.ALIGNMENT_POINTSET_SIZE":
-            committed = any("ALIGNMENT_POINTSET_COMMIT" in spec for spec in calls)
-            return subprocess.CompletedProcess(cmd, 0, stdout="1" if committed else "0")
-        return subprocess.CompletedProcess(cmd, 0, stdout=responses[cmd[-1]])
-
-    monkeypatch.setattr(client_module.subprocess, "run", fake_run)
-    c = make_client(clock=lambda: 1700000000.0)
-    c.sync("12", "+10")
-    assert [spec.split(".")[1] for spec in calls] == [
-        "ALIGNMENT_POINT_MANDATORY_NUMBERS", "ALIGNMENT_POINTSET_ACTION", "ALIGNMENT_POINTSET_COMMIT",
+    assert setprops == [
+        "Skywatcher Alt-Az.ON_COORD_SET.SYNC=On",
+        f"Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.RA={ra_deg / 15.0:.8f};DEC={dec_deg:.8f}",
     ]
-    assert not any("EQUATORIAL_EOD_COORD" in spec or "ON_COORD_SET" in spec for spec in calls)
-    assert c._aligned is True
 
 
 def test_set_park_position_converts_degrees_to_encoder_counts(monkeypatch):
@@ -316,18 +290,19 @@ def test_set_park_position_converts_degrees_to_encoder_counts(monkeypatch):
         "Skywatcher Alt-Az.AXIS2_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC": "1.52777777777778",
     }
 
-    def fake_run(cmd, **kw):
-        if cmd[0] == "indi_setprop":
-            calls.append(cmd[-1])
-            return subprocess.CompletedProcess(cmd, 0, stdout="")
-        return subprocess.CompletedProcess(cmd, 0, stdout=responses[cmd[-1]])
-
-    monkeypatch.setattr(client_module.subprocess, "run", fake_run)
+    monkeypatch.setattr(client_module.subprocess, "run", fake_indi(responses, calls))
     make_client().set_park_position(90.0, 0.0)  # zenith
+    # One update: Telescope::ISNewNumber ignores a park position missing either axis.
     assert calls == [
-        "Skywatcher Alt-Az.TELESCOPE_PARK_POSITION.PARK_AZ=8388608",
-        "Skywatcher Alt-Az.TELESCOPE_PARK_POSITION.PARK_ALT=8883608",
+        "Skywatcher Alt-Az.TELESCOPE_PARK_POSITION.PARK_AZ=8388608;PARK_ALT=8883608",
     ]
+
+
+def test_set_park_current_stores_current_encoders(monkeypatch):
+    calls = []
+    monkeypatch.setattr(client_module.subprocess, "run", fake_indi({}, calls))
+    make_client().set_park_current()
+    assert calls == ["Skywatcher Alt-Az.TELESCOPE_PARK_OPTION.PARK_CURRENT=On"]
 
 
 def test_set_park_position_unreadable_calibration_raises_connection_error(monkeypatch):
@@ -416,16 +391,12 @@ def _status_with(monkeypatch, **props):
         "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.RA": "12.0",
         "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.DEC": "0.0",
         "Skywatcher Alt-Az.CONNECTION.CONNECT": "On",
-        "Skywatcher Alt-Az.TELESCOPE_TRACK_STATE.TRACK_ON": "Off",
         "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD._STATE": "Ok",
         "Skywatcher Alt-Az.TELESCOPE_PARK.PARK": "Off",
         "Skywatcher Alt-Az.TELESCOPE_PARK._STATE": "Ok",
     }
     responses.update({f"Skywatcher Alt-Az.{key.replace('__', '.')}": value for key, value in props.items()})
-    monkeypatch.setattr(
-        client_module.subprocess, "run",
-        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=responses[cmd[-1]] + "\n"),
-    )
+    monkeypatch.setattr(client_module.subprocess, "run", fake_indi(responses))
     return make_client().get_status()
 
 
@@ -440,14 +411,32 @@ def test_get_status_parked_once_park_state_is_ok(monkeypatch):
 
 
 def test_get_status_not_tracking_while_goto_is_busy(monkeypatch):
-    status = _status_with(
-        monkeypatch, TELESCOPE_TRACK_STATE__TRACK_ON="On", EQUATORIAL_EOD_COORD___STATE="Busy",
-    )
+    status = _status_with(monkeypatch, EQUATORIAL_EOD_COORD___STATE="Busy")
+    assert status.tracking is False
+
+
+def test_get_status_not_tracking_when_idle(monkeypatch):
+    status = _status_with(monkeypatch, EQUATORIAL_EOD_COORD___STATE="Idle")
     assert status.tracking is False
 
 
 def test_get_status_tracking_once_coordinates_are_ok(monkeypatch):
-    status = _status_with(
-        monkeypatch, TELESCOPE_TRACK_STATE__TRACK_ON="On", EQUATORIAL_EOD_COORD___STATE="Ok",
-    )
+    status = _status_with(monkeypatch, EQUATORIAL_EOD_COORD___STATE="Ok")
     assert status.tracking is True
+
+
+def test_get_status_reads_everything_in_one_getprop_without_track_state(monkeypatch):
+    # INDI 1.8.8 (Bullseye) has no TELESCOPE_TRACK_STATE; asking for it failed every poll.
+    calls = []
+    responses = {
+        "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.RA": "12.0",
+        "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.DEC": "0.0",
+        "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD._STATE": "Ok",
+        "Skywatcher Alt-Az.CONNECTION.CONNECT": "On",
+        "Skywatcher Alt-Az.TELESCOPE_PARK.PARK": "Off",
+        "Skywatcher Alt-Az.TELESCOPE_PARK._STATE": "Idle",
+    }
+    run = fake_indi(responses)
+    monkeypatch.setattr(client_module.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or run(cmd, **kw))
+    assert make_client().get_status() is not None
+    assert len(calls) == 1

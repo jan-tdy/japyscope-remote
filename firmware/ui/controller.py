@@ -357,6 +357,8 @@ class ControllerUI:
         # docstring for why this needs its own cooldown).
         self._mount_reconnect_due_at = 0.0
         self._status_read_failures = 0
+        # Site last accepted by the driver -- see _poll_site_change().
+        self._sent_site: Optional[tuple[float, float, float]] = None
         # Settings -> Debug logging raises this to DEBUG and restores it to
         # whatever level the process actually started at (JAPYSCOPE_LOG_LEVEL,
         # not necessarily INFO) when turned back off -- see _poll_debug_logging().
@@ -437,6 +439,7 @@ class ControllerUI:
             s.last_diagnostics_at = self.clock()
         if now - s.last_debug_logging_at >= DEBUG_LOGGING_POLL_SECONDS:
             self._poll_debug_logging()
+            self._poll_site_change()
             s.last_debug_logging_at = self.clock()
         if s.transition_at and now >= s.transition_at and s.screen not in ("PARKING", "SLEW"):
             s.transition_at = 0
@@ -1349,7 +1352,9 @@ class ControllerUI:
         try:
             self.indi.unpark()
             self.indi.sync_alt_az(alt, az, latitude, longitude)
-            self.indi.set_park_position(alt, az)
+            # The owner says the mount is physically at park: keep its current
+            # encoders as park, so this park() can never slew it elsewhere.
+            self.indi.set_park_current()
             self.indi.park()
         except (NotImplementedError, ConnectionError) as exc:
             logger.error("INDI-002 boot park-position sync failed: %s", exc)
@@ -1452,8 +1457,14 @@ class ControllerUI:
         if star is not None:
             try:
                 self.indi.sync(star.ra, star.dec)
-            except (NotImplementedError, ConnectionError) as exc:
+            except NotImplementedError as exc:
                 logger.error("INDI-002 alignment sync failed: %s", exc)
+            except ConnectionError as exc:
+                logger.error("INDI-002 alignment sync failed: %s", exc)
+                # Not counted: the driver learned nothing from this star.
+                s.return_screen = "ALIGN_JOG"
+                self._devtools_message(["Sync not accepted", "recenter and retry", "or pick another star"])
+                return
         s.align_points += 1
         self._set("ALIGN_STAR_PICK" if s.align_points < 2 else "ALIGN_MORE")
 
@@ -2404,20 +2415,52 @@ class ControllerUI:
         """
         Best-effort, same as _reconnect_mount_interface(): logs and
         continues on failure rather than blocking boot on it."""
-        location = self._valid_location()
-        if location is None:
-            # The site location itself stays out of the journal (it is personal data).
-            logger.error("INDI-002 not sending location: stored latitude/longitude are invalid")
-        else:
-            try:
-                self.indi.set_location(*location)
-            except (NotImplementedError, ConnectionError) as exc:
-                logger.error("INDI-002 setting location failed: %s", exc)
+        self._sent_site = None
+        self._send_site_to_driver()
         # Time doesn't depend on the site; the driver needs it either way.
         try:
             self.indi.set_time()
         except (NotImplementedError, ConnectionError) as exc:
             logger.error("INDI-002 setting time failed: %s", exc)
+
+    def _driver_site(self) -> Optional[tuple[float, float, float]]:
+        """(latitude, longitude, elevation) to send to the driver, or None.
+
+        The untouched 0/0 default counts as unset: the driver's alignment
+        database keeps the first site it is given for the driver's lifetime,
+        so sending the default would pin it there."""
+        location = self._valid_location()
+        if location is None or location == (0.0, 0.0):
+            return None
+        try:
+            elevation = float(self.settings.get("elevation_m", "0"))
+        except (TypeError, ValueError):
+            elevation = 0.0
+        if not math.isfinite(elevation):
+            elevation = 0.0
+        return location[0], location[1], elevation
+
+    def _send_site_to_driver(self) -> None:
+        site = self._driver_site()
+        if site is None:
+            # The site location itself stays out of the journal (it is personal data).
+            logger.error("INDI-002 not sending location: stored latitude/longitude are unset or invalid")
+            return
+        try:
+            self.indi.set_location(*site)
+        except (NotImplementedError, ConnectionError) as exc:
+            logger.error("INDI-002 setting location failed: %s", exc)
+            return
+        self._sent_site = site
+
+    def _poll_site_change(self) -> None:
+        """Settings saved in the Web UI reach the driver without a restart."""
+        if self.indi_manager is None:
+            return
+        site = self._driver_site()
+        if site is not None and site != self._sent_site:
+            logger.info("Site location changed in Settings -- sending it to the mount driver")
+            self._send_site_to_driver()
 
     def _valid_location(self) -> Optional[tuple[float, float]]:
         """Stored (latitude, longitude), or None unless both are finite and in range."""
