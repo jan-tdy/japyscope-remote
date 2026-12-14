@@ -6,7 +6,7 @@ on:
       - '**.py'
       - 'webui/templates/**'
       - 'webui/static/**'
-      - 'requirements*.txt'
+      - 'requirements*'
       - '.github/workflows/python-tests.yml'
   push:
     branches: [main]
