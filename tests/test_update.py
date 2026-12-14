@@ -61,7 +61,11 @@ def test_safe_extract_venv_accepts_symlinked_interpreter(tmp_path):
         add_file(bundle, "japyscope-venv-trixie-armhf-v1/bin/python3.13", b"#!elf\n")
         link = tarfile.TarInfo("japyscope-venv-trixie-armhf-v1/bin/python")
         link.type = tarfile.SYMTYPE
-        link.linkname = "/usr/bin/python3.13"  # absolute, as `python3 -m venv` creates by default
+        # Absolute, as `python3 -m venv` creates by default; a target that
+        # exists here, since the host may have no /usr/bin/python3.13.
+        interpreter = tmp_path / "python3.13"
+        interpreter.write_bytes(b"#!elf\n")
+        link.linkname = str(interpreter)
         bundle.addfile(link)
     root = _safe_extract_venv(archive, tmp_path / "out")
     assert (root / "bin" / "python").is_symlink()
@@ -157,6 +161,12 @@ def test_try_install_precompiled_venv_falls_back_when_no_matching_asset(tmp_path
     monkeypatch.setattr(update_module, "_dpkg_architecture", lambda: "armhf")
 
     assert Updater._try_install_precompiled_venv(release, "v1", target) is False
+
+
+@pytest.fixture(autouse=True)
+def isolated_apt_lock(monkeypatch, tmp_path):
+    """Keep tests off the host's real dpkg lock, which only root can open."""
+    monkeypatch.setattr(update_module, "_APT_LOCK", tmp_path / "lock-frontend")
 
 
 def test_apt_upgrade_never_touches_dist_upgrade(monkeypatch):
