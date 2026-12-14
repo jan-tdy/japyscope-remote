@@ -72,8 +72,10 @@ import com.japysoft.japyscope.data.api.ApiResult
 import com.japysoft.japyscope.data.api.AppSettings
 import com.japysoft.japyscope.data.api.ControlsState
 import com.japysoft.japyscope.data.api.JapyRepository
+import com.japysoft.japyscope.data.api.SettingsNumberField
 import com.japysoft.japyscope.data.api.SystemState
 import com.japysoft.japyscope.data.requestCurrentLocation
+import com.japysoft.japyscope.ui.NumberSettingField
 import com.japysoft.japyscope.ui.update.UpdateController
 import com.japysoft.japyscope.ui.update.UpdateStep
 import kotlinx.coroutines.launch
@@ -233,7 +235,11 @@ private fun LocationScreen(modifier: Modifier, repository: JapyRepository, onBac
                         saving = false
                     }
                 },
-                enabled = !saving,
+                enabled = !saving && listOf(
+                    SettingsNumberField.LATITUDE to draft.latitude,
+                    SettingsNumberField.LONGITUDE to draft.longitude,
+                    SettingsNumberField.ELEVATION_M to draft.elevationM,
+                ).all { (field, value) -> field.error(value) == null },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(if (saving) "Saving…" else "Save location") }
         }
@@ -270,19 +276,22 @@ private fun LocationFields(draft: AppSettings, onDraftChange: (AppSettings) -> U
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
-            OutlinedTextField(
+            NumberSettingField(
+                field = SettingsNumberField.LATITUDE,
                 value = draft.latitude, onValueChange = { onDraftChange(draft.copy(latitude = it)) },
-                label = { Text("Latitude") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                label = "Latitude", modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
+            NumberSettingField(
+                field = SettingsNumberField.LONGITUDE,
                 value = draft.longitude, onValueChange = { onDraftChange(draft.copy(longitude = it)) },
-                label = { Text("Longitude") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                label = "Longitude", modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
+            NumberSettingField(
+                field = SettingsNumberField.ELEVATION_M,
                 value = draft.elevationM, onValueChange = { onDraftChange(draft.copy(elevationM = it)) },
-                label = { Text("Elevation (m)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                label = "Elevation (m)", modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(

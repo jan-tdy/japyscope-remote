@@ -17,7 +17,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -38,9 +37,17 @@ import androidx.compose.ui.unit.dp
 import com.japysoft.japyscope.data.api.ApiResult
 import com.japysoft.japyscope.data.api.AppSettings
 import com.japysoft.japyscope.data.api.JapyRepository
+import com.japysoft.japyscope.data.api.SettingsNumberField
+import com.japysoft.japyscope.ui.NumberSettingField
 import kotlinx.coroutines.launch
 
 private val PARK_MODES = listOf("zenith", "home", "custom")
+
+private val SETTINGS_TAB_FIELDS = listOf<Pair<SettingsNumberField, (AppSettings) -> String>>(
+    SettingsNumberField.PARK_ALT to { it.parkAlt },
+    SettingsNumberField.PARK_AZ to { it.parkAz },
+    SettingsNumberField.MIN_DURATION_SECONDS to { it.minDurationSeconds },
+)
 
 /** Settings tab: values saved together with one Save button (park
  * configuration, the Visual Astro integration threshold, joystick/hardware
@@ -73,6 +80,7 @@ fun SettingsScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
         }
 
         var draft by remember(currentSettings) { mutableStateOf(currentSettings) }
+        val draftValid = SETTINGS_TAB_FIELDS.all { (field, value) -> field.error(value(draft)) == null }
 
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp)) {
             item { SectionTitle("Park configuration") }
@@ -91,11 +99,11 @@ fun SettingsScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
+                        NumberSettingField(
+                            field = SettingsNumberField.MIN_DURATION_SECONDS,
                             value = draft.minDurationSeconds,
                             onValueChange = { draft = draft.copy(minDurationSeconds = it) },
-                            label = { Text("Minimum tracked duration (s)") },
-                            singleLine = true,
+                            label = "Minimum tracked duration (s)",
                         )
                     }
                 }
@@ -159,7 +167,7 @@ fun SettingsScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
                             saving = false
                         }
                     },
-                    enabled = !saving,
+                    enabled = !saving && draftValid,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(if (saving) "Saving…" else "Save settings") }
             }
@@ -183,14 +191,16 @@ private fun ParkSection(draft: AppSettings, onDraftChange: (AppSettings) -> Unit
                 }
             }
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
+            NumberSettingField(
+                field = SettingsNumberField.PARK_ALT,
                 value = draft.parkAlt, onValueChange = { onDraftChange(draft.copy(parkAlt = it)) },
-                label = { Text("Custom park altitude (0-90)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                label = "Custom park altitude (0-90)", modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
+            NumberSettingField(
+                field = SettingsNumberField.PARK_AZ,
                 value = draft.parkAz, onValueChange = { onDraftChange(draft.copy(parkAz = it)) },
-                label = { Text("Custom park azimuth (0-360)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                label = "Custom park azimuth (0-360)", modifier = Modifier.fillMaxWidth(),
             )
         }
     }
