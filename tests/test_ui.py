@@ -49,6 +49,7 @@ class Indi:
         self.synced_alt_az = (alt_deg, az_deg, latitude_deg, longitude_deg)
     def goto(self, ra, dec): self.goto_target = (ra, dec); self.tracking = True
     def set_park_position(self, alt_deg, az_deg): self.park_position = (alt_deg, az_deg)
+    def set_park_current(self): self.park_position = "current"
     def set_location(self, latitude_deg, longitude_deg, elevation_m=0.0):
         self.location = (latitude_deg, longitude_deg, elevation_m)
     def set_time(self): self.time_set = True
@@ -120,18 +121,21 @@ def test_boot_parked_unparks_before_syncing_then_reparks_at_synced_position():
         SettingsRepo(conn).set("longitude", "17.0")
         SettingsRepo(conn).set("park_mode", "home")
         calls = []
-        real_unpark, real_sync, real_set_pos, real_park = (
-            ui.indi.unpark, ui.indi.sync_alt_az, ui.indi.set_park_position, ui.indi.park,
+        real_unpark, real_sync, real_set_current, real_park = (
+            ui.indi.unpark, ui.indi.sync_alt_az, ui.indi.set_park_current, ui.indi.park,
         )
         ui.indi.unpark = lambda: (calls.append("unpark"), real_unpark())
         ui.indi.sync_alt_az = lambda *a: (calls.append("sync"), real_sync(*a))
-        ui.indi.set_park_position = lambda *a: (calls.append("set_park_position"), real_set_pos(*a))
+        ui.indi.set_park_current = lambda: (calls.append("set_park_current"), real_set_current())
         ui.indi.park = lambda: (calls.append("park"), real_park())
         ui.start()
         ui.handle(ENC_PUSH)  # "Yes -- parked"
-        assert calls == ["unpark", "sync", "set_park_position", "park"]
+        # The mount is physically at park: its current encoders become the park
+        # position, so the re-park cannot slew it to a position computed from
+        # an encoder zero that may not match (e.g. no saved park data).
+        assert calls == ["unpark", "sync", "set_park_current", "park"]
         assert ui.indi.synced_alt_az == (0.0, 0.0, 48.0, 17.0)
-        assert ui.indi.park_position == (0.0, 0.0)
+        assert ui.indi.park_position == "current"
         assert ui.indi.parked is True
         assert ui.state.screen == "PARKED"
     finally: conn.close(); os.unlink(path)
@@ -2475,12 +2479,43 @@ def test_invalid_stored_custom_park_position_falls_back_to_default():
 def test_boot_location_sync_failure_is_logged_not_raised(caplog):
     ui, conn, path = make_ui()
     try:
+        SettingsRepo(conn).set("latitude", "37.9")
+        SettingsRepo(conn).set("longitude", "-4.8")
         def fail(*_a, **_kw): raise ConnectionError("driver unreachable")
         ui.indi.set_location = fail
         ui.indi_manager = object()
         ui._sync_indi_location_and_time()  # must not raise
         assert any("INDI-002 setting location failed" in r.message for r in caplog.records)
         assert ui.indi.time_set is True, "a failed location write must not skip the time"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_default_zero_location_is_not_sent_to_driver():
+    # The driver's alignment database keeps the first site it gets for its
+    # lifetime, so the untouched 0/0 default must not be what it gets.
+    ui, conn, path = make_ui()
+    try:
+        ui._sync_indi_location_and_time()
+        assert ui.indi.location is None
+        assert ui.indi.time_set is True
+    finally: conn.close(); os.unlink(path)
+
+
+def test_location_includes_elevation_and_follows_settings_changes():
+    ui, conn, path = make_ui()
+    try:
+        ui.indi_manager = object()
+        SettingsRepo(conn).set("latitude", "37.9")
+        SettingsRepo(conn).set("longitude", "-4.8")
+        SettingsRepo(conn).set("elevation_m", "650")
+        ui._sync_indi_location_and_time()
+        assert ui.indi.location == (37.9, -4.8, 650.0)
+        ui.indi.location = None
+        ui._poll_site_change()
+        assert ui.indi.location is None, "unchanged site must not be resent"
+        SettingsRepo(conn).set("latitude", "38.0")
+        ui._poll_site_change()
+        assert ui.indi.location == (38.0, -4.8, 650.0)
     finally: conn.close(); os.unlink(path)
 
 
@@ -2888,6 +2923,20 @@ def test_align_jog_sync_failure_does_not_block_the_menu_flow():
         ui.state.align_star = controller_module.STARS[0]; ui.state.align_points = 0
         ui.handle(ENC_PUSH)
         assert ui.state.screen == "ALIGN_STAR_PICK" and ui.state.align_points == 1
+    finally: conn.close(); os.unlink(path)
+
+
+def test_align_jog_sync_rejected_by_driver_is_not_counted():
+    ui, conn, path = make_ui()
+    try:
+        def fail(*_args): raise ConnectionError("driver rejected the sync point")
+        ui.indi.sync = fail
+        ui.state.screen = "ALIGN_JOG"
+        ui.state.align_star = controller_module.STARS[0]; ui.state.align_points = 0
+        ui.handle(ENC_PUSH)
+        assert ui.state.screen == "DEV_MESSAGE" and ui.state.align_points == 0
+        ui.handle(ENC_PUSH)  # dismiss -> back to centering the same star
+        assert ui.state.screen == "ALIGN_JOG"
     finally: conn.close(); os.unlink(path)
 
 

@@ -20,7 +20,9 @@ not guessed from naming convention:
 
 - Device name: ``"Skywatcher Alt-Az"`` (``getDefaultName()``).
 - ``EQUATORIAL_EOD_COORD`` (number): ``RA`` (decimal hours, 0-24),
-  ``DEC`` (decimal degrees, -90..90).
+  ``DEC`` (decimal degrees, -90..90). Its property state is ``Ok`` only
+  while ``TrackState`` is ``SCOPE_TRACKING`` (``Telescope::NewRaDec``);
+  1.8.8 (Bullseye) has no ``TELESCOPE_TRACK_STATE`` property at all.
 - ``ON_COORD_SET`` (switch): ``SYNC`` to sync, ``TRACK`` to goto-and-
   then-track -- select this *before* sending new
   ``EQUATORIAL_EOD_COORD`` values; the driver reads which one is on
@@ -31,12 +33,12 @@ not guessed from naming convention:
   ``SLEW`` slews and then goes idle, which would silently leave the
   mount not tracking despite this project's UI calling that screen
   "TRACK".
-- Sync points use ``ALIGNMENT_POINT_MANDATORY_NUMBERS``,
-  ``ALIGNMENT_POINTSET_ACTION`` and ``ALIGNMENT_POINTSET_COMMIT`` because
-  this driver forces its Alignment Subsystem active. The encoder direction
-  vector follows ``TelescopeDirectionVectorFromAltitudeAzimuth``; the
-  pointset size is read back after commit to confirm driver acceptance,
-  whatever ``TELESCOPE_PARK`` says.
+- Sync goes through the driver's own ``Sync()`` (``ON_COORD_SET.SYNC``
+  then ``EQUATORIAL_EOD_COORD``): unparked, it appends the current encoder
+  direction to the Alignment Subsystem database and re-initialises the math
+  plugin. Writing ``ALIGNMENT_POINT_MANDATORY_NUMBERS`` directly cannot work:
+  its Julian date element is capped at 60000, so the whole vector is
+  rejected, and a property commit never calls ``Initialise()``.
 - ``EQUATORIAL_EOD_COORD`` is epoch-of-date ("EOD"/JNow), not J2000 --
   this project's catalogs and alignment stars are J2000, so
   ``_ra_dec_to_indi()`` precesses them first (``shared/astro.py``'s
@@ -44,6 +46,10 @@ not guessed from naming convention:
   fraction of a degree and grows every year.
 - ``TELESCOPE_ABORT_MOTION`` (switch): ``ABORT``.
 - ``TELESCOPE_PARK`` (switch): ``PARK``/``UNPARK``.
+- ``TELESCOPE_PARK_POSITION`` (number): ``PARK_AZ``/``PARK_ALT`` must be
+  sent together; ``Telescope::ISNewNumber`` ignores an update missing
+  either axis. ``TELESCOPE_PARK_OPTION.PARK_CURRENT`` stores the current
+  encoders as the park position.
 - ``TELESCOPE_MOTION_NS``/``TELESCOPE_MOTION_WE`` (switches):
   ``MOTION_NORTH``/``MOTION_SOUTH``, ``MOTION_WEST``/``MOTION_EAST``.
 - ``TELESCOPE_SLEW_RATE`` (switch): numbered preset elements
@@ -56,7 +62,6 @@ not guessed from naming convention:
 from __future__ import annotations
 
 import logging
-import math
 import socket
 import subprocess
 import time
@@ -243,24 +248,47 @@ class IndiClient:
             raise ConnectionError(f"indi_getprop {self.device}.{spec} failed: {exc}") from exc
         return result.stdout.strip()
 
+    def _getprops(self, *specs: str) -> dict[str, str]:
+        """Reads several elements with one ``indi_getprop`` run: every run
+        re-downloads the device's whole property set, so one call per element
+        made a status poll slow enough to time out under Pi Zero load."""
+        qualified = [f"{self.device}.{spec}" for spec in specs]
+        try:
+            result = subprocess.run(
+                ["indi_getprop", "-h", self.host, "-p", str(self.port), *qualified],
+                capture_output=True, text=True, check=True, timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ConnectionError(f"indi_getprop {', '.join(specs)} failed: {exc}") from exc
+        values: dict[str, str] = {}
+        for line in result.stdout.splitlines():
+            for spec, full in zip(specs, qualified):
+                if line.startswith(full + "="):
+                    values[spec] = line[len(full) + 1:].strip()
+        missing = [spec for spec in specs if spec not in values]
+        if missing:
+            raise ConnectionError(f"indi_getprop returned no value for {', '.join(missing)}")
+        return values
+
     def get_status(self) -> Optional[MountStatus]:
         """Read the mount's current status. Returns None if not connected
         yet (e.g. indiserver just started and the driver hasn't reported in),
         or if any property read fails."""
         try:
-            ra_hours = float(self._getprop("EQUATORIAL_EOD_COORD.RA"))
-            dec_deg = float(self._getprop("EQUATORIAL_EOD_COORD.DEC"))
-            connected = self._getprop("CONNECTION.CONNECT") == "On"
-            tracking = self._getprop("TELESCOPE_TRACK_STATE.TRACK_ON") == "On"
-            # The driver sets TRACK_ON/PARK=On as a slew starts; the property state is Busy until it ends.
-            if tracking:
-                tracking = self._getprop("EQUATORIAL_EOD_COORD._STATE") == "Ok"
-            parked = self._getprop("TELESCOPE_PARK.PARK") == "On"
-            if parked:
-                parked = self._getprop("TELESCOPE_PARK._STATE") != "Busy"
+            values = self._getprops(
+                "EQUATORIAL_EOD_COORD.RA", "EQUATORIAL_EOD_COORD.DEC", "EQUATORIAL_EOD_COORD._STATE",
+                "CONNECTION.CONNECT", "TELESCOPE_PARK.PARK", "TELESCOPE_PARK._STATE",
+            )
+            ra_hours = float(values["EQUATORIAL_EOD_COORD.RA"])
+            dec_deg = float(values["EQUATORIAL_EOD_COORD.DEC"])
         except (ConnectionError, ValueError) as exc:
             logger.debug("INDI status read failed: %s", exc)
             return None
+        connected = values["CONNECTION.CONNECT"] == "On"
+        # Ok only while the driver is tracking: Busy during a slew or park, Idle when stopped.
+        tracking = values["EQUATORIAL_EOD_COORD._STATE"] == "Ok"
+        # PARK=On is set as the park slew starts; the property stays Busy until it ends.
+        parked = values["TELESCOPE_PARK.PARK"] == "On" and values["TELESCOPE_PARK._STATE"] != "Busy"
 
         alt = az = 0.0
         if self.settings is not None:
@@ -323,67 +351,40 @@ class IndiClient:
         self._aligned = True
 
     def _sync_eod(self, ra_hours: float, dec_deg: float) -> None:
-        """Record the current encoder direction against an EOD sky point.
+        """Driver Sync: record the current encoder direction against an EOD sky point.
 
-        Always the same path, including when the driver reports parked. The
-        special case that wrote ``EQUATORIAL_EOD_COORD`` while parked (the
-        driver's own Sync, which recalibrates encoder zero and clears its
-        alignment database) returned without any read-back -- nothing proved
-        the driver had accepted it, so a sync from park could be reported as
-        done while the position was never confirmed. Appending a point is
-        confirmed by reading the pointset size back instead, parked or not.
-        Callers unpark first anyway: the mount can't jog while parked (see
-        ControllerUI._unpark_for_alignment())."""
+        Parked, the driver instead re-zeroes its encoders and clears the
+        alignment database, so this refuses rather than send it; callers
+        unpark first. A grown pointset size confirms the point was appended.
+        The driver rejects a point within 0.1% of an existing one (same star
+        or same encoder direction), which leaves the size unchanged."""
         try:
-            pointset_size = int(float(self._getprop("ALIGNMENT_POINTSET_SIZE.ALIGNMENT_POINTSET_SIZE")))
+            before = self._getprops("TELESCOPE_PARK.PARK", "ALIGNMENT_POINTSET_SIZE.ALIGNMENT_POINTSET_SIZE")
+            pointset_size = int(float(before["ALIGNMENT_POINTSET_SIZE.ALIGNMENT_POINTSET_SIZE"]))
         except ValueError as exc:
             raise ConnectionError(f"could not read INDI alignment pointset size: {exc}") from exc
+        if before["TELESCOPE_PARK.PARK"] == "On":
+            raise ConnectionError("INDI sync refused: mount is parked")
 
-        try:
-            # skywatcherAPIMount derives these angles from current encoder
-            # microsteps minus its zero position (OFFSET_FROM_INITIAL); 1.9.9
-            # has no separate AXIS_OFFSET property.
-            az_steps = float(self._getprop("AXIS1_ENCODER_VALUES.OFFSET_FROM_INITIAL"))
-            alt_steps = float(self._getprop("AXIS2_ENCODER_VALUES.OFFSET_FROM_INITIAL"))
-            az_scale = float(self._getprop("AXIS1_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC"))
-            alt_scale = float(self._getprop("AXIS2_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC"))
-            if az_scale <= 0 or alt_scale <= 0:
-                raise ValueError("encoder scale must be positive")
-            az_deg = (az_steps / az_scale) / 3600.0 % 360.0
-            alt_deg = (alt_steps / alt_scale) / 3600.0
-        except (ValueError, ZeroDivisionError) as exc:
-            raise ConnectionError(f"could not read Skywatcher encoder direction for sync: {exc}") from exc
-
-        # INDI's TelescopeDirectionVectorFromAltitudeAzimuth uses a
-        # clockwise azimuth in a right-handed frame: x=cos(alt)cos(az),
-        # y=-cos(alt)sin(az), z=sin(alt).
-        az_rad = math.radians(az_deg)
-        alt_rad = math.radians(alt_deg)
-        vector_x = math.cos(alt_rad) * math.cos(az_rad)
-        vector_y = -math.cos(alt_rad) * math.sin(az_rad)
-        vector_z = math.sin(alt_rad)
-        julian_date = self.clock() / 86400.0 + 2440587.5
-        self._setprop(
-            "ALIGNMENT_POINT_MANDATORY_NUMBERS."
-            f"ALIGNMENT_POINT_ENTRY_OBSERVATION_JULIAN_DATE={julian_date:.8f};"
-            f"ALIGNMENT_POINT_ENTRY_RA={ra_hours:.8f};"
-            f"ALIGNMENT_POINT_ENTRY_DEC={dec_deg:.8f};"
-            f"ALIGNMENT_POINT_ENTRY_VECTOR_X={vector_x:.12f};"
-            f"ALIGNMENT_POINT_ENTRY_VECTOR_Y={vector_y:.12f};"
-            f"ALIGNMENT_POINT_ENTRY_VECTOR_Z={vector_z:.12f}"
-        )
-        self._setprop("ALIGNMENT_POINTSET_ACTION.APPEND=On")
-        self._setprop("ALIGNMENT_POINTSET_COMMIT.ALIGNMENT_POINTSET_COMMIT=On")
+        self._setprop("ON_COORD_SET.SYNC=On")
+        self._setprop(f"EQUATORIAL_EOD_COORD.RA={ra_hours:.8f};DEC={dec_deg:.8f}")
 
         # indi_setprop only confirms that indiserver received the request.
-        # Confirm that the driver actually accepted and appended the point.
         for _ in range(10):
             try:
-                updated_size = int(float(self._getprop("ALIGNMENT_POINTSET_SIZE.ALIGNMENT_POINTSET_SIZE")))
+                after = self._getprops(
+                    "ALIGNMENT_POINTSET_SIZE.ALIGNMENT_POINTSET_SIZE", "EQUATORIAL_EOD_COORD._STATE",
+                )
+                updated_size = int(float(after["ALIGNMENT_POINTSET_SIZE.ALIGNMENT_POINTSET_SIZE"]))
             except ValueError as exc:
                 raise ConnectionError(f"could not read INDI alignment pointset size after sync: {exc}") from exc
             if updated_size > pointset_size:
                 return
+            if after["EQUATORIAL_EOD_COORD._STATE"] == "Alert":
+                raise ConnectionError(
+                    "INDI driver rejected the sync point (too close to an existing alignment point, "
+                    "or the encoders could not be read)"
+                )
             time.sleep(0.2)
         raise ConnectionError(
             f"INDI driver did not append an alignment point (size remained {pointset_size})"
@@ -423,26 +424,39 @@ class IndiClient:
         configured Park Configuration. Call this immediately before
         `park()`; counts wrap in the hardware's 24-bit counter."""
         try:
-            # skywatcherAPI's scale is per arcsecond; the conversion wants
-            # microsteps per degree.
+            values = self._getprops(
+                "AXIS1_ENCODER_VALUES.RAW_MICROSTEPS", "AXIS1_ENCODER_VALUES.OFFSET_FROM_INITIAL",
+                "AXIS1_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC",
+                "AXIS2_ENCODER_VALUES.RAW_MICROSTEPS", "AXIS2_ENCODER_VALUES.OFFSET_FROM_INITIAL",
+                "AXIS2_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC",
+            )
             az_zero = (
-                float(self._getprop("AXIS1_ENCODER_VALUES.RAW_MICROSTEPS"))
-                - float(self._getprop("AXIS1_ENCODER_VALUES.OFFSET_FROM_INITIAL"))
+                float(values["AXIS1_ENCODER_VALUES.RAW_MICROSTEPS"])
+                - float(values["AXIS1_ENCODER_VALUES.OFFSET_FROM_INITIAL"])
             )
             alt_zero = (
-                float(self._getprop("AXIS2_ENCODER_VALUES.RAW_MICROSTEPS"))
-                - float(self._getprop("AXIS2_ENCODER_VALUES.OFFSET_FROM_INITIAL"))
+                float(values["AXIS2_ENCODER_VALUES.RAW_MICROSTEPS"])
+                - float(values["AXIS2_ENCODER_VALUES.OFFSET_FROM_INITIAL"])
             )
-            az_scale = float(self._getprop("AXIS1_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC")) * 3600.0
-            alt_scale = float(self._getprop("AXIS2_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC")) * 3600.0
+            # skywatcherAPI's scale is per arcsecond; the conversion wants
+            # microsteps per degree.
+            az_scale = float(values["AXIS1_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC"]) * 3600.0
+            alt_scale = float(values["AXIS2_ENCODER_VALUES.MICROSTEPS_PER_ARCSEC"]) * 3600.0
             if az_scale <= 0 or alt_scale <= 0:
                 raise ValueError("encoder scale must be positive")
             az_counts = int(round(az_zero + az_deg * az_scale)) % 0x1000000
             alt_counts = int(round(alt_zero + alt_deg * alt_scale)) % 0x1000000
         except ValueError as exc:
             raise ConnectionError(f"could not read Skywatcher encoder calibration for park: {exc}") from exc
-        self._setprop(f"TELESCOPE_PARK_POSITION.PARK_AZ={az_counts}")
-        self._setprop(f"TELESCOPE_PARK_POSITION.PARK_ALT={alt_counts}")
+        # One update: the driver drops a TELESCOPE_PARK_POSITION write that lacks either axis.
+        self._setprop(f"TELESCOPE_PARK_POSITION.PARK_AZ={az_counts};PARK_ALT={alt_counts}")
+
+    def set_park_current(self) -> None:
+        """Stores the mount's current encoder position as its park position,
+        for when the owner confirms the mount is physically parked: unlike
+        set_park_position() it assumes nothing about the encoder zero, so the
+        following park() does not move the mount."""
+        self._setprop("TELESCOPE_PARK_OPTION.PARK_CURRENT=On")
 
     def park(self) -> None:
         """Only issues the park command -- on real hardware the driver's
