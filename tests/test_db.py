@@ -340,3 +340,28 @@ def test_connect_does_not_retry_other_database_errors(tmp_path, monkeypatch):
     monkeypatch.setattr(sqlite3, "connect", lambda *args, **kwargs: Broken(real_connect(*args, **kwargs)))
     with pytest.raises(sqlite3.OperationalError, match="disk I/O"):
         db_module.connect(str(tmp_path / "fresh.db"))
+
+
+def test_merge_items_looks_the_existing_names_up_once_not_once_per_row(conn):
+    # name has no index: a SELECT per row made a big import O(n^2) while holding the write lock.
+    repo = CatalogRepo(conn)
+    cat_id = repo.create_catalog("Big")
+    repo.add_item(cat_id, "obj-0", "00:00:00", "+00:00:00")
+    statements = []
+    conn.set_trace_callback(statements.append)
+    inserted, updated = repo.merge_items(cat_id, [(f"obj-{i}", "01:00:00", "+01:00:00", "", "") for i in range(300)])
+    conn.set_trace_callback(None)
+    assert (inserted, updated) == (299, 1)
+    assert sum(1 for s in statements if s.lstrip().upper().startswith("SELECT")) == 1
+
+
+def test_merge_items_collapses_a_name_repeated_inside_the_import(conn):
+    repo = CatalogRepo(conn)
+    cat_id = repo.create_catalog("Messier")
+    inserted, updated = repo.merge_items(cat_id, [
+        ("M31", "00:42:44", "+41:16:09", "Galaxy", "first"),
+        ("M31", "00:42:45", "+41:16:10", "Galaxy", "second"),
+    ])
+    assert (inserted, updated) == (1, 1)
+    (only,) = repo.list_items(cat_id)
+    assert only["note"] == "second"
