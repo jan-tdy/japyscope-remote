@@ -26,6 +26,7 @@ from typing import Optional
 
 from .base import InputHAL, key_up
 from .keys import ENC_DOWN, ENC_PUSH, ENC_UP, JOY_LEFT, JOY_RIGHT
+from .scanloop import run_scan_loop
 
 JOY_SW_PIN = 27
 JOY_I2C_BUS = 1
@@ -163,11 +164,20 @@ class JoystickInput(InputHAL):
             self._button_pressed = False
             self._queue.put(key_up(ENC_PUSH))
 
+    def _scan_once(self) -> None:
+        self._scan_axes()
+        self._scan_button()
+
+    def _release_direction(self) -> None:
+        """Called when a read fails: the stick position is unknown, so a held
+        direction must not stay pressed until reads work again."""
+        if self._active_direction is not None:
+            self._queue.put(key_up(self._active_direction))
+        self._active_direction = None
+        self._direction_candidate = None
+
     def _scan_loop(self) -> None:
-        while not self._stop.is_set():
-            self._scan_axes()
-            self._scan_button()
-            time.sleep(_SCAN_INTERVAL_S)
+        run_scan_loop(self._stop, self._scan_once, _SCAN_INTERVAL_S, "joystick", self._release_direction)
 
     def poll(self, timeout: float = 0.1) -> Optional[str]:
         try:

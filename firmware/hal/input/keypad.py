@@ -25,6 +25,7 @@ from typing import Optional
 
 from .base import InputHAL, key_up
 from .keys import BKSP, FN2
+from .scanloop import run_scan_loop
 
 # 3x4 matrix: rows/cols in BCM numbering — confirm against docs/WIRING.md.
 ROW_PINS = [5, 6, 13, 19]
@@ -112,9 +113,7 @@ class KeypadInput(InputHAL):
                 self._update_key(KEY_LAYOUT[row_idx][col_idx], pressed, now)
 
     def _scan_loop(self) -> None:
-        while not self._stop.is_set():
-            self._scan_matrix()
-            time.sleep(_SCAN_INTERVAL_S)
+        run_scan_loop(self._stop, self._scan_matrix, _SCAN_INTERVAL_S, "keypad")
 
     def poll(self, timeout: float = 0.1) -> Optional[str]:
         try:

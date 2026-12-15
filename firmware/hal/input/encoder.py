@@ -13,6 +13,7 @@ from typing import Optional
 
 from .base import InputHAL, key_tap, key_up
 from .keys import ENC_DOWN, ENC_PUSH, ENC_UP
+from .scanloop import run_scan_loop
 
 logger = logging.getLogger(__name__)
 
@@ -133,11 +134,12 @@ class EncoderInput(InputHAL):
                 self._queue.put(key_up(ENC_PUSH))
             self._sw_pressed = False
 
+    def _scan_once(self) -> None:
+        self._scan_rotation()
+        self._scan_switch()
+
     def _scan_loop(self) -> None:
-        while not self._stop.is_set():
-            self._scan_rotation()
-            self._scan_switch()
-            time.sleep(_SCAN_INTERVAL_S)
+        run_scan_loop(self._stop, self._scan_once, _SCAN_INTERVAL_S, "encoder")
 
     def poll(self, timeout: float = 0.1) -> Optional[str]:
         try:
