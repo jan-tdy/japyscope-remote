@@ -153,13 +153,15 @@ jobs:
           set -euo pipefail
           FILES=("$ASSET" "${ASSET}.sha256")
           if [[ -n "${APK:-}" ]]; then FILES+=("$APK"); fi
+          # A suffixed tag (v1.0.0-rc1) must never become /releases/latest,
+          # which is what the stable update channel installs.
+          PRERELEASE=()
+          if [[ "$TAG" == *-* ]]; then PRERELEASE=(--prerelease); fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${FILES[@]}" --clobber
+            # The release (e.g. the changelog draft) may predate this run.
+            if [[ ${#PRERELEASE[@]} -gt 0 ]]; then gh release edit "$TAG" --prerelease; fi
           else
-            # A suffixed tag (v1.0.0-rc1) must never become /releases/latest,
-            # which is what the stable update channel installs.
-            PRERELEASE=()
-            if [[ "$TAG" == *-* ]]; then PRERELEASE=(--prerelease); fi
             gh release create "$TAG" "${FILES[@]}" "${PRERELEASE[@]}" \
               --title "$TAG" --generate-notes
           fi

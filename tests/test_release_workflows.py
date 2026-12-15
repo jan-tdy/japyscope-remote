@@ -40,3 +40,5 @@ def test_suffixed_tags_are_published_as_prereleases():
     text = (WORKFLOWS / "release.yml").read_text()
     assert '== *-* ]]; then PRERELEASE=(--prerelease)' in text
     assert '"${PRERELEASE[@]}"' in text
+    # An already existing release (the changelog draft) only gets assets uploaded.
+    assert 'gh release edit "$TAG" --prerelease' in text
