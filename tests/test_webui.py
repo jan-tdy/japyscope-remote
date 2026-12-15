@@ -1285,6 +1285,17 @@ def test_api_status_reports_state_and_toggles_live(tmp_path):
     assert data["live"] is True
 
 
+def test_api_status_hides_first_boot_sudo_password(tmp_path):
+    client, db_path = api_authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        StateRepo(conn).set("sudo_password_first_boot", "2941")
+        StateRepo(conn).set("ra", "10:00:00")
+    response = client.get("/api/v1/status")
+    state = response.get_json()["state"]
+    assert "sudo_password_first_boot" not in state and state["ra"] == "10:00:00"
+    assert "2941" not in response.get_data(as_text=True)
+
+
 def test_api_catalog_crud_and_csv_import(tmp_path):
     client, db_path = api_authenticated_client(tmp_path)
     created = client.post("/api/v1/catalog", json={"name": "Variables"}, headers=API_HEADERS).get_json()
