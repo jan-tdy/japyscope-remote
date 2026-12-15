@@ -17,4 +17,5 @@ def test_pr_path_filter_covers_the_non_python_files_the_tests_read():
     assert ".github/workflows/test-*.yml" in paths
     sources = "".join(p.read_text() for p in (ROOT / "tests").glob("test_*.py") if p.name != Path(__file__).name)
     read_prefixes = set(re.findall(r'read\("([^"/]+)/', sources))
-    assert read_prefixes <= {"install", ".github"}, read_prefixes
+    read_prefixes |= set(re.findall(r'(?:ROOT|parents\[1\]|parent\.parent)\s*/\s*"([^"/]+)', sources))
+    assert {p for p in read_prefixes if not p.startswith("requirements")} <= {"install", ".github"}, read_prefixes
