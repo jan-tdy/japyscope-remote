@@ -412,6 +412,18 @@ def test_backlight_menu_calls_injected_backlight_hal():
     finally: conn.close(); os.unlink(path)
 
 
+def test_backlight_menu_survives_unwired_real_backlight():
+    from firmware.hal.backlight.real import RealBacklight
+    ui, conn, path = make_ui()
+    try:
+        ui.backlight = RealBacklight()
+        ui.state.screen = "BACKLIGHT"
+        ui.handle(ENC_PUSH)
+        assert ui.state.screen == "BACKLIGHT"
+        assert ui.state.backlight == [2, 0, 0]
+    finally: conn.close(); os.unlink(path)
+
+
 def test_system_menu_still_reachable_after_language_entry_added():
     ui, conn, path = make_ui()
     try:

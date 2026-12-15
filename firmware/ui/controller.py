@@ -1732,7 +1732,11 @@ class ControllerUI:
             if self._move(key, 3): return
             if key == ENC_PUSH:
                 s.backlight[s.index] = (s.backlight[s.index] + 1) % 3
-                self.backlight.set(*s.backlight); self.render(coalesce=True)
+                try:
+                    self.backlight.set(*s.backlight)
+                except NotImplementedError:
+                    logger.warning("Backlight hardware not wired; level %s not applied", s.backlight)
+                self.render(coalesce=True)
             elif key == "9": self._set_menu("menu.backlight")
             return
         if s.screen == "LANGUAGE":
