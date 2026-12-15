@@ -100,7 +100,7 @@ class IndiServerManager:
                 return
             logger.info("Starting indiserver with driver %s", self.driver_binary)
             self._spawn_locked()
-        if self._watchdog_thread is None:
+        if self._watchdog_thread is None or not self._watchdog_thread.is_alive():
             self._stop.clear()
             self._watchdog_thread = threading.Thread(target=self._watchdog_loop, daemon=True)
             self._watchdog_thread.start()
@@ -216,4 +216,7 @@ class IndiServerManager:
                     continue  # a concurrent start()/restart() already replaced it
                 if self.is_running():
                     self._terminate_locked()
-                self._spawn_locked()
+                try:
+                    self._spawn_locked()
+                except OSError as exc:
+                    logger.error("Could not respawn indiserver, retrying: %s", exc)
