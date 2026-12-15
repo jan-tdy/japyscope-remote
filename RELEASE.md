@@ -161,5 +161,5 @@ git archive --format=tar.gz --prefix="japyscope-remote-${TAG}/" \
 sha256sum "japyscope-remote-${TAG}.tar.gz" > "japyscope-remote-${TAG}.tar.gz.sha256"
 gh release create "$TAG" \
   "japyscope-remote-${TAG}.tar.gz" "japyscope-remote-${TAG}.tar.gz.sha256" \
-  --title "$TAG" --generate-notes
+  --title "$TAG" --generate-notes --draft
 ```
