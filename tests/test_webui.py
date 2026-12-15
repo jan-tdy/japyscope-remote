@@ -1865,3 +1865,58 @@ def test_catalog_csv_import_keeps_commas_inside_quoted_names():
     from webui.app import _parse_catalog_csv
     text = b'name,ra,dec,type,note\n"Pleiades; M45, cluster",03:47:00,+24:07:00,Cluster,\n'
     assert _parse_catalog_csv(io.BytesIO(text)) == [("Pleiades; M45, cluster", "03:47:00", "+24:07:00", "Cluster", "")]
+
+
+def test_catalog_export_neutralises_spreadsheet_formulas_and_round_trips(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        repo = CatalogRepo(conn)
+        catalog_id = repo.create_catalog("Formulas")
+        repo.add_item(catalog_id, "=1+1", "00:42:44", "-05:23:28", "@SUM(A1)", "- tonight")
+    response = client.get(f"/catalog/{catalog_id}/export")
+    row = response.data.decode("utf-8").splitlines()[1]
+    assert row == "'=1+1,00:42:44,-05:23:28,'@SUM(A1),'- tonight"
+
+    with db_session(db_path) as conn:
+        second_id = CatalogRepo(conn).create_catalog("Formulas copy")
+    client.post(
+        f"/catalog/{second_id}/import",
+        data={"csrf_token": csrf(client), "file": (io.BytesIO(response.data), "export.csv")},
+        content_type="multipart/form-data",
+    )
+    with db_session(db_path) as conn:
+        (item,) = CatalogRepo(conn).list_items(second_id)
+    assert (item["name"], item["ra"], item["dec"], item["type"], item["note"]) == ("=1+1", "00:42:44", "-05:23:28", "@SUM(A1)", "- tonight")
+
+
+def test_item_type_and_note_are_capped_at_the_importer_limit(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        catalog_id = CatalogRepo(conn).create_catalog("Long")
+    long_note = "n" * 1001
+    response = client.post(
+        f"/catalog/{catalog_id}/items",
+        data={"csrf_token": csrf(client), "name": "M1", "ra": "", "dec": "", "type": "", "note": long_note},
+    )
+    assert response.status_code == 302
+    with db_session(db_path) as conn:
+        assert CatalogRepo(conn).list_items(catalog_id) == []
+
+    (tmp_path / "api").mkdir()
+    api_client, api_db = api_authenticated_client(tmp_path / "api")
+    with db_session(api_db) as conn:
+        api_catalog = CatalogRepo(conn).create_catalog("Long")
+    for payload in ({"name": "M1", "note": long_note}, {"name": "M1", "type": long_note}):
+        response = api_client.post(f"/api/v1/catalog/{api_catalog}/items", json=payload, headers=API_HEADERS)
+        assert response.status_code == 400
+    ok = api_client.post(f"/api/v1/catalog/{api_catalog}/items", json={"name": "M1", "note": "n" * 1000}, headers=API_HEADERS)
+    assert ok.status_code == 200
+    item_id = ok.get_json()["id"]
+    response = api_client.post(f"/api/v1/catalog/items/{item_id}/edit", json={"name": "M1", "note": long_note}, headers=API_HEADERS)
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("value", ["=1+1", "'=1+1", "''@SUM(A1)", "'- tonight", "'plain", "plain", "", "-", "\tindented"])
+def test_csv_text_cell_encoding_is_reversible(value):
+    from webui.app import _csv_text_cell, _csv_text_value
+    assert _csv_text_value(_csv_text_cell(value)) == value

@@ -65,8 +65,8 @@
             <input name="name" value="{{ item.name }}" maxlength="120" required placeholder="Name">
             <input name="ra" value="{{ item.ra }}" placeholder="RA">
             <input name="dec" value="{{ item.dec }}" placeholder="Dec">
-            <input name="type" value="{{ item.type }}" placeholder="Type">
-            <input name="note" value="{{ item.note }}" placeholder="Note">
+            <input name="type" value="{{ item.type }}" placeholder="Type" maxlength="1000">
+            <input name="note" value="{{ item.note }}" placeholder="Note" maxlength="1000">
             <button type="button" class="catalog-lookup-btn">Look up online</button>
             <button type="submit" class="primary">Save</button>
             <button type="button" onclick="document.getElementById('edit-item-{{ item.id }}').hidden = true;">Cancel</button>
@@ -94,9 +94,9 @@
         <label>Declination (Dec)</label>
         <input name="dec" placeholder="±DD:MM:SS or deg">
         <label>Type</label>
-        <input name="type" placeholder="Galaxy, Nebula, Star...">
+        <input name="type" placeholder="Galaxy, Nebula, Star..." maxlength="1000">
         <label>Note</label>
-        <input name="note" placeholder="Optional notes">
+        <input name="note" placeholder="Optional notes" maxlength="1000">
         <div style="margin-top: 0.75rem;">
           <button type="button" class="catalog-lookup-btn">Look up online</button>
           <button type="submit" class="primary">Add object</button>

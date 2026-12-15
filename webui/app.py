@@ -597,6 +597,28 @@ def _safe_download_filename(name: str, extension: str) -> str:
     return f"{cleaned}{extension}"
 
 
+CATALOG_TEXT_MAX_LENGTH = 1000  # type and note; the CSV importer rejects longer fields
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_text_cell(value: str) -> str:
+    """Free text exported so a spreadsheet shows it instead of evaluating it:
+    a leading apostrophe marks text, and the importer removes it again. A
+    value that already has apostrophes in front of a formula character gets
+    one more, so the importer's removal restores it unchanged."""
+    return "'" + value if value.lstrip("'").startswith(_CSV_FORMULA_PREFIXES) else value
+
+
+def _csv_text_value(value: str) -> str:
+    return value[1:] if value.startswith("'") and value.lstrip("'").startswith(_CSV_FORMULA_PREFIXES) else value
+
+
+def _item_text_error(item_type: str, note: str) -> Optional[str]:
+    if len(item_type) > CATALOG_TEXT_MAX_LENGTH or len(note) > CATALOG_TEXT_MAX_LENGTH:
+        return f"Type and note must be at most {CATALOG_TEXT_MAX_LENGTH} characters"
+    return None
+
+
 def _catalog_csv_rows(items) -> str:
     """Renders catalog items into the same name,ra,dec,type,note shape
     catalog_import_template() documents and _parse_catalog_csv() reads
@@ -605,7 +627,10 @@ def _catalog_csv_rows(items) -> str:
     writer = csv.writer(buffer)
     writer.writerow(["name", "ra", "dec", "type", "note"])
     for item in items:
-        writer.writerow([item["name"], item["ra"], item["dec"], item["type"], item["note"]])
+        writer.writerow([
+            _csv_text_cell(item["name"]), item["ra"], item["dec"],
+            _csv_text_cell(item["type"]), _csv_text_cell(item["note"]),
+        ])
     return buffer.getvalue()
 
 
@@ -647,9 +672,10 @@ def _parse_catalog_csv(upload) -> list[tuple[str, str, str, str, str]]:
         if len(row) > 5:
             raise ValueError(f"CSV row {number} has more than five columns")
         values = [value.strip() for value in row] + [""] * (5 - len(row))
+        values[0], values[3], values[4] = _csv_text_value(values[0]), _csv_text_value(values[3]), _csv_text_value(values[4])
         if not values[0] or len(values[0]) > 120:
             raise ValueError(f"CSV row {number} has an invalid object name")
-        if any(len(value) > 1000 for value in values[1:]):
+        if any(len(value) > CATALOG_TEXT_MAX_LENGTH for value in values[1:]):
             raise ValueError(f"CSV row {number} contains an overlong field")
         coordinate_error = _coordinate_error(values[1], values[2])
         if coordinate_error:
@@ -1014,6 +1040,7 @@ def create_app(
         name = request.form.get("name", "").strip()
         if not name or len(name) > 120: abort(400)
         coordinate_error = _coordinate_error(request.form.get("ra", "").strip(), request.form.get("dec", "").strip())
+        coordinate_error = coordinate_error or _item_text_error(request.form.get("type", "").strip(), request.form.get("note", "").strip())
         if coordinate_error:
             flash(f"{name}: {coordinate_error}. Nothing was saved.", "error")
             return redirect(url_for("catalog"))
@@ -1038,6 +1065,7 @@ def create_app(
         name = request.form.get("name", "").strip()
         if not name or len(name) > 120: abort(400)
         coordinate_error = _coordinate_error(request.form.get("ra", "").strip(), request.form.get("dec", "").strip())
+        coordinate_error = coordinate_error or _item_text_error(request.form.get("type", "").strip(), request.form.get("note", "").strip())
         if coordinate_error:
             flash(f"{name}: {coordinate_error}. Nothing was saved.", "error")
             return redirect(url_for("catalog"))
@@ -1466,6 +1494,7 @@ def create_app(
         if not name or len(name) > 120:
             return jsonify(error="Object name is required and must be at most 120 characters"), 400
         coordinate_error = _coordinate_error(str(payload.get("ra", "")).strip(), str(payload.get("dec", "")).strip())
+        coordinate_error = coordinate_error or _item_text_error(str(payload.get("type", "")).strip(), str(payload.get("note", "")).strip())
         if coordinate_error:
             return jsonify(error=coordinate_error), 400
         with db_session(app.config["DATABASE"]) as conn:
@@ -1488,6 +1517,7 @@ def create_app(
         if not name or len(name) > 120:
             return jsonify(error="Object name is required and must be at most 120 characters"), 400
         coordinate_error = _coordinate_error(str(payload.get("ra", "")).strip(), str(payload.get("dec", "")).strip())
+        coordinate_error = coordinate_error or _item_text_error(str(payload.get("type", "")).strip(), str(payload.get("note", "")).strip())
         if coordinate_error:
             return jsonify(error=coordinate_error), 400
         with db_session(app.config["DATABASE"]) as conn:
