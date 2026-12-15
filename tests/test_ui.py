@@ -4227,3 +4227,39 @@ def test_first_tick_polls_even_when_uptime_is_below_the_poll_intervals(monkeypat
         ui.tick()
         assert "diagnostics" in calls and "debug" in calls
     finally: conn.close(); os.unlink(path)
+
+
+def test_japyscope_event_queued_when_the_process_is_torn_down_while_tracking():
+    ui, conn, path = make_ui()
+    try:
+        StateRepo(conn).set("aligned", "true")
+        SettingsRepo(conn).set("japyscope_min_duration_seconds", "60")
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui.state.last_status_at = now[0]
+
+        ui._confirm_slew(SearchResult("V445Her", ra="1h", dec="+1d"), "LIST")
+        now[0] += 2.0
+        ui.tick()
+        assert ui.state.screen == "TRACK"
+
+        now[0] += 1200.0  # a 20-minute observation, then power-off or service stop
+        ui.stop_motion()
+
+        assert ui._active_japyscope_event is None
+        row = ui.events.list_batch()[0]
+        assert row["object_name"] == "V445Her" and row["ended_at"] == 2202.0
+    finally: conn.close(); os.unlink(path)
+
+
+def test_teardown_with_a_held_jog_does_not_queue_an_event_it_opened_itself():
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("japyscope_min_duration_seconds", "0")
+        ui.state.screen = "TRACK"
+        ui.handle("6")
+        assert ui._active_japyscope_event is None
+        ui.stop_motion()
+        assert ui._active_japyscope_event is None
+        assert ui.events.count() == 0
+    finally: conn.close(); os.unlink(path)
