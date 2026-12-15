@@ -73,6 +73,7 @@ import com.japysoft.japyscope.data.api.AppSettings
 import com.japysoft.japyscope.data.api.ControlsState
 import com.japysoft.japyscope.data.api.JapyRepository
 import com.japysoft.japyscope.data.api.SettingsNumberField
+import com.japysoft.japyscope.data.api.formatCoordinate
 import com.japysoft.japyscope.data.api.SystemState
 import com.japysoft.japyscope.data.requestCurrentLocation
 import com.japysoft.japyscope.ui.NumberSettingField
@@ -261,8 +262,8 @@ private fun LocationFields(draft: AppSettings, onDraftChange: (AppSettings) -> U
                 locationError = null
                 onDraftChange(
                     draft.copy(
-                        latitude = "%.6f".format(location.latitude),
-                        longitude = "%.6f".format(location.longitude),
+                        latitude = formatCoordinate(location.latitude),
+                        longitude = formatCoordinate(location.longitude),
                         elevationM = if (location.hasAltitude()) location.altitude.toInt().toString() else draft.elevationM,
                     ),
                 )
