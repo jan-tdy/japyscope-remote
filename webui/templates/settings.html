@@ -19,7 +19,7 @@
     </div>
     <div>
       <label for="elevation_m">Elevation (m)</label>
-      <input id="elevation_m" name="elevation_m" type="number" value="{{ settings.elevation_m }}" placeholder="e.g. 250">
+      <input id="elevation_m" name="elevation_m" type="number" step="any" value="{{ settings.elevation_m }}" placeholder="e.g. 250">
     </div>
     <div>
       <label for="timezone">Timezone</label>
@@ -59,11 +59,11 @@
       </div>
       <div>
         <label>Custom park altitude</label>
-        <input name="park_alt" type="number" value="{{ settings.park_alt }}" placeholder="0 - 90">
+        <input name="park_alt" type="number" step="any" value="{{ settings.park_alt }}" placeholder="0 - 90">
       </div>
       <div>
         <label>Custom park azimuth</label>
-        <input name="park_az" type="number" value="{{ settings.park_az }}" placeholder="0 - 360">
+        <input name="park_az" type="number" step="any" value="{{ settings.park_az }}" placeholder="0 - 360">
       </div>
     </div>
   </section>
@@ -74,7 +74,7 @@
     <div class="grid-cols-2">
       <div>
         <label for="japyscope_min_duration_seconds">Minimum tracked duration (s)</label>
-        <input id="japyscope_min_duration_seconds" name="japyscope_min_duration_seconds" type="number" min="0" step="1" value="{{ settings.japyscope_min_duration_seconds }}" placeholder="85">
+        <input id="japyscope_min_duration_seconds" name="japyscope_min_duration_seconds" type="number" min="0" step="any" value="{{ settings.japyscope_min_duration_seconds }}" placeholder="85">
       </div>
     </div>
   </section>

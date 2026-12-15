@@ -679,6 +679,60 @@ def test_system_configure_secondary_wifi_validates_password_length(tmp_path):
         assert SettingsRepo(conn).get("wifi_ssid_secondary") is None
 
 
+def test_secondary_wifi_password_longer_than_63_characters_is_rejected(tmp_path):
+    # install/wifi-config.sh rejects it, which used to surface as a generic failure.
+    configured = []
+    db_path = str(tmp_path / "web.db")
+    with db_session(db_path) as conn: AccessCodeRepo(conn).issue("123456", 60)
+    app = create_app(
+        db_path,
+        wifi_configurator=lambda ssid, password, slot="primary": configured.append((ssid, password, slot)),
+        action_runner=lambda *_: None,
+    )
+    app.config.update(TESTING=True)
+    client = app.test_client()
+    client.get("/")
+    client.post("/", data={"code": "123456", "csrf_token": csrf(client)})
+    too_long = "p" * 64
+    page = client.post("/system", data={
+        "csrf_token": csrf(client), "action": "configure-wifi-secondary", "ssid": "Field", "password": too_long,
+    }, follow_redirects=True)
+    assert "8 to 63 characters" in page.get_data(as_text=True)
+    api = client.post("/api/v1/system", json={"action": "configure-wifi-secondary", "ssid": "Field", "password": too_long},
+                      headers=API_HEADERS)
+    assert api.status_code == 400
+    assert configured == []
+    client.post("/api/v1/system", json={"action": "configure-wifi-secondary", "ssid": "Field", "password": "p" * 63},
+                headers=API_HEADERS)
+    assert configured == [("Field", "p" * 63, "secondary")]
+
+
+def test_setup_rejects_a_wifi_password_longer_than_63_characters(tmp_path):
+    configured = []
+    app = create_app(
+        str(tmp_path / "setup.db"),
+        wifi_configurator=lambda ssid, password: configured.append((ssid, password)),
+    )
+    app.config.update(TESTING=True)
+    client = app.test_client()
+    client.get("/setup")
+    response = client.post("/setup", data={"csrf_token": csrf(client), "ssid": "Home", "password": "p" * 64})
+    assert "8 to 63 characters" in response.get_data(as_text=True)
+    assert configured == []
+
+
+def test_form_inputs_match_what_the_server_accepts(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    settings_page = client.get("/settings").get_data(as_text=True)
+    for field in ("elevation_m", "park_alt", "park_az", "japyscope_min_duration_seconds"):
+        tag = re.search(r'<input[^>]*name="%s"[^>]*>' % field, settings_page).group(0)
+        assert 'step="any"' in tag, field
+    assert 'maxlength="63"' in client.get("/system").get_data(as_text=True)
+    client.post("/catalog/create", data={"csrf_token": csrf(client), "name": "Mine"})
+    catalog_page = client.get("/catalog").get_data(as_text=True)
+    assert 'name="name" maxlength="120"' in catalog_page
+
+
 def test_system_configure_mount_wifi_saves_valid_ip(tmp_path):
     db_path = str(tmp_path / "web.db")
     with db_session(db_path) as conn: AccessCodeRepo(conn).issue("123456", 60)

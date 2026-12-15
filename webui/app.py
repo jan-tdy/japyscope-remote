@@ -446,6 +446,14 @@ def _menu_items(repo: SettingsRepo) -> list[tuple[str, str]]:
     return [(key, translate(key, "en")) for key in menu_order(repo.get(MENU_ORDER_SETTING, ""))]
 
 
+WIFI_CREDENTIALS_MESSAGE = "Enter an SSID (up to 32 bytes) and a password of 8 to 63 characters."
+
+
+def _wifi_credentials_valid(ssid: str, password: str) -> bool:
+    """The limits install/wifi-config.sh enforces (WPA passphrase: 8-63)."""
+    return bool(ssid) and len(ssid.encode("utf-8")) <= 32 and 8 <= len(password) <= 63
+
+
 class _RowIdConverter(IntegerConverter):
     """Path integer that fits SQLite's signed 64-bit INTEGER; larger ids 404."""
 
@@ -898,8 +906,8 @@ def create_app(
         if request.method == "POST":
             ssid = request.form.get("ssid", "").strip()
             password = request.form.get("password", "")
-            if not ssid or len(ssid.encode("utf-8")) > 32 or len(password) < 8:
-                flash("Enter an SSID (up to 32 bytes) and a password of at least 8 characters.", "error")
+            if not _wifi_credentials_valid(ssid, password):
+                flash(WIFI_CREDENTIALS_MESSAGE, "error")
             else:
                 try:
                     wifi_configurator(ssid, password)
@@ -1279,8 +1287,8 @@ def create_app(
                 if action == "configure-wifi-secondary":
                     ssid = request.form.get("ssid", "").strip()
                     password = request.form.get("password", "")
-                    if not ssid or len(ssid.encode("utf-8")) > 32 or len(password) < 8:
-                        flash("Enter an SSID (up to 32 bytes) and a password of at least 8 characters.", "error")
+                    if not _wifi_credentials_valid(ssid, password):
+                        flash(WIFI_CREDENTIALS_MESSAGE, "error")
                     else:
                         try:
                             wifi_configurator(ssid, password, "secondary")
@@ -1642,8 +1650,8 @@ def create_app(
                 if action == "configure-wifi-secondary":
                     ssid = str(payload.get("ssid", "")).strip()
                     password = str(payload.get("password", ""))
-                    if not ssid or len(ssid.encode("utf-8")) > 32 or len(password) < 8:
-                        return jsonify(error="Enter an SSID (up to 32 bytes) and a password of at least 8 characters."), 400
+                    if not _wifi_credentials_valid(ssid, password):
+                        return jsonify(error=WIFI_CREDENTIALS_MESSAGE), 400
                     try:
                         wifi_configurator(ssid, password, "secondary")
                     except (OSError, subprocess.SubprocessError) as exc:
