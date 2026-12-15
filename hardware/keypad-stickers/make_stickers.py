@@ -153,8 +153,7 @@ def key_art(t: Text, kid: str, letters: str, label: str, icon: str | None, theme
     return "\n".join(parts)
 
 
-def sheet(t: Text, theme: dict, a: argparse.Namespace) -> tuple[str, str]:
-    """Returns the SVG sheet and the same layout as a native StencilCraft project."""
+def sheet(t: Text, theme: dict, a: argparse.Namespace) -> str:
     w, h, px, py, bleed, r = a.key_w, a.key_h, a.pitch_x, a.pitch_y, a.bleed, a.radius
     set_w, set_h = 2 * px + w, 3 * py + h
     gap = 8.0
@@ -166,10 +165,8 @@ def sheet(t: Text, theme: dict, a: argparse.Namespace) -> tuple[str, str]:
     fit = f"translate({(w - REF_W * k) / 2:g} {(h - REF_H * k) / 2:g}) scale({k:g})"
     bg = (f'<rect x="{-bleed}" y="{-bleed}" width="{w + 2 * bleed}" height="{h + 2 * bleed}" '
           f'fill="{theme["bg"]}"/>')
-    key_prims: list[list] = [[] for _ in KEYS]
-    frags = [f'{bg}\n<g transform="{fit}">\n{key_art(t, kid, letters, label, icon, theme, key_prims[i])}\n</g>'
-             for i, (kid, letters, label, icon) in enumerate(KEYS)]
-    placed: list[dict] = []
+    frags = [f'{bg}\n<g transform="{fit}">\n{key_art(t, kid, letters, label, icon, theme)}\n</g>'
+             for kid, letters, label, icon in KEYS]
     n = 0
     for sy in range(rows):
         for sx in range(cols):
@@ -179,8 +176,6 @@ def sheet(t: Text, theme: dict, a: argparse.Namespace) -> tuple[str, str]:
                 x, y = ox + (i % 3) * px, oy + (i // 3) * py
                 art.append(f'<g id="key-{kid}-{n}" transform="translate({x:g} {y:g})">\n{frags[i]}\n</g>')
                 cut.append(f'<rect x="{x:g}" y="{y:g}" width="{w}" height="{h}" rx="{r}"/>')
-                placed.append({"x": x, "y": y, "k": k, "ox": (w - REF_W * k) / 2, "oy": (h - REF_H * k) / 2,
-                               "prims": key_prims[i]})
             n += 1
     ruler_y = page_h - 4
     ruler = (f'<path d="M{a.margin} {ruler_y} H{a.margin + 10} M{a.margin} {ruler_y - 1} V{ruler_y + 1} '
@@ -190,7 +185,32 @@ def sheet(t: Text, theme: dict, a: argparse.Namespace) -> tuple[str, str]:
            f'viewBox="0 0 {page_w:g} {page_h:g}">\n'
            f'<g id="print">\n' + "\n".join(art) + f'\n{ruler}\n</g>\n'
            f'<g id="cut" fill="none" stroke="#ff00ff" stroke-width="0.1">\n' + "\n".join(cut) + '\n</g>\n</svg>\n')
-    return svg, stencilcraft_export.build(placed, page_w, page_h, w, h, r, theme["bg"])
+    return svg
+
+
+def project(t: Text, theme: dict, a: argparse.Namespace) -> str:
+    """Native StencilCraft project: as many key sets as fit inside the Print & Cut marks of one page."""
+    w, h, px, py = a.key_w, a.key_h, a.pitch_x, a.pitch_y
+    set_w, set_h, gap = 2 * px + w, 3 * py + h, 8.0
+    usable_w, usable_h = a.page_w - 2 * a.mark_safe, a.page_h - 2 * a.mark_safe
+    cols, rows = int((usable_w + gap) // (set_w + gap)), int((usable_h + gap) // (set_h + gap))
+    if cols < 1 or rows < 1:
+        raise SystemExit("page too small for one key set inside the registration marks")
+    x0 = (a.page_w - (cols * set_w + (cols - 1) * gap)) / 2
+    y0 = (a.page_h - (rows * set_h + (rows - 1) * gap)) / 2
+    k = min(w / REF_W, h / REF_H)
+    fit = ((w - REF_W * k) / 2, (h - REF_H * k) / 2)
+    key_prims: list[list] = [[] for _ in KEYS]
+    for i, (kid, letters, label, icon) in enumerate(KEYS):
+        key_art(t, kid, letters, label, icon, theme, key_prims[i])
+    placed = []
+    for sy in range(rows):
+        for sx in range(cols):
+            for i in range(len(KEYS)):
+                placed.append({"x": x0 + sx * (set_w + gap) + (i % 3) * px,
+                               "y": y0 + sy * (set_h + gap) + (i // 3) * py,
+                               "k": k, "ox": fit[0], "oy": fit[1], "prims": key_prims[i]})
+    return stencilcraft_export.build(placed, a.page_w, a.page_h, w, h, a.radius, theme["bg"])
 
 
 def main() -> None:
@@ -204,15 +224,18 @@ def main() -> None:
     p.add_argument("--margin", type=float, default=10.0)
     p.add_argument("--sets-x", type=int, default=3, help="key sets per row on the sheet")
     p.add_argument("--sets-y", type=int, default=4, help="key set rows on the sheet")
+    p.add_argument("--page-w", type=float, default=210.0, help="StencilCraft project page width, mm")
+    p.add_argument("--page-h", type=float, default=297.0, help="StencilCraft project page height, mm")
+    p.add_argument("--mark-safe", type=float, default=20.0,
+                   help="keep-out band at the page edge for Print & Cut registration marks, mm")
     p.add_argument("--font", default=DEFAULT_FONT)
     p.add_argument("--out", type=Path, default=Path(__file__).parent)
     a = p.parse_args()
     t = Text(a.font)
     for name, theme in THEMES.items():
         a.theme_name = name
-        svg, project = sheet(t, theme, a)
-        (a.out / f"keypad-stickers-{name}.svg").write_text(svg, encoding="utf-8")
-        (a.out / f"keypad-stickers-{name}.stencilcraft").write_text(project, encoding="utf-8")
+        (a.out / f"keypad-stickers-{name}.svg").write_text(sheet(t, theme, a), encoding="utf-8")
+        (a.out / f"keypad-stickers-{name}.stencilcraft").write_text(project(t, theme, a), encoding="utf-8")
 
 
 if __name__ == "__main__":

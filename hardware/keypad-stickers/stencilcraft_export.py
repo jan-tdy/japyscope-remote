@@ -1,8 +1,6 @@
 """Write the keypad legends as a native StencilCraft project (`.stencilcraft`, format version 2).
 
-Each key is a flattened Print-then-cut shape: the outline is the rounded-rectangle cut path, its
-group members are the print artwork (background, outlined text, outlined strokes). Strokes are
-converted to filled outlines because StencilCraft prints fills only.
+Strokes are converted to filled outlines because StencilCraft prints fills only.
 """
 from __future__ import annotations
 
@@ -187,22 +185,32 @@ def rounded_rect(w: float, h: float, r: float, tx) -> list:
 
 def build(keys: list[dict], page_w: float, page_h: float, key_w: float, key_h: float, radius: float,
           bg: str) -> str:
-    """`keys`: dicts with x, y (mm on the sheet), k, ox, oy (artwork fit) and prims."""
-    shapes: list[dict] = []
-    nested_id = len(keys) + 1
-    for n, key in enumerate(keys, start=1):
-        x, y = key["x"], key["y"]
+    """`keys`: dicts with x, y (mm on the page), k, ox, oy (artwork fit) and prims.
 
-        def key_tx(p: Point, x=x, y=y) -> Point:
-            return (p[0] + x, p[1] + y)
+    Artwork shapes (background, outlined text and icons) sit in a Print-then-cut operation so they
+    show on the canvas and in the Print & Cut page; one unpainted contour per key sits in a Cut
+    operation, so only the contours are cut.
+    """
+    shapes: list[dict] = []
+    art_ids: list[int] = []
+    cut_ids: list[int] = []
+
+    def add(path: list, production: dict | None) -> int:
+        shape = {"id": len(shapes) + 1, "path": path}
+        if production:
+            shape["production"] = production
+        shapes.append(shape)
+        return shape["id"]
+
+    for key in keys:
+        def key_tx(p: Point, key=key) -> Point:
+            return (p[0] + key["x"], p[1] + key["y"])
 
         def art_tx(p: Point, key=key) -> Point:
             return (key["x"] + key["ox"] + p[0] * key["k"], key["y"] + key["oy"] + p[1] * key["k"])
 
         outline = rounded_rect(key_w, key_h, radius, key_tx)
-        members = [{"id": nested_id, "path": outline,
-                    "production": {"fill_color": bg, "line_color": bg}}]
-        nested_id += 1
+        art_ids.append(add(outline, {"fill_color": bg, "material": "Sticker vinyl"}))
         for prim in key["prims"]:
             if prim[0] == "fill":
                 _, d, colour = prim
@@ -210,29 +218,26 @@ def build(keys: list[dict], page_w: float, page_h: float, key_w: float, key_h: f
             else:
                 _, d, colour, width = prim
                 path = stroke_elements(d, width * key["k"], art_tx)
-            members.append({"id": nested_id, "path": path,
-                            "production": {"fill_color": colour, "line_color": colour}})
-            nested_id += 1
-        shapes.append({
-            "id": n,
-            "path": outline,
-            "production": {
-                "fill_color": bg, "line_color": bg, "material": "Sticker vinyl",
-                "group": {"kind": {"kind": "flatten"}, "members": members, "path": outline},
-            },
-        })
-    ids = [s["id"] for s in shapes]
+            art_ids.append(add(path, {"fill_color": colour, "material": "Sticker vinyl"}))
+        cut_ids.append(add(outline, {"material": "Sticker vinyl"}))
+    settings = {"power": 0.0, "speed_mm_per_min": 0.0, "passes": 1, "focus_mm": 0.0, "kerf_mm": 0.0,
+                "tabs": [], "tip": None, "deboss": False, "punch_diameter_mm": None}
     doc = {
         "stencilcraft": {"name": "stencilcraft", "version": 2},
         "board": {"width_mm": round(page_w, 3), "height_mm": round(page_h, 3)},
+        "board-setup": {"media": "printable sticker paper", "registration_marks": True},
         "kerf": {"width_mm": 0.0, "apply_to_exports": False},
-        "layers": [{"name": "Key legends", "visible": True, "members": ids}],
-        "operations": [{
-            "id": 1, "name": "Print then cut", "kind": "print-then-cut", "visible": True, "members": ids,
-            "settings": {"power": 0.0, "speed_mm_per_min": 0.0, "passes": 1, "focus_mm": 0.0, "kerf_mm": 0.0,
-                         "tabs": [], "tip": None, "deboss": False, "punch_diameter_mm": None},
-        }],
-        "next-shape-id": nested_id,
+        "layers": [
+            {"name": "Artwork", "visible": True, "members": art_ids},
+            {"name": "Cut contour", "visible": True, "members": cut_ids},
+        ],
+        "operations": [
+            {"id": 1, "name": "Print", "kind": "print-then-cut", "visible": True, "members": art_ids,
+             "settings": settings},
+            {"id": 2, "name": "Cut contour", "kind": "cut", "visible": True, "members": cut_ids,
+             "settings": settings},
+        ],
+        "next-shape-id": len(shapes) + 1,
         "images": [],
         "shapes": shapes,
     }
