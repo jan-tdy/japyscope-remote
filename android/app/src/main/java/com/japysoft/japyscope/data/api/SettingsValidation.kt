@@ -1,5 +1,8 @@
 package com.japysoft.japyscope.data.api
 
+/** A coordinate as the server parses it: always a '.' decimal point, whatever the phone's locale. */
+fun formatCoordinate(degrees: Double): String = String.format(java.util.Locale.US, "%.6f", degrees)
+
 /** Client-side mirror of webui/app.py's SETTINGS_NUMBER_RANGES, for inline
  * feedback before Save. The server stays the authoritative check. */
 enum class SettingsNumberField(val label: String, val min: Double, val max: Double, val maxExclusive: Boolean) {
