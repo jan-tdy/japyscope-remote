@@ -1158,6 +1158,26 @@ def test_hiding_update_status_does_not_immediately_bring_it_back():
     finally: conn.close(); os.unlink(path)
 
 
+def test_dismissed_update_screen_comes_back_for_the_next_update_run():
+    ui, conn, path = make_ui()
+    try:
+        ui.state.screen = "IDLE"
+        state = StateRepo(conn)
+        state.set("update_status", "running"); state.set("update_phase", "downloading")
+        ui.tick()
+        ui.handle("9")
+        assert ui.state.screen == "IDLE" and ui.state.update_dismissed
+
+        state.set("update_status", "idle")  # that run finished while the screen was hidden
+        ui.tick()
+        assert not ui.state.update_dismissed
+
+        state.set("update_status", "running"); state.set("update_phase", "checking")
+        ui.tick()
+        assert ui.state.screen == "UPDATE_STATUS"
+    finally: conn.close(); os.unlink(path)
+
+
 def test_update_finished_without_restart_returns_to_idle_and_clears_state():
     # The "already up to date" path (and a failure before anything was
     # actually touched) never restarts japyscope-app.service, so this
