@@ -761,3 +761,42 @@ def test_apply_and_check_do_not_downgrade_to_an_older_latest_release(tmp_path, m
     assert updater.current.resolve() == root / "releases" / "v0.10.0"
     assert not (root / "releases" / "v0.9.1").exists()
     assert written[-1] == {"status": "idle", "phase": "up_to_date"}
+
+
+def _stub_install(monkeypatch, tmp_path, downloads):
+    monkeypatch.setattr(update_module, "_select_asset", lambda _release: ({"name": "release.tar.gz", "browser_download_url": "unused"}, "hash"))
+    monkeypatch.setattr(update_module, "_download", lambda _url, path: (downloads.append(path.name), path.write_bytes(b"archive")))
+    monkeypatch.setattr(update_module, "_sha256", lambda _path: "hash")
+    extracted = tmp_path / "extracted"; extracted.mkdir(exist_ok=True)
+    monkeypatch.setattr(update_module, "_safe_extract", lambda *_args: extracted)
+    monkeypatch.setattr(update_module.shutil, "move", lambda _source, target: Path(target).mkdir())
+    monkeypatch.setattr(update_module.subprocess, "run", lambda *_a, **_k: SimpleNamespace(returncode=0))
+    monkeypatch.setattr(update_module, "_write_update_status", lambda **_fields: None)
+
+
+def test_rolled_back_tag_is_not_retried_until_a_newer_tag_appears(tmp_path, monkeypatch):
+    root = tmp_path / "root"; previous = root / "releases" / "v1"
+    previous.mkdir(parents=True); (root / "current").symlink_to(previous)
+    updater = Updater(root)
+    latest = {"tag_name": "v2"}
+    monkeypatch.setattr(updater, "latest", lambda: latest)
+    downloads = []
+    _stub_install(monkeypatch, tmp_path, downloads)
+    health = {"ok": False}
+    monkeypatch.setattr(updater, "_sync_system_files", lambda *_a, **_k: None)
+    monkeypatch.setattr(updater, "_health_check", lambda: None if health["ok"] else (_ for _ in ()).throw(UpdateError("unhealthy")))
+
+    with pytest.raises(UpdateError): updater.apply()
+    assert len(downloads) == 1
+    assert (root / "releases" / "v2").exists()
+
+    assert updater.check() == ("v2", False)
+    assert updater.apply() == "v1"
+    assert len(downloads) == 1
+    assert updater.current.resolve() == previous
+
+    health["ok"] = True
+    latest["tag_name"] = "v3"
+    assert updater.check() == ("v3", True)
+    assert updater.apply() == "v3"
+    assert not (root / ".rolled-back-tag").exists()

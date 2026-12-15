@@ -57,7 +57,9 @@ The previous symlink target is retained. If dependency installation,
 byte-compilation, service restart, or the 30-second systemd health check fails,
 the updater restores the previous symlink and restarts both application
 services. The failed version is left in `releases/` for diagnosis and will not
-be overwritten automatically.
+be overwritten automatically: its tag is recorded in `/opt/japyscope/.rolled-back-tag`
+and the updater skips it (no download, no restart) until a different tag is
+published. Delete that file to retry the same tag.
 
 Relevant log codes are `OTA-001` (network/API/update failure), `OTA-002`
 (checksum mismatch), and `OTA-003` (new release failed and rollback ran).
