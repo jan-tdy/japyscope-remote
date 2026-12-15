@@ -1,7 +1,7 @@
 # Cutting a release
 
 This is the process for publishing a version that devices in the field will
-actually pick up via OTA (`install/update.py`, checked hourly-ish by the
+actually pick up via OTA (`install/update.py`, checked daily by the
 `japyscope-update.timer` systemd timer, or on demand — see below).
 
 ## What `install/update.py` actually requires
@@ -14,7 +14,8 @@ is strict on purpose:
   towards this — see below). More or fewer application assets, and
   `apply()` refuses to install anything.
 - That tarball must extract to a single top-level directory containing (at
-  minimum) `firmware/main.py`, `webui/app.py`, and `requirements.lock` —
+  minimum) `firmware/main.py`, `webui/app.py`, `requirements.lock`, and
+  `requirements-pyindi.lock` —
   i.e. it needs to be this repo's tracked tree at that tag, not some other
   subset of files.
 - The asset needs a verifiable SHA-256: either GitHub's own asset `digest`

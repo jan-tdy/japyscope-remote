@@ -39,8 +39,14 @@ visudo -cf "$sudoers_tmp"
 mv "$sudoers_tmp" /etc/sudoers.d/japyscope
 trap - EXIT
 
+timer_changed=0
+cmp -s "$source_dir/install/systemd/japyscope-update.timer" /etc/systemd/system/japyscope-update.timer || timer_changed=1
 install -o root -g root -m 644 "$source_dir"/install/systemd/* /etc/systemd/system/
-if [[ -d /run/systemd/system ]]; then systemctl daemon-reload; fi
+if [[ -d /run/systemd/system ]]; then
+  systemctl daemon-reload
+  # A running timer keeps its old schedule until restarted; try-restart leaves a disabled one alone.
+  if [[ $timer_changed -eq 1 ]]; then systemctl try-restart japyscope-update.timer; fi
+fi
 
 # Advertises the webui over mDNS/DNS-SD so the Android app (android/) can
 # find this device by browsing instead of needing an exact hostname.
