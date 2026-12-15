@@ -162,6 +162,8 @@ jobs:
             # The release (e.g. the changelog draft) may predate this run.
             if [[ ${#PRERELEASE[@]} -gt 0 ]]; then gh release edit "$TAG" --prerelease; fi
           else
-            gh release create "$TAG" "${FILES[@]}" "${PRERELEASE[@]}" \
+            # A draft is invisible to /releases/latest: devices must not see the
+            # release before build-venv-trixie-armhf.yml has attached its asset.
+            gh release create "$TAG" "${FILES[@]}" "${PRERELEASE[@]}" --draft \
               --title "$TAG" --generate-notes
           fi

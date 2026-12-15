@@ -68,10 +68,19 @@ release is still fully installable without it.
 5. **The GitHub Action takes it from there**: on seeing the new tag, it
    builds `japyscope-remote-<tag>.tar.gz` via `git archive`, computes its
    SHA-256 into `<asset>.sha256`, and creates (or updates) the GitHub
-   Release for that tag with both files attached and auto-generated
-   release notes. Check the *Actions* tab if you want to watch it run, and
+   Release for that tag (as a draft, see step 6) with both files attached
+   and auto-generated release notes. Check the *Actions* tab if you want to watch it run, and
    the repo's *Releases* page afterward to confirm exactly one `.tar.gz` +
    its `.sha256` are attached.
+
+6. **Publish the draft once both workflows have finished.** The release
+   stays a draft (invisible to `/releases/latest`, so no device sees it)
+   until you publish it by hand. Wait for `release.yml` *and*
+   `build-venv-trixie-armhf.yml` to go green first: a Trixie device that
+   updates before the venv asset is attached falls back to the slow
+   on-device build, which on a Pi Zero W is what ends in timeouts and
+   `OTA-003` rollbacks. If the venv workflow failed, publishing anyway is
+   fine; those devices just build on the device.
 
 6. **Devices pick it up**:
    - Automatically, next time `japyscope-update.timer` fires (daily, plus
@@ -152,5 +161,5 @@ git archive --format=tar.gz --prefix="japyscope-remote-${TAG}/" \
 sha256sum "japyscope-remote-${TAG}.tar.gz" > "japyscope-remote-${TAG}.tar.gz.sha256"
 gh release create "$TAG" \
   "japyscope-remote-${TAG}.tar.gz" "japyscope-remote-${TAG}.tar.gz.sha256" \
-  --title "$TAG" --generate-notes
+  --title "$TAG" --generate-notes --draft
 ```
