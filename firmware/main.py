@@ -10,7 +10,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from firmware.hal.backlight import make_backlight
 from firmware.hal.display import make_display
@@ -232,7 +232,11 @@ def main(argv: Optional[list[str]] = None) -> int:
                 name="telescope-event-flush",
             )
             flush_thread.start()
-            ui.run()
+            try:
+                ui.run()
+            finally:
+                # Before the db_session closes: stopping a held jog writes mount_busy.
+                _best_effort("stop mount motion", lambda: getattr(ui, "stop_motion", lambda: None)())
         return 0
     except StartupInterrupted:
         logging.getLogger(__name__).info("Shutdown requested during startup")
@@ -269,17 +273,21 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 1
     finally:
         flush_stop_event.set()
-        stop_motion = getattr(ui, "stop_motion", None)
-        if stop_motion is not None:
-            stop_motion()
         if input_hal is not None:
-            input_hal.close()
+            _best_effort("close input", input_hal.close)
         if indi is not None:
-            indi.disconnect()
+            _best_effort("disconnect INDI", indi.disconnect)
         if manager is not None:
-            manager.stop()
+            _best_effort("stop indiserver", manager.stop)
         if flush_thread is not None:
             flush_thread.join(timeout=5.0)
+
+
+def _best_effort(description: str, step: Callable[[], object]) -> None:
+    try:
+        step()
+    except Exception:
+        logging.getLogger(__name__).exception("Shutdown step failed: %s", description)
 
 
 if __name__ == "__main__":
