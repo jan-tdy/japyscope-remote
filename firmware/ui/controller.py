@@ -254,6 +254,7 @@ class UIState:
     bt_scan_results: list[tuple[str, str]] = field(default_factory=list)  # (mac, name)
     update_last_phase: str = ""
     update_dismissed: bool = False
+    idle_clock_minute: int = -1  # epoch minute last drawn on the Home clock
 
 
 class ControllerUI:
@@ -450,6 +451,8 @@ class ControllerUI:
             elif remaining != s.access_last_remaining:
                 s.access_last_remaining = remaining
                 self.render(coalesce=True)
+        if s.screen == "IDLE" and int(now // 60) != s.idle_clock_minute:
+            self.render(coalesce=True)
         self._poll_update_status()
         self._poll_wake_access_code()
         self._poll_parking()
@@ -1025,13 +1028,14 @@ class ControllerUI:
             ]
         elif screen == "IDLE":
             aligned = self._truth(self.runtime.get("aligned", "false"))
+            s.idle_clock_minute = int(self.clock() // 60)
             now = datetime.fromtimestamp(self.clock(), tz=timezone.utc)
             try:
                 now = now.astimezone(ZoneInfo(self.settings.get("timezone", "UTC")))
             except (TypeError, ValueError, ZoneInfoNotFoundError):
                 pass
             lines = self._visible(
-                f"JapyScope {now:%H:%M:%S}", [self._t(k) for k in self.HOME],
+                f"JapyScope {now:%H:%M}", [self._t(k) for k in self.HOME],
                 self._t("home.aligned") if aligned else self._t("home.not_aligned"),
             )
         elif screen == "MENU":

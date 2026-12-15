@@ -832,7 +832,7 @@ def test_idle_screen_clock_uses_the_injectable_utc_clock_not_the_os_wall_clock()
     try:
         ui.clock = lambda: 1_700_000_000.0  # 2023-11-14T22:13:20Z
         ui._set("IDLE")
-        assert any("22:13:20" in line for line in ui.display.lines)
+        assert any("22:13" in line for line in ui.display.lines)
     finally: conn.close(); os.unlink(path)
 
 
@@ -845,7 +845,7 @@ def test_idle_screen_clock_honors_the_configured_site_timezone():
         SettingsRepo(conn).set("timezone", "Europe/Madrid")
         ui.clock = lambda: 1_700_000_000.0  # 2023-11-14T22:13:20Z == 23:13:20 CET
         ui._set("IDLE")
-        assert any("23:13:20" in line for line in ui.display.lines)
+        assert any("23:13" in line for line in ui.display.lines)
     finally: conn.close(); os.unlink(path)
 
 
@@ -855,7 +855,26 @@ def test_idle_screen_clock_falls_back_to_utc_on_invalid_timezone():
         SettingsRepo(conn).set("timezone", "not/a/real/zone")
         ui.clock = lambda: 1_700_000_000.0  # 2023-11-14T22:13:20Z
         ui._set("IDLE")  # must not raise
-        assert any("22:13:20" in line for line in ui.display.lines)
+        assert any("22:13" in line for line in ui.display.lines)
+    finally: conn.close(); os.unlink(path)
+
+
+def test_idle_clock_is_redrawn_when_the_minute_changes():
+    ui, conn, path = make_ui()
+    try:
+        now = [1_700_000_000.0]  # 22:13:20Z
+        ui.clock = lambda: now[0]
+        ui._set("IDLE")
+        assert any("22:13" in line for line in ui.display.lines)
+        assert not any(":20" in line for line in ui.display.lines)
+
+        now[0] += 30  # same minute: nothing to redraw
+        ui.tick()
+        assert any("22:13" in line for line in ui.display.lines)
+
+        now[0] += 95  # 22:15:25
+        ui.tick()
+        assert any("22:15" in line for line in ui.display.lines)
     finally: conn.close(); os.unlink(path)
 
 
