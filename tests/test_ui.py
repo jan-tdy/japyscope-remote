@@ -4350,3 +4350,38 @@ def test_location_on_the_equator_or_prime_meridian_still_counts_as_set():
         obj = ui._with_live_alt(SearchResult("M31", "00h42m44s", "+41°16′09″", "Galaxy", "builtin"))
         assert obj.alt is not None
     finally: conn.close(); os.unlink(path)
+
+
+def test_blank_smartsearch_query_does_not_list_the_whole_catalog():
+    class Offline:
+        def get(self, *args, **kwargs): raise requests.ConnectionError("offline")
+    objects = [SearchResult("Vega"), SearchResult("Deneb")]
+    for query in ("", " ", "  ", "-"):
+        results, _online = SmartSearch(session=Offline()).search(query, objects)
+        assert results == []
+    ui, conn, path = make_ui()
+    try:
+        ui.state.screen = "TYPE"; ui.state.text = "  "
+        ui.handle(ENC_PUSH)
+        assert ui.state.screen == "TYPE"  # nothing to search for yet
+    finally: conn.close(); os.unlink(path)
+
+
+def test_leaving_a_menu_subscreen_keeps_the_cursor_on_its_item():
+    # The Menu order is configurable, so the item is not necessarily the first row.
+    ui, conn, path = make_ui()
+    try:
+        for screen, item in (("LOCATION", "menu.location"), ("ABOUT", "menu.about"), ("TIME_SYNC", "menu.time_sync")):
+            ui._set(screen)
+            ui.handle("9")
+            assert ui.state.screen == "MENU"
+            assert ui.state.index == ui.menu.index(item), screen
+        ui.state.screen = "MENU"; ui.state.index = ui.menu.index("menu.sudo_password"); ui.handle(ENC_PUSH)
+        assert ui.state.screen == "SUDO_SET"
+        ui.handle(FN2)
+        assert ui.state.index == ui.menu.index("menu.sudo_password")
+        ui.handle(ENC_PUSH)
+        for digit in "1234": ui.handle(digit)
+        assert ui.state.screen == "MENU"
+        assert ui.state.index == ui.menu.index("menu.sudo_password")
+    finally: conn.close(); os.unlink(path)
