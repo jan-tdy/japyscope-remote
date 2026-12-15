@@ -462,10 +462,24 @@ class Updater:
         if not self.current.is_symlink() or not self.current.exists(): return None
         return self.current.resolve().name
 
+    @property
+    def _rolled_back_marker(self) -> Path:
+        return self.root / ".rolled-back-tag"
+
+    def _is_new_release(self, tag: str, current: Optional[str]) -> bool:
+        """`_is_update`, except that the tag the last update rolled back from
+        stays skipped until a different tag is published."""
+        if not _is_update(tag, current): return False
+        if current is None: return True
+        try:
+            return self._rolled_back_marker.read_text().strip() != tag
+        except OSError:
+            return True
+
     def check(self) -> tuple[str, bool]:
         tag = self.latest().get("tag_name", "").strip()
         if not tag: raise UpdateError("latest release has no tag_name")
-        return tag, _is_update(tag, self.current_version())
+        return tag, self._is_new_release(tag, self.current_version())
 
     def apply(self) -> str:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -483,10 +497,11 @@ class Updater:
                 if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):
                     raise UpdateError("unsafe release tag")
                 current = self.current_version()
-                if not _is_update(tag, current):
-                    # Same tag, or an older one: /releases/latest is ordered by
+                if not self._is_new_release(tag, current):
+                    # Same tag, or an older one (/releases/latest is ordered by
                     # creation date, so a backport published after a newer
-                    # release must not downgrade the device.
+                    # release must not downgrade the device), or the tag the
+                    # last update already rolled back from.
                     _write_update_status(status="idle", phase="up_to_date")
                     return current or tag
                 target = self.releases / tag
@@ -570,12 +585,20 @@ class Updater:
                 # up actually sees "success" on its first boot-time state
                 # read, instead of racing its own restart to write it.
                 _write_update_status(status="success", phase="done", tag=tag)
+                try:
+                    self._rolled_back_marker.unlink(missing_ok=True)
+                except OSError:
+                    pass  # stale marker only ever names a tag that is now current
                 subprocess.run(["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"], check=True, timeout=30)
                 self._health_check()
             except (OSError, subprocess.SubprocessError, UpdateError) as exc:
                 logger.error("OTA-003 new release failed health check; rolling back: %s", exc)
                 if previous is not None:
                     self._flip(previous)
+                    try:
+                        self._rolled_back_marker.write_text(tag)
+                    except OSError:
+                        logger.warning("could not record %s as rolled back", tag)
                     # Match the OS-level files back to the release we're
                     # rolling back to — a release built before this sync
                     # step existed has no such script, in which case the
