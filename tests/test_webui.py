@@ -1328,6 +1328,26 @@ def test_api_returns_json_401_without_a_session(tmp_path):
         assert response.get_json() == {"error": "Not logged in."}
 
 
+@pytest.mark.parametrize("body", [[1], "text", 5, None, True])
+@pytest.mark.parametrize("path", [
+    "/api/v1/status", "/api/v1/catalog", "/api/v1/catalog/1/rename", "/api/v1/catalog/1/items",
+    "/api/v1/catalog/items/1/edit", "/api/v1/alerts/dismiss", "/api/v1/settings",
+    "/api/v1/system", "/api/v1/controls",
+])
+def test_api_non_object_json_body_is_not_a_server_error(tmp_path, path, body):
+    client, _ = api_authenticated_client(tmp_path)
+    response = client.post(path, json=body, headers=API_HEADERS)
+    assert response.status_code < 500, (path, body)
+
+
+def test_api_login_with_non_object_json_body_is_refused(tmp_path):
+    app = create_app(str(tmp_path / "web.db"))
+    app.config.update(TESTING=True)
+    for body in ([1], "text", 5, None):
+        response = app.test_client().post("/api/v1/login", json=body, headers=API_HEADERS)
+        assert response.status_code in (400, 401), body
+
+
 def test_html_pages_still_redirect_to_login_without_a_session(tmp_path):
     app = create_app(str(tmp_path / "web.db"))
     app.config.update(TESTING=True)

@@ -437,6 +437,12 @@ def _menu_items(repo: SettingsRepo) -> list[tuple[str, str]]:
     return [(key, translate(key, "en")) for key in menu_order(repo.get(MENU_ORDER_SETTING, ""))]
 
 
+def _json_payload() -> dict:
+    """The request's JSON body, or {} when it is missing or not an object."""
+    payload = request.get_json(silent=True)
+    return payload if isinstance(payload, dict) else {}
+
+
 def _public_settings(repo: SettingsRepo) -> dict[str, str]:
     """The JSON API's view of `settings` -- the same fields settings.html
     actually renders (SETTINGS_FIELDS + TOGGLE_FIELDS), never the full
@@ -1318,7 +1324,7 @@ def create_app(
 
     @app.route("/api/v1/login", methods=["POST"])
     def api_login():
-        payload = request.get_json(silent=True) or {}
+        payload = _json_payload()
         code = str(payload.get("code", "")).strip()
         ok, message, status = consume_access_code(code, request.remote_addr or "unknown")
         if not ok:
@@ -1338,7 +1344,7 @@ def create_app(
     @auth_required
     def api_status():
         if request.method == "POST":
-            payload = request.get_json(silent=True) or {}
+            payload = _json_payload()
             session["live_position"] = payload.get("action") == "start"
         with db_session(app.config["DATABASE"]) as conn:
             state = _public_state(StateRepo(conn).all())
@@ -1359,7 +1365,7 @@ def create_app(
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if request.method == "POST":
-                payload = request.get_json(silent=True) or {}
+                payload = _json_payload()
                 name = str(payload.get("name", "")).strip()
                 if not name or len(name) > 80:
                     return jsonify(error="Catalog name is required and must be at most 80 characters"), 400
@@ -1374,7 +1380,7 @@ def create_app(
     @app.route("/api/v1/catalog/<int:catalog_id>/rename", methods=["POST"])
     @auth_required
     def api_catalog_rename(catalog_id: int):
-        payload = request.get_json(silent=True) or {}
+        payload = _json_payload()
         name = str(payload.get("name", "")).strip()
         if not name or len(name) > 80:
             return jsonify(error="Catalog name is required and must be at most 80 characters"), 400
@@ -1401,7 +1407,7 @@ def create_app(
     @app.route("/api/v1/catalog/<int:catalog_id>/items", methods=["POST"])
     @auth_required
     def api_item_add(catalog_id: int):
-        payload = request.get_json(silent=True) or {}
+        payload = _json_payload()
         name = str(payload.get("name", "")).strip()
         if not name or len(name) > 120:
             return jsonify(error="Object name is required and must be at most 120 characters"), 400
@@ -1423,7 +1429,7 @@ def create_app(
     @app.route("/api/v1/catalog/items/<int:item_id>/edit", methods=["POST"])
     @auth_required
     def api_item_edit(item_id: int):
-        payload = request.get_json(silent=True) or {}
+        payload = _json_payload()
         name = str(payload.get("name", "")).strip()
         if not name or len(name) > 120:
             return jsonify(error="Object name is required and must be at most 120 characters"), 400
@@ -1495,7 +1501,7 @@ def create_app(
     @app.route("/api/v1/alerts/dismiss", methods=["POST"])
     @auth_required
     def api_dismiss_fatal_alert():
-        payload = request.get_json(silent=True) or {}
+        payload = _json_payload()
         with db_session(app.config["DATABASE"]) as conn:
             SettingsRepo(conn).set(FATAL_ALERT_ACK_SETTING, str(payload.get("id", "")))
         return jsonify(ok=True)
@@ -1578,7 +1584,7 @@ def create_app(
         with db_session(app.config["DATABASE"]) as conn:
             repo = SettingsRepo(conn)
             if request.method == "POST":
-                payload = request.get_json(silent=True) or {}
+                payload = _json_payload()
                 values_in: dict[str, str] = {}
                 for key in SETTINGS_FIELDS:
                     if key in payload:
@@ -1600,7 +1606,7 @@ def create_app(
         with db_session(app.config["DATABASE"]) as conn:
             repo = SettingsRepo(conn)
             if request.method == "POST":
-                payload = request.get_json(silent=True) or {}
+                payload = _json_payload()
                 action = str(payload.get("action", ""))
                 if action == "configure-wifi-secondary":
                     ssid = str(payload.get("ssid", "")).strip()
@@ -1659,7 +1665,7 @@ def create_app(
         with db_session(app.config["DATABASE"]) as conn:
             repo = SettingsRepo(conn)
             if request.method == "POST":
-                payload = request.get_json(silent=True) or {}
+                payload = _json_payload()
                 action = str(payload.get("action", ""))
                 if action == "set-language":
                     language = str(payload.get("language", ""))
