@@ -4323,3 +4323,30 @@ def test_process_teardown_aborts_a_park_in_progress():
         ui.stop_motion()
         assert ui.indi.aborted is True
     finally: conn.close(); os.unlink(path)
+
+
+def test_unset_location_hides_altitudes_and_skips_the_horizon_warning():
+    # 0/0 is the untouched default: the driver already treats it as unset,
+    # so the UI must not invent altitudes (or "Below horizon") from it.
+    ui, conn, path = make_ui()
+    try:
+        ui.clock = lambda: 1_700_000_000.0
+        StateRepo(conn).set("aligned", "true")
+        ui.state.screen = "CATALOG_MENU"; ui.state.index = ui.CATALOG.index("Messier"); ui.handle(ENC_PUSH)
+        assert ui.state.screen == "LIST"
+        assert all(item.alt is None for item in ui.state.list_items)
+        assert ui._rise_estimate(ui.state.list_items[0]) is None
+        ui.state.index = 0; ui.handle(ENC_PUSH)
+        assert ui.state.screen == "SLEW"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_location_on_the_equator_or_prime_meridian_still_counts_as_set():
+    ui, conn, path = make_ui()
+    try:
+        ui.clock = lambda: 1_700_000_000.0
+        SettingsRepo(conn).set("latitude", "0.0")
+        SettingsRepo(conn).set("longitude", "10.0")
+        obj = ui._with_live_alt(SearchResult("M31", "00h42m44s", "+41°16′09″", "Galaxy", "builtin"))
+        assert obj.alt is not None
+    finally: conn.close(); os.unlink(path)

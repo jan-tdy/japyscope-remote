@@ -1992,13 +1992,10 @@ class ControllerUI:
             return obj
         ra_deg = astro.ra_to_degrees(obj.ra)
         dec_deg = astro.dec_to_degrees(obj.dec)
-        if ra_deg is None or dec_deg is None:
+        site = self._observer_location()
+        if ra_deg is None or dec_deg is None or site is None:
             return obj
-        try:
-            latitude = float(self.settings.get("latitude", "0.0"))
-            longitude = float(self.settings.get("longitude", "0.0"))
-        except (TypeError, ValueError):
-            return obj
+        latitude, longitude = site
         now = self.clock()
         # Catalog RA/Dec are J2000; GOTO precesses to the date, so the altitude must too.
         ra_deg, dec_deg = astro.precess_j2000_to_date(ra_deg, dec_deg, now)
@@ -2014,13 +2011,10 @@ class ControllerUI:
         date, like `_with_live_alt()`'s altitude and GOTO."""
         ra_deg = astro.ra_to_degrees(obj.ra)
         dec_deg = astro.dec_to_degrees(obj.dec)
-        if ra_deg is None or dec_deg is None:
+        site = self._observer_location()
+        if ra_deg is None or dec_deg is None or site is None:
             return None
-        try:
-            latitude = float(self.settings.get("latitude", "0.0"))
-            longitude = float(self.settings.get("longitude", "0.0"))
-        except (TypeError, ValueError):
-            return None
+        latitude, longitude = site
         now = self.clock()
         ra_deg, dec_deg = astro.precess_j2000_to_date(ra_deg, dec_deg, now)
         return astro.hours_until_rise(ra_deg, dec_deg, latitude, longitude, now)
@@ -2479,14 +2473,20 @@ class ControllerUI:
         except (NotImplementedError, ConnectionError) as exc:
             logger.error("INDI-002 setting time failed: %s", exc)
 
+    def _observer_location(self) -> Optional[tuple[float, float]]:
+        """(latitude, longitude) when a real site is configured. The untouched
+        0/0 default counts as unset, so the UI neither shows altitudes nor
+        warns "below horizon" for a site the owner never entered."""
+        location = self._valid_location()
+        return None if location == (0.0, 0.0) else location
+
     def _driver_site(self) -> Optional[tuple[float, float, float]]:
         """(latitude, longitude, elevation) to send to the driver, or None.
 
-        The untouched 0/0 default counts as unset: the driver's alignment
-        database keeps the first site it is given for the driver's lifetime,
-        so sending the default would pin it there."""
-        location = self._valid_location()
-        if location is None or location == (0.0, 0.0):
+        The driver's alignment database keeps the first site it is given
+        for the driver's lifetime, so the unset 0/0 default must not be sent."""
+        location = self._observer_location()
+        if location is None:
             return None
         try:
             elevation = float(self.settings.get("elevation_m", "0"))
