@@ -928,3 +928,14 @@ def test_apply_refuses_to_download_when_the_disk_is_nearly_full(tmp_path, monkey
     with pytest.raises(UpdateError, match="free disk space"):
         updater.apply()
     assert not target.exists()
+
+
+def test_apply_syncs_system_files_only_after_the_release_is_live(tmp_path, monkeypatch):
+    # The sync starts units a release adds; they must run the new code, not the old `current`.
+    calls = []
+    updater, target = _apply_with_fake_release(tmp_path, monkeypatch, lambda: None)
+    real_flip = updater._flip
+    monkeypatch.setattr(updater, "_flip", lambda t: (calls.append("flip"), real_flip(t))[1])
+    monkeypatch.setattr(updater, "_sync_system_files", lambda *_a, **_k: calls.append(f"sync:{updater.current.resolve().name}"))
+    updater.apply()
+    assert calls == ["flip", "sync:new"]
