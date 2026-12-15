@@ -426,6 +426,12 @@ class ControllerUI:
         a clock injected in place of `time.time` drives both, as the tests need."""
         return time.monotonic() if self.clock is time.time else self.clock()
 
+    @staticmethod
+    def _poll_due(last_at: float, mono: float, interval: float) -> bool:
+        """0.0 means never polled: monotonic time is small just after boot,
+        so the first poll must not wait for `interval` seconds of uptime."""
+        return last_at == 0.0 or mono - last_at >= interval
+
     def tick(self) -> None:
         now = self.clock()
         mono = self._mono()
@@ -435,7 +441,7 @@ class ControllerUI:
             if axis_state.direction and mono - axis_state.started_at >= JOG_HOLD_TIMEOUT_SECONDS:
                 axis_state.blocked_key = axis_state.key
                 self._stop_jog_axis(axis, "jog hold timeout")
-        if mono - s.last_status_at >= 2:
+        if self._poll_due(s.last_status_at, mono, 2):
             self._refresh_status()
             # From when the read finished, so slow (timing-out) reads can't run back-to-back.
             s.last_status_at = self._mono()
@@ -445,10 +451,10 @@ class ControllerUI:
                 # whole slew, only updating once something else (a keypress,
                 # the eventual TRACK transition) forced a render anyway.
                 self.render(coalesce=True)
-        if mono - s.last_diagnostics_at >= DIAGNOSTICS_POLL_SECONDS:
+        if self._poll_due(s.last_diagnostics_at, mono, DIAGNOSTICS_POLL_SECONDS):
             self._refresh_diagnostics()
             s.last_diagnostics_at = self._mono()
-        if mono - s.last_debug_logging_at >= DEBUG_LOGGING_POLL_SECONDS:
+        if self._poll_due(s.last_debug_logging_at, mono, DEBUG_LOGGING_POLL_SECONDS):
             self._poll_debug_logging()
             self._poll_site_change()
             s.last_debug_logging_at = self._mono()

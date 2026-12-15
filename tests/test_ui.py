@@ -4215,3 +4215,15 @@ def test_timeouts_follow_monotonic_time_not_the_wall_clock(monkeypatch):
         assert ui.indi.jog_stops == ["E"]
         assert ui.state.last_status_at == monotonic_now[0]
     finally: conn.close(); os.unlink(path)
+
+
+def test_first_tick_polls_even_when_uptime_is_below_the_poll_intervals(monkeypatch):
+    ui, conn, path = make_ui()
+    try:
+        monkeypatch.setattr(time, "monotonic", lambda: 1.0)  # controller started right after boot
+        calls = []
+        monkeypatch.setattr(ui, "_refresh_diagnostics", lambda: calls.append("diagnostics"))
+        monkeypatch.setattr(ui, "_poll_debug_logging", lambda: calls.append("debug"))
+        ui.tick()
+        assert "diagnostics" in calls and "debug" in calls
+    finally: conn.close(); os.unlink(path)
