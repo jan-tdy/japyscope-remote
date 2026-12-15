@@ -4385,3 +4385,35 @@ def test_leaving_a_menu_subscreen_keeps_the_cursor_on_its_item():
         assert ui.state.screen == "MENU"
         assert ui.state.index == ui.menu.index("menu.sudo_password")
     finally: conn.close(); os.unlink(path)
+
+
+def test_leaving_a_catalog_list_returns_to_the_row_that_opened_it():
+    ui, conn, path = make_ui()
+    try:
+        repo = CatalogRepo(conn)
+        ids = [repo.create_catalog(name) for name in ("A", "B", "C")]
+        repo.add_item(ids[2], "V445 Her", "18:24:11", "+12:09")
+        ui.state.screen = "CATALOG_MENU"; ui.state.index = ui.CATALOG.index("Messier"); ui.handle(ENC_PUSH)
+        assert ui.state.screen == "LIST"
+        ui.handle("9")
+        assert (ui.state.screen, ui.state.index) == ("CATALOG_MENU", ui.CATALOG.index("Messier"))
+
+        ui.state.screen = "CUSTOM_CATALOGS"; ui.state.index = 2; ui.handle(ENC_PUSH)
+        assert ui.state.screen == "LIST"
+        ui.handle("9")
+        assert (ui.state.screen, ui.state.index) == ("CUSTOM_CATALOGS", 2)
+        ui.handle("9")
+        assert (ui.state.screen, ui.state.index) == ("CATALOG_MENU", 1)
+    finally: conn.close(); os.unlink(path)
+
+
+def test_leaving_a_list_whose_catalog_was_deleted_meanwhile_falls_back_to_the_first_row():
+    ui, conn, path = make_ui()
+    try:
+        repo = CatalogRepo(conn)
+        ids = [repo.create_catalog(name) for name in ("A", "B")]
+        ui.state.screen = "CUSTOM_CATALOGS"; ui.state.index = 1; ui.handle(ENC_PUSH)
+        repo.delete_catalog(ids[1])
+        ui.handle("9")
+        assert (ui.state.screen, ui.state.index) == ("CUSTOM_CATALOGS", 0)
+    finally: conn.close(); os.unlink(path)
