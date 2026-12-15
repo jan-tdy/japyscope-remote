@@ -84,3 +84,38 @@ echo NOT-BLOCKED
         result = run_guard(make(tmp / "same"), version="v0.7.0", force=False, active_dir_name="v0.7.0")
         assert result.returncode == 0, result.stderr
         assert "NOT-BLOCKED" in result.stdout
+
+
+def test_rerun_keeps_the_live_release_without_a_marker_and_removes_a_stale_one(tmp_path):
+    # An OTA-installed release (no .install-complete) that `current` points at
+    # is running: install.sh must keep it. A leftover directory that is not
+    # current is an interrupted install and is still removed.
+    installer = read("install/install.sh")
+    start = installer.index('marker="$release_dir/.install-complete"')
+    end = installer.index("if [[ -e $release_dir ]]; then", start)
+    block = installer[start:end]
+
+    def run(live, stale):
+        releases = tmp_path / "releases"
+        releases.mkdir(exist_ok=True)
+        for name in ("v1.2.3", "v1.2.4"):
+            (releases / name).mkdir(exist_ok=True)
+            (releases / name / "app.py").write_text("x")
+        current = tmp_path / "current"
+        current.unlink(missing_ok=True)
+        current.symlink_to(releases / live)
+        script = f"""
+set -euo pipefail
+release_dir={releases / stale}
+{block.replace("/opt/japyscope/current", str(current))}
+"""
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True), releases / stale
+
+    result, release = run(live="v1.2.3", stale="v1.2.3")
+    assert result.returncode == 0, result.stderr
+    assert (release / "app.py").exists()
+    assert (release / ".install-complete").exists()
+
+    result, release = run(live="v1.2.3", stale="v1.2.4")
+    assert result.returncode == 0, result.stderr
+    assert not release.exists()
