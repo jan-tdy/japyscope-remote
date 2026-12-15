@@ -731,6 +731,8 @@ def create_app(
         @wraps(view)
         def wrapped(*args, **kwargs):
             if not session.get("authenticated"):
+                if request.path.startswith("/api/v1/"):
+                    return jsonify(error="Not logged in."), 401
                 return redirect(url_for("login"))
             return view(*args, **kwargs)
         return wrapped
