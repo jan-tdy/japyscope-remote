@@ -578,8 +578,6 @@ class Updater:
                 # predated that flag). Must run — and its systemd unit
                 # copy + daemon-reload land — before the restart below, or
                 # that restart still runs under the old unit definitions.
-                # The restart below stops the app, so never while the mount is moving.
-                _wait_for_mount_idle()
                 self._sync_system_files(target)
                 self._flip(target)
                 # Written before the restart below (which kills this very
@@ -591,6 +589,8 @@ class Updater:
                     self._rolled_back_marker.unlink(missing_ok=True)
                 except OSError:
                     pass  # stale marker only ever names a tag that is now current
+                # Stopping the app stops the mount's motion, so never while it is moving.
+                _wait_for_mount_idle()
                 subprocess.run(["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"], check=True, timeout=30)
                 self._health_check()
                 try:
@@ -614,6 +614,7 @@ class Updater:
                     # in place rather than erroring the rollback over it.
                     self._sync_system_files(previous, required=False)
                     _write_update_status(status="failed", phase="rolled_back", error=str(exc)[:160])
+                    _wait_for_mount_idle()
                     subprocess.run(["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"], check=False, timeout=30)
                 else:
                     _write_update_status(status="failed", phase="failed", error=str(exc)[:160])

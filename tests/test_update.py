@@ -849,4 +849,19 @@ def test_apply_waits_for_the_mount_to_be_idle_before_restarting_the_app(tmp_path
     monkeypatch.setattr(update_module, "_wait_for_mount_idle", lambda *a, **k: calls.append("wait-idle"))
     assert updater.apply() == "new"
     restart = ["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"]
-    assert calls.index("wait-idle") < calls.index(restart)
+    # Directly before the restart: the system-file sync takes long enough for a jog to start.
+    assert calls[calls.index(restart) - 1] == "wait-idle"
+
+
+def test_apply_waits_for_an_idle_mount_before_the_rollback_restart_too(tmp_path, monkeypatch):
+    def unhealthy():
+        raise UpdateError("not healthy")
+    calls = []
+    updater, _target = _apply_with_fake_release(tmp_path, monkeypatch, unhealthy)
+    monkeypatch.setattr(update_module.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(returncode=0))
+    monkeypatch.setattr(update_module, "_wait_for_mount_idle", lambda *a, **k: calls.append("wait-idle"))
+    with pytest.raises(UpdateError):
+        updater.apply()
+    restart = ["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"]
+    rollback_restart = len(calls) - 1 - calls[::-1].index(restart)
+    assert calls[rollback_restart - 1] == "wait-idle"
