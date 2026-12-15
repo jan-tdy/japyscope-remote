@@ -5,6 +5,7 @@ import argparse
 import csv
 import io
 import ipaddress
+import json
 import logging
 import math
 import os
@@ -26,6 +27,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import requests
 from defusedxml.common import DefusedXmlException
 from flask import Flask, Response, abort, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
+from werkzeug.routing import IntegerConverter
 from xml.etree.ElementTree import ParseError
 
 from firmware.indi.manager import DEFAULT_DRIVER_BINARY, find_driver_child
@@ -437,10 +439,24 @@ def _menu_items(repo: SettingsRepo) -> list[tuple[str, str]]:
     return [(key, translate(key, "en")) for key in menu_order(repo.get(MENU_ORDER_SETTING, ""))]
 
 
+class _RowIdConverter(IntegerConverter):
+    """Path integer that fits SQLite's signed 64-bit INTEGER; larger ids 404."""
+
+    def __init__(self, url_map):
+        super().__init__(url_map, max=2**63 - 1)
+
+
 def _json_payload() -> dict:
-    """The request's JSON body, or {} when it is missing or not an object."""
+    """The request's JSON body, or {} when it is missing, not an object, or
+    holds a string SQLite cannot store (a lone surrogate)."""
     payload = request.get_json(silent=True)
-    return payload if isinstance(payload, dict) else {}
+    if not isinstance(payload, dict):
+        return {}
+    try:
+        json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        return {}
+    return payload
 
 
 def _public_settings(repo: SettingsRepo) -> dict[str, str]:
@@ -702,6 +718,7 @@ def create_app(
     action_runner: Callable[[list[str]], None] = _default_action_runner,
 ) -> Flask:
     app = Flask(__name__)
+    app.url_map.converters["rowid"] = _RowIdConverter
     app.config.update(
         DATABASE=db_path or os.environ.get("JAPYSCOPE_DB_PATH", "/var/lib/japyscope/japyscope.db"),
         # Whatever level this process actually started at (main()'s --log-level/
@@ -934,7 +951,7 @@ def create_app(
             flash("A catalog with that name already exists.", "error")
         return redirect(url_for("catalog"))
 
-    @app.route("/catalog/<int:catalog_id>/rename", methods=["POST"])
+    @app.route("/catalog/<rowid:catalog_id>/rename", methods=["POST"])
     @auth_required
     def catalog_rename(catalog_id: int):
         name = request.form.get("name", "").strip()
@@ -948,7 +965,7 @@ def create_app(
             flash("A catalog with that name already exists.", "error")
         return redirect(url_for("catalog"))
 
-    @app.route("/catalog/<int:catalog_id>/delete", methods=["POST"])
+    @app.route("/catalog/<rowid:catalog_id>/delete", methods=["POST"])
     @auth_required
     def catalog_delete(catalog_id: int):
         with db_session(app.config["DATABASE"]) as conn:
@@ -957,7 +974,7 @@ def create_app(
             repo.delete_catalog(catalog_id)
         return redirect(url_for("catalog"))
 
-    @app.route("/catalog/<int:catalog_id>/items", methods=["POST"])
+    @app.route("/catalog/<rowid:catalog_id>/items", methods=["POST"])
     @auth_required
     def item_add(catalog_id: int):
         name = request.form.get("name", "").strip()
@@ -972,7 +989,7 @@ def create_app(
             repo.add_item(catalog_id, name, request.form.get("ra", "").strip(), request.form.get("dec", "").strip(), request.form.get("type", "").strip(), request.form.get("note", "").strip())
         return redirect(url_for("catalog"))
 
-    @app.route("/catalog/items/<int:item_id>/delete", methods=["POST"])
+    @app.route("/catalog/items/<rowid:item_id>/delete", methods=["POST"])
     @auth_required
     def item_delete(item_id: int):
         with db_session(app.config["DATABASE"]) as conn:
@@ -981,7 +998,7 @@ def create_app(
             repo.delete_item(item_id)
         return redirect(url_for("catalog"))
 
-    @app.route("/catalog/items/<int:item_id>/edit", methods=["POST"])
+    @app.route("/catalog/items/<rowid:item_id>/edit", methods=["POST"])
     @auth_required
     def item_edit(item_id: int):
         name = request.form.get("name", "").strip()
@@ -1019,7 +1036,7 @@ def create_app(
             headers={"Content-Disposition": "attachment; filename=japyscope-catalog-import-template.csv"},
         )
 
-    @app.route("/catalog/<int:catalog_id>/export")
+    @app.route("/catalog/<rowid:catalog_id>/export")
     @auth_required
     def catalog_export(catalog_id: int):
         with db_session(app.config["DATABASE"]) as conn:
@@ -1034,7 +1051,7 @@ def create_app(
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
-    @app.route("/catalog/<int:catalog_id>/import", methods=["POST"])
+    @app.route("/catalog/<rowid:catalog_id>/import", methods=["POST"])
     @auth_required
     def catalog_import(catalog_id: int):
         try:
@@ -1377,7 +1394,7 @@ def create_app(
             catalogs = [_serialize_catalog(conn, row) for row in repo.list_catalogs()]
         return jsonify(catalogs=catalogs)
 
-    @app.route("/api/v1/catalog/<int:catalog_id>/rename", methods=["POST"])
+    @app.route("/api/v1/catalog/<rowid:catalog_id>/rename", methods=["POST"])
     @auth_required
     def api_catalog_rename(catalog_id: int):
         payload = _json_payload()
@@ -1394,7 +1411,7 @@ def create_app(
                 return jsonify(error="A catalog with that name already exists."), 409
         return jsonify(ok=True)
 
-    @app.route("/api/v1/catalog/<int:catalog_id>/delete", methods=["POST"])
+    @app.route("/api/v1/catalog/<rowid:catalog_id>/delete", methods=["POST"])
     @auth_required
     def api_catalog_delete(catalog_id: int):
         with db_session(app.config["DATABASE"]) as conn:
@@ -1404,7 +1421,7 @@ def create_app(
             repo.delete_catalog(catalog_id)
         return jsonify(ok=True)
 
-    @app.route("/api/v1/catalog/<int:catalog_id>/items", methods=["POST"])
+    @app.route("/api/v1/catalog/<rowid:catalog_id>/items", methods=["POST"])
     @auth_required
     def api_item_add(catalog_id: int):
         payload = _json_payload()
@@ -1426,7 +1443,7 @@ def create_app(
             item = repo.get_item(item_id)
         return jsonify(dict(item))
 
-    @app.route("/api/v1/catalog/items/<int:item_id>/edit", methods=["POST"])
+    @app.route("/api/v1/catalog/items/<rowid:item_id>/edit", methods=["POST"])
     @auth_required
     def api_item_edit(item_id: int):
         payload = _json_payload()
@@ -1448,7 +1465,7 @@ def create_app(
             item = repo.get_item(item_id)
         return jsonify(dict(item))
 
-    @app.route("/api/v1/catalog/items/<int:item_id>/delete", methods=["POST"])
+    @app.route("/api/v1/catalog/items/<rowid:item_id>/delete", methods=["POST"])
     @auth_required
     def api_item_delete(item_id: int):
         with db_session(app.config["DATABASE"]) as conn:
@@ -1467,7 +1484,7 @@ def create_app(
         payload, status = _catalog_lookup(name)
         return jsonify(payload), status
 
-    @app.route("/api/v1/catalog/<int:catalog_id>/import", methods=["POST"])
+    @app.route("/api/v1/catalog/<rowid:catalog_id>/import", methods=["POST"])
     @auth_required
     def api_catalog_import(catalog_id: int):
         try:
