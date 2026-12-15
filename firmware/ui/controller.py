@@ -462,8 +462,8 @@ class ControllerUI:
             s.transition_at = 0
             if s.screen == "ALIGN_SAVE": self._set("IDLE")
         if s.screen == "WIFI_ACCESS":
-            remaining = max(0, int(s.access_expires - mono))
-            if mono >= s.access_expires: self._set_menu("menu.wifi_access")
+            remaining = max(0, int(s.access_expires - now))
+            if now >= s.access_expires: self._set_menu("menu.wifi_access")
             elif remaining != s.access_last_remaining:
                 s.access_last_remaining = remaining
                 self.render(coalesce=True)
@@ -1133,7 +1133,7 @@ class ControllerUI:
                 [self._t("park.unpark"), self._t("park.power_off"), self._t("home.dev_tools"), self._t("park.home")],
             )
         elif screen == "WIFI_ACCESS":
-            remain = max(0, int(s.access_expires - self._mono()))
+            remain = max(0, int(s.access_expires - self.clock()))
             lines = [
                 "Web UI access code",
                 s.access_code,
@@ -1887,7 +1887,7 @@ class ControllerUI:
     def _issue_access_code(self) -> None:
         s = self.state
         s.access_code = f"{random.SystemRandom().randrange(100000, 1000000)}"
-        s.access_expires = self._mono() + 600
+        s.access_expires = self.clock() + 600  # wall clock: the stored code expires on the same basis
         self.codes.issue(s.access_code, 600)
 
     def _mint_or_reuse_access_code(self) -> None:
@@ -1899,7 +1899,7 @@ class ControllerUI:
         itself, which calls `_issue_access_code()` directly and revokes the
         old code."""
         s = self.state
-        if not s.access_code or self._mono() >= s.access_expires:
+        if not s.access_code or self.clock() >= s.access_expires:
             self._issue_access_code()
         s.access_last_remaining = -1
 
