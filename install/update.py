@@ -26,6 +26,8 @@ DEFAULT_REPO = "jan-tdy/japyscope-remote"
 DEFAULT_CHANNEL = "stable"  # stable | prerelease — see docs/CODES.md Dev Tools code 0033
 API_URL = f"{API_BASE}/repos/{DEFAULT_REPO}/releases/latest"
 MAX_DOWNLOAD = 100 * 1024 * 1024
+# Archive + extracted tree + a fresh venv when the lock files changed.
+MIN_FREE_BYTES = 512 * 1024 * 1024
 # A prebuilt venv (PyIndi's compiled extension plus every pinned
 # dependency) is far bigger than the source tarball capped by
 # MAX_DOWNLOAD above -- give it its own, more generous ceiling instead of
@@ -505,6 +507,10 @@ class Updater:
                     # last update already rolled back from.
                     _write_update_status(status="idle", phase="up_to_date")
                     return current or tag
+                self._prune()
+                free = shutil.disk_usage(self.root).free
+                if free < MIN_FREE_BYTES:
+                    raise UpdateError(f"OTA-001 not enough free disk space ({free >> 20} MiB free, {MIN_FREE_BYTES >> 20} MiB needed)")
                 target = self.releases / tag
                 if target.exists():
                     # The live release was handled above, so this is what an
@@ -622,6 +628,26 @@ class Updater:
                     _write_update_status(status="failed", phase="failed", error=str(exc)[:160])
                 raise UpdateError("OTA-003 update failed and was rolled back") from exc
             return tag
+
+    def _prune(self) -> None:
+        """Delete what earlier updates left behind; the exclusive update lock is held.
+
+        Keeps the live release (the rollback target of this update) and the
+        one the last update rolled back from, which stays for diagnosis."""
+        for parent in (self.root, self.releases):
+            for stale in parent.glob("tmp*"):  # killed runs leave their TemporaryDirectory
+                shutil.rmtree(stale, ignore_errors=True)
+        if not self.current.exists():
+            return  # no known-good release to keep: delete nothing
+        keep = {self.current.resolve()}
+        try:
+            keep.add((self.releases / self._rolled_back_marker.read_text().strip()).resolve())
+        except OSError:
+            pass
+        for old in self.releases.iterdir():
+            if old.is_dir() and not old.is_symlink() and old.resolve() not in keep:
+                logger.info("removing superseded release %s", old)
+                shutil.rmtree(old, ignore_errors=True)
 
     @staticmethod
     def _venv_reusable(previous: Optional[Path], target: Path) -> bool:
