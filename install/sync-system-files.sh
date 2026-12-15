@@ -29,9 +29,15 @@ install -o root -g root -m 755 "$source_dir/install/wifi-switch.sh" /usr/local/s
 install -o root -g root -m 755 "$source_dir/install/bluetooth-mount.sh" /usr/local/sbin/japyscope-bluetooth-mount
 install -o root -g root -m 755 "$source_dir/install/official-script-runner.sh" /usr/local/sbin/japyscope-run-official-script
 
-printf '%s\n' 'japyscope ALL=(root) NOPASSWD: /usr/local/sbin/japyscope-wifi *, /usr/local/sbin/japyscope-wifi-ap --force, /usr/local/sbin/japyscope-wifi-switch *, /usr/local/sbin/japyscope-bluetooth-mount *, /usr/local/sbin/japyscope-run-official-script *, /bin/systemctl restart japyscope-app.service, /bin/systemctl start japyscope-update.service, /bin/systemctl start japyscope-update-now.service, /bin/systemctl reboot, /bin/systemctl poweroff, /bin/systemctl enable --now ssh, /bin/journalctl *, /usr/bin/journalctl *' > /etc/sudoers.d/japyscope
-chmod 440 /etc/sudoers.d/japyscope
-visudo -cf /etc/sudoers.d/japyscope
+# Validated under a name sudo ignores (it skips files with a dot) and moved
+# into place only if valid: a broken sudoers file would lock out sudo system-wide.
+sudoers_tmp=$(mktemp /etc/sudoers.d/.japyscope.XXXXXX)
+trap 'rm -f "$sudoers_tmp"' EXIT
+printf '%s\n' 'japyscope ALL=(root) NOPASSWD: /usr/local/sbin/japyscope-wifi *, /usr/local/sbin/japyscope-wifi-ap --force, /usr/local/sbin/japyscope-wifi-switch *, /usr/local/sbin/japyscope-bluetooth-mount *, /usr/local/sbin/japyscope-run-official-script *, /bin/systemctl restart japyscope-app.service, /bin/systemctl start japyscope-update.service, /bin/systemctl start japyscope-update-now.service, /bin/systemctl reboot, /bin/systemctl poweroff, /bin/systemctl enable --now ssh, /bin/journalctl *, /usr/bin/journalctl *' > "$sudoers_tmp"
+chmod 440 "$sudoers_tmp"
+visudo -cf "$sudoers_tmp"
+mv "$sudoers_tmp" /etc/sudoers.d/japyscope
+trap - EXIT
 
 install -o root -g root -m 644 "$source_dir"/install/systemd/* /etc/systemd/system/
 if [[ -d /run/systemd/system ]]; then systemctl daemon-reload; fi
