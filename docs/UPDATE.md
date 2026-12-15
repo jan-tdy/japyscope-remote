@@ -61,6 +61,11 @@ be overwritten automatically: its tag is recorded in `/opt/japyscope/.rolled-bac
 and the updater skips it (no download, no restart) until a different tag is
 published. Delete that file to retry the same tag.
 
+Before downloading, the updater deletes every other directory in `releases/`
+(and `tmp*` directories that killed runs left behind), keeping only the live
+release and that rolled-back one, and refuses to start with less than 512 MiB
+free on the SD card (`OTA-001`).
+
 Relevant log codes are `OTA-001` (network/API/update failure), `OTA-002`
 (checksum mismatch), and `OTA-003` (new release failed and rollback ran).
 

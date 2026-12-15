@@ -899,3 +899,32 @@ def test_apt_lock_probe_sees_a_lock_held_the_way_apt_takes_it(monkeypatch):
     finally:
         holder.kill(); holder.wait()
     update_module._wait_for_apt_lock(timeout=0.2)  # released: returns at once
+
+
+def test_apply_removes_superseded_releases_and_stale_temp_dirs_but_keeps_the_rollback_targets(tmp_path, monkeypatch):
+    updater, _target = _apply_with_fake_release(tmp_path, monkeypatch, lambda: None)
+    releases = updater.releases
+    for name in ("v0.1.0", "v0.2.0", "failed-one", "tmpkilled"):
+        (releases / name).mkdir()
+    (updater.root / "tmpkilled").mkdir()
+    (updater.root / ".rolled-back-tag").write_text("failed-one")
+    assert updater.apply() == "new"
+    assert sorted(p.name for p in releases.iterdir()) == ["failed-one", "new", "old"]
+    assert not (updater.root / "tmpkilled").exists()
+
+
+def test_apply_prunes_nothing_when_there_is_no_known_good_release(tmp_path, monkeypatch):
+    updater, _target = _apply_with_fake_release(tmp_path, monkeypatch, lambda: None)
+    (updater.releases / "v0.1.0").mkdir()
+    updater.current.unlink()
+    updater.apply()
+    assert (updater.releases / "v0.1.0").is_dir()
+
+
+def test_apply_refuses_to_download_when_the_disk_is_nearly_full(tmp_path, monkeypatch):
+    updater, target = _apply_with_fake_release(tmp_path, monkeypatch, lambda: None)
+    monkeypatch.setattr(update_module.shutil, "disk_usage", lambda _path: SimpleNamespace(free=64 * 1024 * 1024))
+    monkeypatch.setattr(update_module, "_download", lambda *_a: pytest.fail("downloaded despite a full disk"))
+    with pytest.raises(UpdateError, match="free disk space"):
+        updater.apply()
+    assert not target.exists()
