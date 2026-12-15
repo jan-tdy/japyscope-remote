@@ -1815,3 +1815,32 @@ def test_api_logout_ends_the_session(tmp_path):
     client, _ = api_authenticated_client(tmp_path)
     assert client.post("/api/v1/logout", headers=API_HEADERS).get_json() == {"ok": True}
     assert client.get("/api/v1/status").status_code in (302, 401)
+
+
+def test_concurrent_wrong_codes_cannot_exceed_the_attempt_limit(tmp_path, monkeypatch):
+    import threading
+    db_path = str(tmp_path / "web.db")
+    app = create_app(db_path)
+    app.config.update(TESTING=True)
+    guesses = []
+
+    def slow_consume(self, code):
+        guesses.append(code)
+        time.sleep(0.2)  # all racing requests are past the lockout check by now
+        return False
+    monkeypatch.setattr(AccessCodeRepo, "consume", slow_consume)
+
+    statuses = []
+    start = threading.Barrier(20)
+
+    def attempt(index):
+        client = app.test_client()
+        start.wait()
+        statuses.append(client.post("/api/v1/login", json={"code": f"{index:06d}"}, headers=API_HEADERS).status_code)
+
+    threads = [threading.Thread(target=attempt, args=(i,)) for i in range(20)]
+    for thread in threads: thread.start()
+    for thread in threads: thread.join()
+
+    assert len(guesses) == 5
+    assert sorted(statuses) == [401] * 4 + [429] * 16

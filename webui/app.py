@@ -805,6 +805,13 @@ def create_app(
             record["last_attempt"] = now
             if record["until"] > now:
                 return False, f"Locked out. Try again in {int(record['until'] - now) + 1}s.", 429
+            # The attempt is counted before the code is checked: concurrent
+            # requests that all pass the lock test above must not each get a
+            # free guess while the first ones are still in the database.
+            record["count"] += 1
+            attempt = record["count"]
+            if attempt > MAX_LOGIN_ATTEMPTS:
+                return False, "Too many attempts in progress. Try again shortly.", 429
         with db_session(app.config["DATABASE"]) as conn:
             codes = AccessCodeRepo(conn)
             codes.purge_expired()
@@ -812,11 +819,10 @@ def create_app(
         with attempts_lock:
             record = attempts[address]
             if not valid:
-                record["count"] += 1
-                if record["count"] >= MAX_LOGIN_ATTEMPTS:
+                if attempt >= MAX_LOGIN_ATTEMPTS:
                     record.update(count=0, until=now + LOCKOUT_SECONDS)
                     return False, "5 wrong attempts — locked out for 30 seconds.", 429
-                return False, f"Wrong or expired code ({record['count']}/5 attempts).", 401
+                return False, f"Wrong or expired code ({attempt}/5 attempts).", 401
             record.update(count=0, until=0, last_attempt=now)
         return True, None, 200
 
