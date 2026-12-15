@@ -41,6 +41,15 @@ The Android app's Controls > Updates screen starts the same unit with a scope
 (apt, JapyScope firmware, and the app itself, run in that order) and follows the
 unit's step and phase through `GET /api/v1/update/status`.
 
+## System files and systemd units
+
+Each update re-installs the helper scripts, the sudoers grant and every unit in
+`install/systemd/` (`install/sync-system-files.sh`). A unit the device has never
+had and that has an `[Install]` section is enabled and started right away; units
+that already exist keep their enablement (so `install.sh --no-ap` stays in
+effect), and a changed `japyscope-update.timer` is restarted to pick up its new
+schedule.
+
 ## System package upgrades
 
 `system-upgrade` runs `apt-get update && apt-get upgrade` — patches within the

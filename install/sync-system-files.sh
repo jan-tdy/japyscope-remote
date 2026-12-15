@@ -41,11 +41,21 @@ trap - EXIT
 
 timer_changed=0
 cmp -s "$source_dir/install/systemd/japyscope-update.timer" /etc/systemd/system/japyscope-update.timer || timer_changed=1
+new_units=()
+for unit_file in "$source_dir"/install/systemd/*; do
+  # Only units this device has never had: an existing one may have been disabled on purpose (install.sh --no-ap).
+  if [[ ! -e /etc/systemd/system/$(basename "$unit_file") ]] && grep -q '^\[Install\]' "$unit_file"; then
+    new_units+=("$(basename "$unit_file")")
+  fi
+done
 install -o root -g root -m 644 "$source_dir"/install/systemd/* /etc/systemd/system/
 if [[ -d /run/systemd/system ]]; then
   systemctl daemon-reload
   # A running timer keeps its old schedule until restarted; try-restart leaves a disabled one alone.
   if [[ $timer_changed -eq 1 ]]; then systemctl try-restart japyscope-update.timer; fi
+  for unit in "${new_units[@]}"; do
+    systemctl enable --now "$unit" || echo "sync-system-files: could not enable $unit" >&2
+  done
 fi
 
 # Advertises the webui over mDNS/DNS-SD so the Android app (android/) can
