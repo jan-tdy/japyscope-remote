@@ -73,8 +73,11 @@ if [[ ! -r $fragment ]]; then
 fi
 config_tmp=$(mktemp /etc/wpa_supplicant/.japyscope.XXXXXX)
 trap 'rm -f "$config_tmp"' EXIT
+# The regulatory country set on the device must survive the rewrite.
+country_line=$(grep -m1 '^country=' /etc/wpa_supplicant/wpa_supplicant.conf 2>/dev/null || true)
 {
   printf '%s\n' 'ctrl_interface=DIR=/var/run/wpa_supplicant GROUP=netdev' 'update_config=1'
+  if [[ -n $country_line ]]; then printf '%s\n' "$country_line"; fi
   cat "$fragment"
 } > "$config_tmp"
 chown root:root "$config_tmp"
