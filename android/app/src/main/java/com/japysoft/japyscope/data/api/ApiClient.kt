@@ -1,6 +1,8 @@
 package com.japysoft.japyscope.data.api
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Cookie
@@ -20,6 +22,8 @@ import java.util.concurrent.TimeUnit
 /** Matches webui/app.py's ANDROID_API_HEADER / ANDROID_API_HEADER_VALUE. */
 private const val APP_HEADER_NAME = "X-Japyscope-App"
 private const val APP_HEADER_VALUE = "android"
+
+private const val LOGIN_PATH = "/api/v1/login"
 
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
@@ -127,12 +131,17 @@ class ApiClient(context: Context, private val host: String, port: Int) {
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
+    /** Called on the main thread when the device rejects an authenticated call with 401, i.e. the
+     * login session is gone and the user has to log in again. */
+    @Volatile
+    var onSessionExpired: (() -> Unit)? = null
+
     /** For DownloadManager requests against auth-only raw-file routes (CSV template, log bundle),
      * which use their own HTTP stack and so need the session cookie attached by hand. */
     fun cookieHeader(): String? = cookieJar.cookieHeader(host)
 
     suspend fun login(code: String): ApiResult<Unit> =
-        postJson("/api/v1/login", JSONObject().put("code", code)).map { }
+        postJson(LOGIN_PATH, JSONObject().put("code", code)).map { }
 
     suspend fun logout(): ApiResult<Unit> =
         postJson("/api/v1/logout", JSONObject()).map { }.also { cookieJar.clear() }
@@ -178,8 +187,9 @@ class ApiClient(context: Context, private val host: String, port: Int) {
 
     private suspend fun execute(request: Request.Builder): ApiResult<JSONObject> =
         withContext(Dispatchers.IO) {
+            val built = request.build()
             val response: Response = try {
-                client.newCall(request.build()).execute()
+                client.newCall(built).execute()
             } catch (e: IOException) {
                 return@withContext ApiResult.Failure(e.message ?: "Network error")
             }
@@ -194,7 +204,12 @@ class ApiClient(context: Context, private val host: String, port: Int) {
                     if (json != null) ApiResult.Success(json)
                     else ApiResult.Failure("Unexpected response", it.code)
                 } else {
-                    if (it.code == 401) cookieJar.clear()
+                    if (it.code == 401) {
+                        cookieJar.clear()
+                        if (built.url.encodedPath != LOGIN_PATH) {
+                            Handler(Looper.getMainLooper()).post { onSessionExpired?.invoke() }
+                        }
+                    }
                     val errorsArray = json?.optJSONArray("errors")
                     val joinedErrors = errorsArray?.let { arr ->
                         (0 until arr.length()).joinToString("\n") { i -> arr.getString(i) }

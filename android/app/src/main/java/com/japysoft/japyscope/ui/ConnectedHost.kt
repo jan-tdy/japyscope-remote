@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +32,11 @@ fun ConnectedHost(device: JapyDevice, onSwitchDevice: () -> Unit) {
     val context = LocalContext.current
     val repository = remember(device) { JapyRepository(ApiClient(context, device.host, device.port)) }
     var state by remember(device) { mutableStateOf<ConnectedState>(ConnectedState.CheckingSession) }
+
+    DisposableEffect(repository) {
+        repository.onSessionExpired = { state = ConnectedState.NeedsLogin }
+        onDispose { repository.onSessionExpired = null }
+    }
 
     LaunchedEffect(device) {
         state = if (repository.isAuthenticated()) ConnectedState.Ready else ConnectedState.NeedsLogin

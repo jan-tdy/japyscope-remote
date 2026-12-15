@@ -1318,6 +1318,23 @@ def test_api_status_hides_first_boot_sudo_password(tmp_path):
     assert "2941" not in response.get_data(as_text=True)
 
 
+def test_api_returns_json_401_without_a_session(tmp_path):
+    client, _ = api_authenticated_client(tmp_path)
+    client.post("/api/v1/logout", headers=API_HEADERS)
+    for method, path in (("get", "/api/v1/status"), ("get", "/api/v1/settings"), ("post", "/api/v1/settings"),
+                         ("get", "/api/v1/catalog"), ("get", "/api/v1/diagnostics")):
+        response = getattr(client, method)(path, headers=API_HEADERS)
+        assert response.status_code == 401, path
+        assert response.get_json() == {"error": "Not logged in."}
+
+
+def test_html_pages_still_redirect_to_login_without_a_session(tmp_path):
+    app = create_app(str(tmp_path / "web.db"))
+    app.config.update(TESTING=True)
+    response = app.test_client().get("/status")
+    assert response.status_code == 302 and response.headers["Location"].endswith("/")
+
+
 def test_api_catalog_crud_and_csv_import(tmp_path):
     client, db_path = api_authenticated_client(tmp_path)
     created = client.post("/api/v1/catalog", json={"name": "Variables"}, headers=API_HEADERS).get_json()

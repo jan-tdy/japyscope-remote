@@ -13,6 +13,11 @@ class JapyRepository(private val api: ApiClient) {
     val baseUrl: String get() = api.baseUrl
     fun cookieHeader(): String? = api.cookieHeader()
 
+    /** Set by the host screen to return to login when the device says the session is gone. */
+    var onSessionExpired: (() -> Unit)?
+        get() = api.onSessionExpired
+        set(value) { api.onSessionExpired = value }
+
     suspend fun login(code: String): ApiResult<Unit> = api.login(code)
     suspend fun logout(): ApiResult<Unit> = api.logout()
     suspend fun isAuthenticated(): Boolean = api.isAuthenticated()
