@@ -3192,6 +3192,20 @@ def test_mount_busy_flag_tracks_slew_until_tracking_confirmed():
     finally: conn.close(); os.unlink(path)
 
 
+def test_mount_busy_flag_covers_the_whole_park_slew():
+    ui, conn, path = make_ui()
+    try:
+        ui.state.last_status_at = ui.clock()
+        ui._set("PARKING")
+        assert StateRepo(conn).get("mount_busy") == "true"
+
+        StateRepo(conn).set("parked", "true")
+        ui._poll_parking()
+        assert ui.state.screen == "PARKED"
+        assert StateRepo(conn).get("mount_busy") == "false"
+    finally: conn.close(); os.unlink(path)
+
+
 def test_failed_goto_start_does_not_safety_abort():
     # Issue #125, same reasoning as test_failed_jog_start_does_not_safety_abort:
     # a goto() failure means the new slew never reached the driver, so no

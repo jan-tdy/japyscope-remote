@@ -1218,10 +1218,11 @@ class ControllerUI:
     def _refresh_mount_busy(self) -> None:
         """Persisted via StateRepo so install/update.py, a separate
         process, can avoid running apt while the mount is moving. True
-        while any jog axis is held or a goto is in flight (SLEW, before
-        tracking is confirmed); not during steady tracking."""
+        while any jog axis is held, a goto is in flight (SLEW, before
+        tracking is confirmed) or a park is (PARKING); not during
+        steady tracking."""
         s = self.state
-        busy = bool(s.jog_ns.direction or s.jog_we.direction or s.screen == "SLEW")
+        busy = bool(s.jog_ns.direction or s.jog_we.direction or s.screen in ("SLEW", "PARKING"))
         self.runtime.set("mount_busy", "true" if busy else "false")
 
     def _jog(self, key: str, momentary: bool = False) -> bool:
