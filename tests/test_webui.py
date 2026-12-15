@@ -83,6 +83,28 @@ def test_multi_catalog_create_and_item_add(tmp_path):
     assert b"Variables" in response.data and b"V445 Her" in response.data
 
 
+def test_catalog_item_name_cannot_break_out_of_the_delete_confirm_handler(tmp_path):
+    from html.parser import HTMLParser
+
+    class Handlers(HTMLParser):
+        def __init__(self):
+            super().__init__(); self.onsubmit = []
+        def handle_starttag(self, tag, attrs):
+            self.onsubmit += [value for name, value in attrs if name == "onsubmit"]
+
+    client, db_path = authenticated_client(tmp_path)
+    client.post("/catalog/create", data={"csrf_token": csrf(client), "name": "Variables"})
+    with db_session(db_path) as conn: catalog_id = CatalogRepo(conn).list_catalogs()[0]["id"]
+    name = "x');alert(document.domain);//"
+    client.post(f"/catalog/{catalog_id}/items", data={"csrf_token": csrf(client), "name": name, "ra": "18:24"})
+    parser = Handlers()
+    parser.feed(client.get("/catalog").get_data(as_text=True))
+    item_handler = [value for value in parser.onsubmit if "alert" in value]
+    assert len(item_handler) == 1
+    assert item_handler[0].startswith('return confirm("Delete x') and item_handler[0].endswith('?")')
+    assert "');alert" not in item_handler[0] and '"' not in item_handler[0][len('return confirm("'):-2]
+
+
 def test_catalog_lookup_fills_ra_dec(tmp_path, monkeypatch):
     import webui.app as webui_app
     monkeypatch.setattr(

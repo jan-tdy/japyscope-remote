@@ -52,7 +52,7 @@
         <td>{{ item.note or '—' }}</td>
         <td style="text-align: right; white-space: nowrap;">
           <button type="button" onclick="var el = document.getElementById('edit-item-{{ item.id }}'); el.hidden = !el.hidden;">Edit</button>
-          <form class="inline" method="post" action="{{ url_for('item_delete', item_id=item.id) }}" onsubmit="return confirm('Delete {{ item.name }}?')">
+          <form class="inline" method="post" action="{{ url_for('item_delete', item_id=item.id) }}" onsubmit="return confirm({{ ('Delete ' ~ item.name ~ '?')|tojson|forceescape }})">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <button type="submit" class="danger">Delete</button>
           </form>
