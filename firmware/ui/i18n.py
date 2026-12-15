@@ -50,6 +50,7 @@ STRINGS: dict[str, dict[str, str]] = {
     "park.confirm_yes": {"en": "Yes, park", "sk": "Áno, zaparkovať"},
     "park.confirm_cancel": {"en": "Cancel", "sk": "Zrušiť"},
     "park.parking": {"en": "PARKING…", "sk": "PARKOVANIE…"},
+    "park.abort": {"en": "7=abort", "sk": "7=zrušiť"},
     "park.parked_title": {"en": "PARKED", "sk": "ZAPARKOVANÉ"},
     "park.unpark": {"en": "Unpark", "sk": "Odparkovať"},
     "park.power_off": {"en": "Power off", "sk": "Vypnúť"},

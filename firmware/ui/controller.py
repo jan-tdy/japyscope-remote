@@ -420,7 +420,7 @@ class ControllerUI:
         try:
             if self.state.jog_ns.direction or self.state.jog_we.direction:
                 self._stop_jog("process teardown")
-            elif self.state.screen == "SLEW":
+            elif self.state.screen in ("SLEW", "PARKING"):
                 self._abort_slew()
         finally:
             if self._active_japyscope_event is not open_event:
@@ -1133,7 +1133,7 @@ class ControllerUI:
                 self._t("park.confirm_question"), [self._t("park.confirm_yes"), self._t("park.confirm_cancel")]
             )
         elif screen == "PARKING":
-            lines = [self._t("park.parking"), "", "", ""]
+            lines = [self._t("park.parking"), "", "", self._t("park.abort")]
         elif screen == "PARKED":
             lines = self._visible(
                 self._t("park.parked_title"),
@@ -1655,6 +1655,12 @@ class ControllerUI:
             return
         if s.screen == "SLEW":
             if key == "7": self._abort_slew(); self._set("SLEW_ABORTED")
+            return
+        if s.screen == "PARKING":
+            if key == "7":
+                s.transition_at = 0
+                self._abort_slew()
+                self._set("IDLE")
             return
         if s.screen == "SLEW_ABORTED":
             if key == ENC_PUSH: self._begin_slew()
