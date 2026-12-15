@@ -1348,6 +1348,34 @@ def test_api_login_with_non_object_json_body_is_refused(tmp_path):
         assert response.status_code in (400, 401), body
 
 
+@pytest.mark.parametrize("path", [
+    "/api/v1/catalog/99999999999999999999/rename", "/api/v1/catalog/99999999999999999999/delete",
+    "/api/v1/catalog/99999999999999999999/items", "/api/v1/catalog/items/99999999999999999999/edit",
+    "/api/v1/catalog/items/99999999999999999999/delete",
+])
+def test_api_catalog_ids_beyond_sqlite_integer_range_are_not_found(tmp_path, path):
+    client, _ = api_authenticated_client(tmp_path)
+    response = client.post(path, json={"name": "x"}, headers=API_HEADERS)
+    assert response.status_code == 404
+
+
+def test_html_catalog_ids_beyond_sqlite_integer_range_are_not_found(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    assert client.get("/catalog/99999999999999999999/export").status_code == 404
+    response = client.post("/catalog/99999999999999999999/delete", data={"csrf_token": csrf(client)})
+    assert response.status_code == 404
+
+
+def test_api_lone_surrogate_in_json_string_is_not_a_server_error(tmp_path):
+    client, _ = api_authenticated_client(tmp_path)
+    response = client.post("/api/v1/catalog", data=b'{"name": "\\ud800x"}',
+                           content_type="application/json", headers=API_HEADERS)
+    assert response.status_code == 400
+    response = client.post("/api/v1/login", data=b'{"code": "\\ud800"}', content_type="application/json",
+                           headers=API_HEADERS)
+    assert response.status_code in (400, 401)
+
+
 def test_html_pages_still_redirect_to_login_without_a_session(tmp_path):
     app = create_app(str(tmp_path / "web.db"))
     app.config.update(TESTING=True)
