@@ -440,3 +440,31 @@ def test_get_status_reads_everything_in_one_getprop_without_track_state(monkeypa
     monkeypatch.setattr(client_module.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or run(cmd, **kw))
     assert make_client().get_status() is not None
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("hours, expected", [
+    (1.2, "01h12m00.0s"),
+    (0.99999, "01h00m00.0s"),
+    (23.99999, "00h00m00.0s"),
+    (12.5, "12h30m00.0s"),
+    (0.0, "00h00m00.0s"),
+])
+def test_ra_display_carries_rounded_seconds_instead_of_showing_60(hours, expected):
+    assert client_module._format_ra(hours) == expected
+
+
+@pytest.mark.parametrize("degrees, expected", [
+    (-0.9999999, "-01°00′00.0″"),
+    (89.99999, "+90°00′00.0″"),
+    (45.5, "+45°30′00.0″"),
+    (-12.3456, "-12°20′44.2″"),
+])
+def test_dec_display_carries_rounded_seconds_instead_of_showing_60(degrees, expected):
+    assert client_module._format_dec(degrees) == expected
+
+
+def test_ra_dec_display_never_shows_60_seconds_or_minutes():
+    for i in range(0, 240000, 7):
+        assert "60." not in client_module._format_ra(i / 10000)
+    for i in range(-900000, 900000, 997):
+        assert "60." not in client_module._format_dec(i / 10000)

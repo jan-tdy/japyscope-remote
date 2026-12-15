@@ -99,22 +99,17 @@ class MountDiagnostics:
 
 
 def _format_ra(hours: float) -> str:
-    hours %= 24
-    h = int(hours)
-    minutes = (hours - h) * 60
-    m = int(minutes)
-    s = (minutes - m) * 60
-    return f"{h:02d}h{m:02d}m{s:04.1f}s"
+    tenths = round((hours % 24) * 36000) % (24 * 36000)
+    h, rest = divmod(tenths, 36000)
+    m, s = divmod(rest, 600)
+    return f"{h:02d}h{m:02d}m{s / 10:04.1f}s"
 
 
 def _format_dec(degrees: float) -> str:
     sign = "+" if degrees >= 0 else "-"
-    degrees = abs(degrees)
-    d = int(degrees)
-    minutes = (degrees - d) * 60
-    m = int(minutes)
-    s = (minutes - m) * 60
-    return f"{sign}{d:02d}°{m:02d}′{s:04.1f}″"
+    d, rest = divmod(round(abs(degrees) * 36000), 36000)
+    m, s = divmod(rest, 600)
+    return f"{sign}{d:02d}°{m:02d}′{s / 10:04.1f}″"
 
 
 _JOG_PROPERTIES = {
