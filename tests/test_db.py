@@ -295,3 +295,48 @@ def test_telescope_pairing_expires(conn):
     pairing = TelescopePairingRepo(conn)
     pairing.start("pairing-1", "123456", ttl_seconds=-1)  # already expired
     assert pairing.current() is None
+
+
+def test_connect_retries_when_switching_a_new_database_to_wal_is_locked(tmp_path, monkeypatch):
+    import sqlite3
+    real_connect = sqlite3.connect
+
+    class LockedTwice:
+        def __init__(self, conn):
+            self._conn = conn
+            self.failures = 2
+
+        def execute(self, sql, *args):
+            if sql.startswith("PRAGMA journal_mode") and self.failures:
+                self.failures -= 1
+                raise sqlite3.OperationalError("database is locked")
+            return self._conn.execute(sql, *args)
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *args, **kwargs: LockedTwice(real_connect(*args, **kwargs)))
+    conn = db_module.connect(str(tmp_path / "fresh.db"))
+    assert conn.failures == 0
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+
+def test_connect_does_not_retry_other_database_errors(tmp_path, monkeypatch):
+    import sqlite3
+    real_connect = sqlite3.connect
+
+    class Broken:
+        def __init__(self, conn):
+            self._conn = conn
+
+        def execute(self, sql, *args):
+            if sql.startswith("PRAGMA journal_mode"):
+                raise sqlite3.OperationalError("disk I/O error")
+            return self._conn.execute(sql, *args)
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *args, **kwargs: Broken(real_connect(*args, **kwargs)))
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O"):
+        db_module.connect(str(tmp_path / "fresh.db"))
