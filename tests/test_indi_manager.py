@@ -4,6 +4,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -104,6 +105,41 @@ def test_watchdog_respawns_indiserver_when_driver_child_dies(monkeypatch):
         assert _wait_for(lambda: mgr._process is not None and mgr._process is not first)
         assert first.poll() is not None, "the driverless indiserver must be terminated"
         assert mgr.restart_count >= 2
+    finally:
+        mgr.stop()
+
+
+def test_watchdog_keeps_retrying_after_a_failed_respawn(monkeypatch):
+    _fast_watchdog(monkeypatch)
+    real_popen = subprocess.Popen
+    calls = []
+
+    def flaky_popen(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise OSError("cannot fork")
+        return real_popen(*args, **kwargs)
+
+    monkeypatch.setattr(manager_module.subprocess, "Popen", flaky_popen)
+    mgr = IndiServerManager(command=_FAKE_LONG_RUNNING)
+    mgr.start()
+    try:
+        mgr._process.kill()
+        assert _wait_for(lambda: len(calls) >= 3 and mgr.is_running())
+        assert mgr._watchdog_thread.is_alive()
+    finally:
+        mgr.stop()
+
+
+def test_start_replaces_a_dead_watchdog_thread():
+    mgr = IndiServerManager(command=_FAKE_LONG_RUNNING)
+    mgr.start()
+    mgr.stop()
+    dead = threading.Thread(target=lambda: None); dead.start(); dead.join()
+    mgr._watchdog_thread = dead
+    mgr.start()
+    try:
+        assert mgr._watchdog_thread is not dead and mgr._watchdog_thread.is_alive()
     finally:
         mgr.stop()
 
