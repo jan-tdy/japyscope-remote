@@ -1065,6 +1065,18 @@ def test_custom_catalog_items_get_a_real_altitude_not_a_placeholder():
     finally: conn.close(); os.unlink(path)
 
 
+def test_list_labels_show_whole_degree_altitudes():
+    ui, conn, path = make_ui()
+    try:
+        ui.state.catalog_title = "Test"
+        ui.state.list_items = [SearchResult("NGC 7000", alt=70.069), SearchResult("Below", alt=-0.4), SearchResult("Unknown")]
+        ui._set("LIST")
+        text = " ".join(ui.display.lines)
+        assert "[Alt:70°]" in text and "[Alt:0°]" in text and "[Alt:—]" in text
+        assert "70.069" not in text
+    finally: conn.close(); os.unlink(path)
+
+
 def test_builtin_catalog_items_get_a_live_altitude():
     # The built-in entries used to carry fixed demo altitudes, so the
     # below-horizon warning was wrong whatever the date and site.
