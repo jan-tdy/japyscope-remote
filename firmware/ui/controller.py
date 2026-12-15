@@ -76,6 +76,9 @@ MOUNT_RECONNECT_RETRY_SECONDS = 5.0
 # the screen actually goes idle -- a request that sat behind a long slew or
 # menu session no longer matches anyone still waiting on the login page.
 WAKE_ACCESS_CODE_MAX_AGE_SECONDS = 60
+# Same cutoff as the Web UI's update_status check: an update left "running"
+# for longer than this was killed without recording a result.
+UPDATE_RUNNING_MAX_AGE_SECONDS = 3 * 3600
 # Consecutive failed status reads (one per ~2s tick) before indi_connected
 # is cleared; single indi_getprop timeouts under Pi load are routine.
 INDI_STATUS_FAILURES_BEFORE_DISCONNECTED = 3
@@ -764,6 +767,10 @@ class ControllerUI:
         background check actively interrupt real use."""
         s = self.state
         status = self.runtime.get("update_status")
+        if status == "running":
+            age = self.clock() - (self.runtime.get_updated_at("update_status") or self.clock())
+            if age > UPDATE_RUNNING_MAX_AGE_SECONDS:
+                status = "stale"
         # A dismissal only covers the run that was showing; the next run must
         # be able to take over the screen again.
         if status != "running" and s.update_dismissed and s.screen != "UPDATE_STATUS":

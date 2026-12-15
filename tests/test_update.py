@@ -671,3 +671,64 @@ def test_read_update_scope_defaults_to_everything(tmp_path, monkeypatch):
     with original(db_path) as conn:
         db_module.SettingsRepo(conn).set("update_scope_request", "fw,bogus")
     assert update_module._read_update_scope() == ["fw"]
+
+
+class _Body:
+    def __init__(self, data):
+        self._data = io.BytesIO(data)
+    def read(self, *args):
+        return self._data.read(*args)
+    def __enter__(self):
+        return self
+    def __exit__(self, *exc):
+        return False
+
+
+def test_fetch_json_rejects_a_non_json_200_as_an_update_error(monkeypatch):
+    # A captive portal or proxy answers 200 with an HTML page.
+    monkeypatch.setattr(update_module, "urlopen", lambda *_a, **_k: _Body(b"<html>sign in</html>"))
+    with pytest.raises(UpdateError):
+        update_module._fetch_json("https://example.invalid/releases/latest")
+
+
+@pytest.mark.parametrize("sidecar", [b"", b"\n  \n", b"\xff\xfe"])
+def test_empty_or_garbage_checksum_sidecar_is_an_invalid_checksum_not_a_crash(monkeypatch, sidecar):
+    release = {"assets": [
+        {"name": "release.tar.gz", "browser_download_url": "unused"},
+        {"name": "release.tar.gz.sha256", "browser_download_url": "unused"},
+        {"name": "japyscope-venv-trixie-armhf-v1.tar.gz", "browser_download_url": "unused"},
+        {"name": "japyscope-venv-trixie-armhf-v1.tar.gz.sha256", "browser_download_url": "unused"},
+    ]}
+    monkeypatch.setattr(update_module, "_download", lambda _url, path, max_size=None: path.write_bytes(sidecar))
+    with pytest.raises(UpdateError):
+        _select_asset(release)
+    assert _select_precompiled_venv_asset(release, "v1", "trixie", "armhf") is None
+
+
+@pytest.mark.parametrize("error", [ValueError("bad json"), KeyError("tag"), tarfile.ReadError("not a gzip file")])
+def test_apply_records_failed_for_unexpected_exception_types(monkeypatch, tmp_path, error):
+    written = []
+    monkeypatch.setattr(update_module, "_write_update_status", lambda **fields: written.append(fields))
+
+    def broken_latest(self):
+        raise error
+    monkeypatch.setattr(Updater, "latest", broken_latest)
+    with pytest.raises(type(error)):
+        Updater(tmp_path, repo="o/r", channel="stable").apply()
+    assert written[0]["status"] == "running"
+    assert written[-1]["status"] == "failed"
+
+
+def test_run_scoped_reports_failure_for_unexpected_exception_types(monkeypatch, tmp_path):
+    rc, _, written = _scoped_run(monkeypatch, tmp_path, ["fw"], apply_error=None)
+    assert rc == 0  # sanity: the helper's success path
+
+    monkeypatch.setattr(update_module, "Updater", type("Boom", (), {
+        "__init__": lambda self, *a, **k: None,
+        "current_version": lambda self: "v1",
+        "apply": lambda self: (_ for _ in ()).throw(tarfile.ReadError("not a gzip file")),
+    }))
+    written.clear()
+    rc = update_module.run_scoped(tmp_path, "o/r", "stable")
+    assert rc == 1
+    assert written[-1]["result"] == "failed"
