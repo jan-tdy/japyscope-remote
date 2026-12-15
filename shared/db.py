@@ -236,9 +236,25 @@ def connect(db_path: str = DEFAULT_DB_PATH) -> sqlite3.Connection:
     # concurrently. WAL lets readers proceed while a writer commits, and
     # busy_timeout makes SQLite retry instead of raising "database is
     # locked" immediately when the two do collide on a write.
-    conn.execute("PRAGMA journal_mode = WAL")
+    _enable_wal(conn)
     conn.execute("PRAGMA busy_timeout = 30000")
     return conn
+
+
+def _enable_wal(conn: sqlite3.Connection, timeout: float = 30.0) -> None:
+    """Switching a brand-new database to WAL needs a lock that the busy
+    handler does not wait for, so when the app and the Web UI first open it
+    together one of them gets "database is locked" immediately. The other
+    one finishes the switch within milliseconds, so retry for a bounded time."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower() or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
 
 
 def init_db(conn: sqlite3.Connection) -> None:
