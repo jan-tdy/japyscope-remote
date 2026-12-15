@@ -197,9 +197,16 @@ def collect_journal(active_units: list[str], lines: int) -> tuple[str, str]:
             if not line.strip().startswith("Hint: You are currently not seeing messages")
             and not line.strip().startswith("Users in the 'adm' or 'systemd-journal' group")
         ]
-        # --reverse above made journalctl emit newest-first; flip back
-        # to the usual oldest-on-top, newest-on-bottom reading order.
-        log_text = "\n".join(reversed(cleaned)).strip()
+        # --reverse above made journalctl emit entries newest-first; flip
+        # back to the usual oldest-on-top, newest-on-bottom reading order.
+        # An entry's continuation lines are indented and stay with it.
+        entries: list[list[str]] = []
+        for line in cleaned:
+            if entries and line[:1] in (" ", "\t"):
+                entries[-1].append(line)
+            else:
+                entries.append([line])
+        log_text = "\n".join(line for entry in reversed(entries) for line in entry).strip()
     return log_text, failure_detail
 
 

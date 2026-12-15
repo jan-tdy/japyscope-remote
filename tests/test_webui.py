@@ -326,6 +326,31 @@ def test_diagnostics_reports_real_failure_instead_of_lying(tmp_path, monkeypatch
     assert b"password is required" in response.data
 
 
+def test_collect_journal_keeps_multi_line_entries_together_when_reversing(monkeypatch):
+    from webui import app as app_module
+
+    newest_first = (
+        "Sep 20 12:00:03 pi japyscope-app[1]: third\n"
+        "Sep 20 12:00:02 pi japyscope-app[1]: second, part 1\n"
+        "                                     (1/3)\n"
+        "                                     (2/3)\n"
+        "Sep 20 12:00:01 pi japyscope-app[1]: first\n"
+    )
+    monkeypatch.setattr(
+        app_module.subprocess, "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(command, returncode=0, stdout=newest_first, stderr=""),
+    )
+    log_text, failure = app_module.collect_journal(["japyscope-app"], 50)
+    assert failure == ""
+    assert [line.strip() for line in log_text.splitlines()] == [
+        "Sep 20 12:00:01 pi japyscope-app[1]: first",
+        "Sep 20 12:00:02 pi japyscope-app[1]: second, part 1",
+        "(1/3)",
+        "(2/3)",
+        "Sep 20 12:00:03 pi japyscope-app[1]: third",
+    ]
+
+
 def test_diagnostics_requests_reverse_order_and_displays_oldest_first(tmp_path, monkeypatch):
     # journalctl's -n combined with multiple -u filters is unreliable on
     # some systemd versions and can return the OLDEST N matches instead of
