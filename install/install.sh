@@ -73,9 +73,16 @@ check_writable_root() {
   rm -f "$probe"
 }
 
+apt_lock_free() {
+  # apt/dpkg lock with fcntl(F_SETLK); flock(1) locks never conflict with that.
+  command -v python3 >/dev/null || return 0  # no way to probe: apt's own retries cover it
+  python3 -c 'import fcntl, sys
+fcntl.lockf(open(sys.argv[1], "a"), fcntl.LOCK_EX | fcntl.LOCK_NB)' "$1" 2>/dev/null
+}
+
 wait_for_apt_lock() {
   local lock=/var/lib/dpkg/lock-frontend waited=0
-  while [[ -e $lock ]] && ! flock -n "$lock" true 2>/dev/null; do
+  while [[ -e $lock ]] && ! apt_lock_free "$lock"; do
     waited=$((waited + 2))
     if (( waited >= 120 )); then
       echo "Timed out waiting for another apt/dpkg process to finish." >&2

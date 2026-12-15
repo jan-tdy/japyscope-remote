@@ -868,3 +868,34 @@ def test_apply_waits_for_an_idle_mount_before_the_rollback_restart_too(tmp_path,
     restart = ["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"]
     rollback_restart = len(calls) - 1 - calls[::-1].index(restart)
     assert calls[rollback_restart - 1] == "wait-idle"
+
+
+_HOLD_APT_LOCK = (
+    "import fcntl, sys, time\n"
+    "f = open(sys.argv[1], 'a')\n"
+    "fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+    "print('held', flush=True)\n"
+    "time.sleep(60)\n"
+)
+
+
+def _hold_apt_lock_like_apt(path):
+    import subprocess as subprocess_module
+    import sys
+    holder = subprocess_module.Popen([sys.executable, "-c", _HOLD_APT_LOCK, str(path)], stdout=subprocess_module.PIPE, text=True)
+    assert holder.stdout.readline().strip() == "held"
+    return holder
+
+
+def test_apt_lock_probe_sees_a_lock_held_the_way_apt_takes_it(monkeypatch):
+    # apt/dpkg lock with fcntl(F_SETLK); a flock() probe reports such a lock as free.
+    lock = update_module._APT_LOCK
+    lock.write_text("")
+    holder = _hold_apt_lock_like_apt(lock)
+    try:
+        monkeypatch.setattr(update_module.time, "sleep", lambda _seconds: None)
+        with pytest.raises(UpdateError, match="SYS-001"):
+            update_module._wait_for_apt_lock(timeout=0.2)
+    finally:
+        holder.kill(); holder.wait()
+    update_module._wait_for_apt_lock(timeout=0.2)  # released: returns at once
