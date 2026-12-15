@@ -427,23 +427,28 @@ class CatalogRepo:
         created_at = time.time()
         inserted = updated = 0
         with self.conn:
+            # One query instead of one per row: name has no index, so a
+            # per-row lookup is O(n^2) while holding the write lock.
+            first_id: dict[str, int] = {}
+            for row in self.conn.execute(
+                "SELECT id, name FROM catalog_items WHERE catalog_id = ? ORDER BY id", (catalog_id,)
+            ):
+                first_id.setdefault(row["name"], row["id"])
             for name, ra, dec, type_, note in items:
-                existing = self.conn.execute(
-                    "SELECT id FROM catalog_items WHERE catalog_id = ? AND name = ? ORDER BY id LIMIT 1",
-                    (catalog_id, name),
-                ).fetchone()
+                existing = first_id.get(name)
                 if existing is None:
-                    self.conn.execute(
+                    cursor = self.conn.execute(
                         """INSERT INTO catalog_items
                            (catalog_id, name, ra, dec, type, note, source, created_at)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                         (catalog_id, name, ra, dec, type_, note, source, created_at),
                     )
+                    first_id[name] = cursor.lastrowid
                     inserted += 1
                 else:
                     self.conn.execute(
                         "UPDATE catalog_items SET ra = ?, dec = ?, type = ?, note = ? WHERE id = ?",
-                        (ra, dec, type_, note, existing["id"]),
+                        (ra, dec, type_, note, existing),
                     )
                     updated += 1
         return inserted, updated
