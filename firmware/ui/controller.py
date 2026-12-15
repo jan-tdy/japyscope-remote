@@ -414,11 +414,15 @@ class ControllerUI:
             self.tick()
 
     def stop_motion(self) -> None:
-        """Best-effort stop for physical motion before process teardown."""
-        if self.state.jog_ns.direction or self.state.jog_we.direction:
-            self._stop_jog("process teardown")
-        elif self.state.screen == "SLEW":
-            self._abort_slew()
+        """Best-effort stop for physical motion before process teardown, which
+        also journals the observation still being tracked (power-off, restart)."""
+        try:
+            if self.state.jog_ns.direction or self.state.jog_we.direction:
+                self._stop_jog("process teardown")
+            elif self.state.screen == "SLEW":
+                self._abort_slew()
+        finally:
+            self._close_japyscope_event()
 
     def _mono(self) -> float:
         """Time base for intervals and deadlines. The wall clock (`self.clock`)
