@@ -87,7 +87,10 @@ def _write_update_status(**fields: str) -> None:
 def _fetch_json(url: str) -> dict | list:
     request = Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "japyscope-updater/0"})
     with urlopen(request, timeout=15) as response:
-        return json.load(response)
+        try:
+            return json.load(response)
+        except ValueError as exc:  # a captive portal or proxy answering 200 with HTML
+            raise UpdateError("release API did not return JSON") from exc
 
 
 def _download(url: str, destination: Path, max_size: int = MAX_DOWNLOAD) -> None:
@@ -132,7 +135,7 @@ def _select_asset(release: dict) -> tuple[dict, str]:
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp) / checksum_name
         _download(checksum["browser_download_url"], path)
-        expected = path.read_text(encoding="ascii").split()[0]
+        expected = (path.read_text(encoding="ascii", errors="replace").split() or [""])[0]
     if len(expected) != 64 or any(c not in "0123456789abcdefABCDEF" for c in expected):
         raise UpdateError("invalid SHA-256 checksum file")
     return asset, expected.lower()
@@ -179,7 +182,7 @@ def _select_precompiled_venv_asset(release: dict, tag: str, codename: str, arch:
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp) / checksum_name
         _download(checksum["browser_download_url"], path)
-        expected = path.read_text(encoding="ascii").split()[0]
+        expected = (path.read_text(encoding="ascii", errors="replace").split() or [""])[0]
     if len(expected) != 64 or any(c not in "0123456789abcdefABCDEF" for c in expected):
         logger.warning("precompiled venv asset %s has an invalid checksum file; skipping", expected_name)
         return None
@@ -475,7 +478,7 @@ class Updater:
                     if actual != expected: raise UpdateError("OTA-002 release checksum verification failed")
                     extracted = _safe_extract(archive, temp / "extract")
                     shutil.move(str(extracted), target)
-            except (UpdateError, OSError, HTTPError, URLError, TimeoutError) as exc:
+            except Exception as exc:  # noqa: BLE001 -- whatever it is, the status must not stay "running"
                 _write_update_status(status="failed", phase="failed", error=str(exc)[:160])
                 raise
             _write_update_status(phase="installing")
@@ -727,8 +730,8 @@ def run_scoped(root: Path, repo: str, channel: str, api_url: Optional[str] = Non
         try:
             tag = updater.apply()
             outcome = "up_to_date" if tag == before else "success"
-        except (UpdateError, HTTPError, URLError, TimeoutError) as exc:
-            logger.error("OTA-001 update failed: %s", exc)
+        except Exception as exc:  # noqa: BLE001 -- apply() already recorded the failure
+            logger.error("OTA-001 update failed: %s", exc, exc_info=not isinstance(exc, (UpdateError, HTTPError, URLError, TimeoutError)))
             outcome, rc = "failed", 1
     else:
         _write_update_status(status="idle", phase="apt_done")
@@ -765,8 +768,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             if args.action == "check":
                 tag, available = updater.check(); print(f"{tag} {'available' if available else 'current'}")
             else: print(f"installed {updater.apply()}")
-    except (UpdateError, HTTPError, URLError, TimeoutError) as exc:
-        logger.error("OTA-001 update failed: %s", exc); return 1
+    except Exception as exc:  # noqa: BLE001
+        logger.error("OTA-001 update failed: %s", exc, exc_info=not isinstance(exc, (UpdateError, HTTPError, URLError, TimeoutError))); return 1
     return 0
 
 

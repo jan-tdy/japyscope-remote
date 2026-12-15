@@ -1197,6 +1197,35 @@ def test_dismissed_update_screen_comes_back_for_the_next_update_run():
     finally: conn.close(); os.unlink(path)
 
 
+def test_update_left_running_for_hours_does_not_take_over_the_screen():
+    ui, conn, path = make_ui()
+    try:
+        ui.state.screen = "IDLE"
+        state = StateRepo(conn)
+        state.set("update_status", "running"); state.set("update_phase", "downloading")
+        real_now = ui.clock()
+        ui.clock = lambda: real_now + 4 * 3600  # the updater died long ago
+        ui.tick()
+        assert ui.state.screen == "IDLE"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_update_screen_is_left_when_the_running_status_goes_stale():
+    ui, conn, path = make_ui()
+    try:
+        ui.state.screen = "IDLE"
+        state = StateRepo(conn)
+        state.set("update_status", "running"); state.set("update_phase", "downloading")
+        ui.tick()
+        assert ui.state.screen == "UPDATE_STATUS"
+        real_now = ui.clock()
+        ui.clock = lambda: real_now + 4 * 3600
+        ui.tick()
+        assert ui.state.screen == "IDLE"
+        assert state.get("update_status") is None
+    finally: conn.close(); os.unlink(path)
+
+
 def test_update_finished_without_restart_returns_to_idle_and_clears_state():
     # The "already up to date" path (and a failure before anything was
     # actually touched) never restarts japyscope-app.service, so this
