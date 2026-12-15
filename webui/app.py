@@ -445,6 +445,14 @@ def _public_settings(repo: SettingsRepo) -> dict[str, str]:
     return {key: repo.get(key, "") for key in (*SETTINGS_FIELDS, *TOGGLE_FIELDS)}
 
 
+# State keys that must never leave the device over HTTP.
+_SECRET_STATE_KEYS = frozenset({"sudo_password_first_boot"})
+
+
+def _public_state(values: dict[str, str]) -> dict[str, str]:
+    return {key: value for key, value in values.items() if key not in _SECRET_STATE_KEYS}
+
+
 def _safe_list_official_scripts() -> list[str]:
     try:
         return list_official_scripts()
@@ -882,7 +890,7 @@ def create_app(
             return redirect(url_for("status"))
         with db_session(app.config["DATABASE"]) as conn:
             state_repo = StateRepo(conn)
-            values = state_repo.all()
+            values = _public_state(state_repo.all())
             # diagnostics_polled_at is written unconditionally on every
             # successful _refresh_diagnostics() read -- unlike the actual
             # value keys (indi_time_utc etc.), which only write when the
@@ -1331,7 +1339,7 @@ def create_app(
             payload = request.get_json(silent=True) or {}
             session["live_position"] = payload.get("action") == "start"
         with db_session(app.config["DATABASE"]) as conn:
-            state = StateRepo(conn).all()
+            state = _public_state(StateRepo(conn).all())
         return jsonify(
             state=state,
             indi=indi_process_status(),
