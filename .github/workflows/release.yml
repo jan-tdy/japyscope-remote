@@ -40,13 +40,15 @@ jobs:
     steps:
       - name: Resolve tag
         id: ref
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF_TYPE}" == tag ]]; then
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
-          fi
+          tag="${INPUT_TAG}"
+          if [[ "${GITHUB_REF_TYPE}" == tag ]]; then tag="${GITHUB_REF_NAME}"; fi
+          # Same rule install/update.py applies to release tags.
+          [[ "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "invalid tag: $tag" >&2; exit 1; }
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout the resolved tag
         uses: actions/checkout@v4
@@ -124,9 +126,10 @@ jobs:
         run: echo "::warning::The Android app build failed; publishing the device release without it."
 
       - name: Build release tarball
+        env:
+          TAG: ${{ steps.ref.outputs.tag }}
         run: |
           set -euo pipefail
-          TAG="${{ steps.ref.outputs.tag }}"
           ASSET="japyscope-remote-${TAG}.tar.gz"
           git archive --format=tar --prefix="japyscope-remote-${TAG}/" -o "japyscope-remote-${TAG}.tar" "$TAG"
           if [[ -f "$RUNNER_TEMP/android-app/japyscope.apk" && -f "$RUNNER_TEMP/android-app/version.json" ]]; then
@@ -145,14 +148,20 @@ jobs:
       - name: Publish GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ref.outputs.tag }}
         run: |
           set -euo pipefail
-          TAG="${{ steps.ref.outputs.tag }}"
           FILES=("$ASSET" "${ASSET}.sha256")
           if [[ -n "${APK:-}" ]]; then FILES+=("$APK"); fi
+          # A suffixed tag (v1.0.0-rc1) must never become /releases/latest,
+          # which is what the stable update channel installs.
+          PRERELEASE=()
+          if [[ "$TAG" == *-* ]]; then PRERELEASE=(--prerelease); fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${FILES[@]}" --clobber
+            # The release (e.g. the changelog draft) may predate this run.
+            if [[ ${#PRERELEASE[@]} -gt 0 ]]; then gh release edit "$TAG" --prerelease; fi
           else
-            gh release create "$TAG" "${FILES[@]}" \
+            gh release create "$TAG" "${FILES[@]}" "${PRERELEASE[@]}" \
               --title "$TAG" --generate-notes
           fi
