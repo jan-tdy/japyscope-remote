@@ -62,7 +62,7 @@
         <td colspan="6">
           <form method="post" action="{{ url_for('item_edit', item_id=item.id) }}" class="inline-edit-form catalog-lookup-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <input name="name" value="{{ item.name }}" required placeholder="Name">
+            <input name="name" value="{{ item.name }}" maxlength="120" required placeholder="Name">
             <input name="ra" value="{{ item.ra }}" placeholder="RA">
             <input name="dec" value="{{ item.dec }}" placeholder="Dec">
             <input name="type" value="{{ item.type }}" placeholder="Type">
@@ -88,7 +88,7 @@
       <form method="post" action="{{ url_for('item_add', catalog_id=catalog.id) }}" class="catalog-lookup-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label>Name</label>
-        <input name="name" placeholder="Object name (e.g. M31)" required>
+        <input name="name" maxlength="120" placeholder="Object name (e.g. M31)" required>
         <label>Right Ascension (RA)</label>
         <input name="ra" placeholder="HH:MM:SS or deg">
         <label>Declination (Dec)</label>
