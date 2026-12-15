@@ -91,12 +91,14 @@ def refresh_icon(cx: float, cy: float, r: float) -> tuple[str, str]:
     return arc, head
 
 
-def key_art(t: Text, kid: str, letters: str, label: str, icon: str | None, w: float, h: float,
-            theme: dict, bleed: float) -> str:
-    """SVG fragment for one key, origin at its top-left corner."""
+REF_W, REF_H = 8.0, 6.0  # artwork is drawn for this key size and scaled to the configured one
+
+
+def key_art(t: Text, kid: str, letters: str, label: str, icon: str | None, theme: dict) -> str:
+    """Artwork for one key on a REF_W x REF_H canvas, origin at its top-left corner."""
+    w, h = REF_W, REF_H
     fg, accent = theme["fg"], theme["accent"]
-    parts = [f'<rect x="{-bleed}" y="{-bleed}" width="{w + 2 * bleed}" height="{h + 2 * bleed}" '
-             f'fill="{theme["bg"]}"/>']
+    parts: list[str] = []
 
     def fill(d: str, colour: str) -> None:
         parts.append(f'<path d="{d}" fill="{colour}"/>')
@@ -152,7 +154,12 @@ def sheet(t: Text, theme: dict, a: argparse.Namespace) -> str:
     page_w = 2 * a.margin + cols * set_w + (cols - 1) * gap
     page_h = 2 * a.margin + rows * set_h + (rows - 1) * gap + 8
     art, cut = [], []
-    frags = [key_art(t, kid, letters, label, icon, w, h, theme, bleed) for kid, letters, label, icon in KEYS]
+    k = min(w / REF_W, h / REF_H)
+    fit = f"translate({(w - REF_W * k) / 2:g} {(h - REF_H * k) / 2:g}) scale({k:g})"
+    bg = (f'<rect x="{-bleed}" y="{-bleed}" width="{w + 2 * bleed}" height="{h + 2 * bleed}" '
+          f'fill="{theme["bg"]}"/>')
+    frags = [f'{bg}\n<g transform="{fit}">\n{key_art(t, kid, letters, label, icon, theme)}\n</g>'
+             for kid, letters, label, icon in KEYS]
     n = 0
     for sy in range(rows):
         for sx in range(cols):
