@@ -761,6 +761,10 @@ class ControllerUI:
         background check actively interrupt real use."""
         s = self.state
         status = self.runtime.get("update_status")
+        # A dismissal only covers the run that was showing; the next run must
+        # be able to take over the screen again.
+        if status != "running" and s.update_dismissed and s.screen != "UPDATE_STATUS":
+            s.update_dismissed = False
         if s.screen == "IDLE" and status == "running" and not s.update_dismissed:
             s.update_last_phase = ""
             self._set("UPDATE_STATUS")
