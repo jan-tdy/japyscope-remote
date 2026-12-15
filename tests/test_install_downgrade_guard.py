@@ -119,3 +119,29 @@ release_dir={releases / stale}
     result, release = run(live="v1.2.3", stale="v1.2.4")
     assert result.returncode == 0, result.stderr
     assert not release.exists()
+
+
+def test_installer_apt_lock_probe_sees_a_lock_held_the_way_apt_takes_it(tmp_path):
+    # apt/dpkg lock with fcntl(F_SETLK), which flock(1) never conflicts with.
+    import sys
+    installer = read("install/install.sh")
+    start = installer.index("apt_lock_free() {")
+    function = installer[start:installer.index("\n}\n", start) + 3]
+    lock = tmp_path / "lock-frontend"
+    lock.write_text("")
+
+    def probe():
+        script = f"{function}\napt_lock_free {lock}\n"
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True).returncode
+
+    holder = subprocess.Popen(
+        [sys.executable, "-c", "import fcntl, sys, time\nf = open(sys.argv[1], 'a')\n"
+         "fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\nprint('held', flush=True)\ntime.sleep(60)", str(lock)],
+        stdout=subprocess.PIPE, text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        assert probe() == 1
+    finally:
+        holder.kill(); holder.wait()
+    assert probe() == 0

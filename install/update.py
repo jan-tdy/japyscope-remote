@@ -324,19 +324,20 @@ def _check_writable_root() -> None:
 
 
 def _wait_for_apt_lock(timeout: float = 120.0) -> None:
-    """Cooperate with apt/dpkg's own lock (same file, same flock mechanism)
-    instead of racing it — common right after boot if unattended-upgrades
-    or a previous run is still finishing."""
+    """Cooperate with apt/dpkg's own lock instead of racing it — common
+    right after boot if unattended-upgrades or a previous run is still
+    finishing. apt takes it with fcntl(F_SETLK), which flock(2) locks never
+    conflict with, so the probe has to use lockf()."""
     if not _APT_LOCK.exists():
         return
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        with _APT_LOCK.open("w") as lock_file:
+        with _APT_LOCK.open("a") as lock_file:
             try:
-                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                fcntl.flock(lock_file, fcntl.LOCK_UN)
+                fcntl.lockf(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.lockf(lock_file, fcntl.LOCK_UN)
                 return
-            except BlockingIOError:
+            except OSError:
                 pass
         time.sleep(2)
     raise UpdateError("SYS-001 timed out waiting for another apt/dpkg process to finish")
