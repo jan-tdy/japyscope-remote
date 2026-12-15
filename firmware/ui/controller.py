@@ -1887,7 +1887,8 @@ class ControllerUI:
             elif key == ENC_PUSH: self._shutdown()
             return
         if s.screen in {"LOCATION", "ABOUT", "TIME_SYNC"}:
-            if key in ("9", ENC_PUSH): self._set("MENU")
+            if key in ("9", ENC_PUSH):
+                self._set_menu({"LOCATION": "menu.location", "ABOUT": "menu.about", "TIME_SYNC": "menu.time_sync"}[s.screen])
             return
         if s.screen == "ERROR" and key in ("9", ENC_PUSH):
             self._set(s.return_screen)
@@ -2022,7 +2023,7 @@ class ControllerUI:
     def _type(self, key: str) -> None:
         s = self.state
         if key == FN2: self._set("CATALOG_MENU"); return
-        if key == ENC_PUSH and s.text:
+        if key == ENC_PUSH and s.text.strip():
             s.results, s.online_available = self.search.search(s.text, self._local_objects()); self._set("RESULTS"); return
         if key == BKSP:
             now = self.clock()
@@ -2139,7 +2140,7 @@ class ControllerUI:
         s = self.state
         if key == FN2:
             if s.screen == "SUDO_SET":
-                self._set("MENU")
+                self._set_menu("menu.sudo_password")
             else:
                 s.digits = []; s.digit_value = 0
                 self.render(coalesce=True)
@@ -2166,7 +2167,7 @@ class ControllerUI:
             self.settings.set_password("sudo_password", code)
             self.settings.set("sudo_password_is_default", "0")
             self.runtime.delete("sudo_password_first_boot")
-            self._set("MENU")
+            self._set_menu("menu.sudo_password")
         else:
             self._devtools_code(code)
 

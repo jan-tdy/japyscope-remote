@@ -46,7 +46,8 @@ class SmartSearch:
     ) -> tuple[list[SearchResult], bool]:
         """Return `(results, online_available)` with local matches first."""
         needle = _normalise(query)
-        local = [item for item in local_objects if needle in _normalise(item.name)]
+        # An empty needle (blank or symbols only) is a substring of every name.
+        local = [item for item in local_objects if needle and needle in _normalise(item.name)]
         try:
             online = self.resolve_online(query)
         except (requests.RequestException, ParseError, DefusedXmlException, ValueError) as exc:
