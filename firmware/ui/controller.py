@@ -1627,6 +1627,7 @@ class ControllerUI:
             elif key == "7": self._speed("TRACK")
             return
         if s.screen == "SPEED_ADJUST":
+            key = {"1": ENC_UP, "7": ENC_DOWN}.get(key, key)
             idx = SPEEDS.index(s.speed)
             if key in (ENC_UP, ENC_DOWN):
                 s.speed = SPEEDS[max(0, min(len(SPEEDS) - 1, idx + (-1 if key == ENC_UP else 1)))]; self.render(coalesce=True)

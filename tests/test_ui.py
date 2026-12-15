@@ -3342,6 +3342,19 @@ def test_keypad_7_on_idle_still_opens_speed_adjust_not_navigation():
     finally: conn.close(); os.unlink(path)
 
 
+def test_speed_adjust_accepts_keypad_1_and_7_like_the_encoder():
+    ui, conn, path = make_ui()
+    try:
+        ui.state.speed = controller_module.SPEEDS[1]
+        ui._set("SPEED_ADJUST")
+        ui.handle("7")
+        assert ui.state.speed == controller_module.SPEEDS[2]
+        ui.handle("1")
+        assert ui.state.speed == controller_module.SPEEDS[1]
+        assert ui.state.screen == "SPEED_ADJUST"
+    finally: conn.close(); os.unlink(path)
+
+
 def test_keypad_1_still_works_as_encoder_up_stand_in_on_idle():
     # "1" has no conflicting binding on IDLE, so it should still navigate
     # the home menu there even though "7" is reserved for speed.
