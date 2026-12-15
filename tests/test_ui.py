@@ -4297,3 +4297,29 @@ def test_teardown_with_a_held_jog_does_not_queue_an_event_it_opened_itself():
         assert ui._active_japyscope_event is None
         assert ui.events.count() == 0
     finally: conn.close(); os.unlink(path)
+
+
+def test_parking_can_be_aborted_with_key_7():
+    ui, conn, path = make_ui()
+    try:
+        ui.state.screen = "PARK_CONFIRM"; ui.state.index = 0
+        ui.handle(ENC_PUSH)
+        assert ui.state.screen == "PARKING"
+        assert any("7=abort" in line for line in ui.display.lines)
+        ui.handle("9")
+        assert ui.state.screen == "PARKING"  # other keys stay ignored
+        assert ui.indi.aborted is False
+        ui.handle("7")
+        assert ui.indi.aborted is True
+        assert ui.state.screen == "IDLE"
+        assert ui.state.transition_at == 0
+    finally: conn.close(); os.unlink(path)
+
+
+def test_process_teardown_aborts_a_park_in_progress():
+    ui, conn, path = make_ui()
+    try:
+        ui.state.screen = "PARKING"
+        ui.stop_motion()
+        assert ui.indi.aborted is True
+    finally: conn.close(); os.unlink(path)
