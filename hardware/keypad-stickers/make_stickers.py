@@ -210,7 +210,7 @@ def project(t: Text, theme: dict, a: argparse.Namespace) -> str:
                 placed.append({"x": x0 + sx * (set_w + gap) + (i % 3) * px,
                                "y": y0 + sy * (set_h + gap) + (i // 3) * py,
                                "k": k, "ox": fit[0], "oy": fit[1], "prims": key_prims[i]})
-    return stencilcraft_export.build(placed, a.page_w, a.page_h, w, h, a.radius, theme["bg"])
+    return stencilcraft_export.build(placed, a.page_w, a.page_h, w, h, a.radius, theme["bg"], a.bleed)
 
 
 def main() -> None:

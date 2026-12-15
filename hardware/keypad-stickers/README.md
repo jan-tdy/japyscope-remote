@@ -1,6 +1,6 @@
 # Keypad key legends (SparkFun COM-14662)
 
-`keypad-stickers-{dark,light}.stencilcraft` are native StencilCraft projects (format v2) on an A4 page: the legends are filled shapes in a Print-then-cut operation, one unpainted rounded-rectangle contour per key is in a Cut operation, and everything stays inside the Print & Cut registration marks (`--mark-safe`, `--page-w`, `--page-h`). The SVG sheets below carry the same artwork for other tools.
+`keypad-stickers-{dark,light}.stencilcraft` are native StencilCraft projects (format v2) on an A4 page: the legends are filled shapes in a Print-then-cut operation, the printed background extends `--bleed` mm past the contour, one unpainted rounded-rectangle contour per key is in a Cut operation, and everything stays inside the Print & Cut registration marks (`--mark-safe`, `--page-w`, `--page-h`). The SVG sheets below carry the same artwork for other tools.
 
 1:1 print-and-cut SVGs for the stock 3x4 keypad (`keypad-stickers-dark.svg`, `keypad-stickers-light.svg`). Each sheet holds 12 sets of all 12 keys laid out at the key pitch, a 10 mm scale bar, a `print` layer (artwork with 0.25 mm bleed) and a `cut` layer (magenta hairline at the key size). Text is outlined, so no fonts are needed, and only `svg`/`g`/`rect`/`path` elements are used so strict importers (e.g. StencilCraft) accept the files.
 

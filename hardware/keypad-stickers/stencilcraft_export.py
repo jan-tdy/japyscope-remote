@@ -166,9 +166,9 @@ def stroke_elements(d: str, width: float, tx) -> list:
     for segs, closed in parse(d):
         pts = _flatten(segs)
         if closed and len(pts) > 2:
-            parts.append(Polygon(pts).exterior.buffer(width / 2, quad_segs=_ROUND))
+            parts.append(Polygon(pts).exterior.buffer(width / 2, _ROUND))
         elif len(pts) > 1:
-            parts.append(LineString(pts).buffer(width / 2, quad_segs=_ROUND))
+            parts.append(LineString(pts).buffer(width / 2, _ROUND))
     return _polygon_elements(unary_union(parts), tx)
 
 
@@ -184,12 +184,13 @@ def rounded_rect(w: float, h: float, r: float, tx) -> list:
 
 
 def build(keys: list[dict], page_w: float, page_h: float, key_w: float, key_h: float, radius: float,
-          bg: str) -> str:
+          bg: str, bleed: float) -> str:
     """`keys`: dicts with x, y (mm on the page), k, ox, oy (artwork fit) and prims.
 
     Artwork shapes (background, outlined text and icons) sit in a Print-then-cut operation so they
     show on the canvas and in the Print & Cut page; one unpainted contour per key sits in a Cut
-    operation, so only the contours are cut.
+    operation, so only the contours are cut. The printed background extends `bleed` mm past the
+    contour.
     """
     shapes: list[dict] = []
     art_ids: list[int] = []
@@ -210,7 +211,9 @@ def build(keys: list[dict], page_w: float, page_h: float, key_w: float, key_h: f
             return (key["x"] + key["ox"] + p[0] * key["k"], key["y"] + key["oy"] + p[1] * key["k"])
 
         outline = rounded_rect(key_w, key_h, radius, key_tx)
-        art_ids.append(add(outline, {"fill_color": bg, "material": "Sticker vinyl"}))
+        backdrop = rounded_rect(key_w + 2 * bleed, key_h + 2 * bleed, radius + bleed,
+                                lambda p, key=key: (p[0] + key["x"] - bleed, p[1] + key["y"] - bleed))
+        art_ids.append(add(backdrop, {"fill_color": bg, "material": "Sticker vinyl"}))
         for prim in key["prims"]:
             if prim[0] == "fill":
                 _, d, colour = prim
