@@ -1418,7 +1418,7 @@ def test_smartsearch_resolves_a_catalog_designation_online():
     results, online = SmartSearch(session=Session()).search("ngc 7000", [])
     assert online is True
     assert [result.name for result in results] == ["NGC 7000"]
-    assert results[0].ra == "313.0375" and results[0].dec == "44.3200"
+    assert results[0].ra == "20h 52m 09s" and results[0].dec == "44.3200"
     assert results[0].source == "sesame"
 
 
@@ -4417,3 +4417,28 @@ def test_leaving_a_list_whose_catalog_was_deleted_meanwhile_falls_back_to_the_fi
         ui.handle("9")
         assert (ui.state.screen, ui.state.index) == ("CUSTOM_CATALOGS", 0)
     finally: conn.close(); os.unlink(path)
+
+
+def _sesame_result(jradeg):
+    class Response:
+        text = f"<Sesame><Resolver><oname>X</oname><jradeg>{jradeg}</jradeg><jdedeg>-5.39</jdedeg></Resolver></Sesame>"
+        def raise_for_status(self): pass
+    class Session:
+        def get(self, *args, **kwargs): return Response()
+    return SmartSearch(session=Session()).resolve_online("x")
+
+
+def test_sesame_right_ascension_is_shown_in_hours_not_decimal_degrees():
+    # The screens label it "RA", and 83.8221 reads as hours there.
+    result = _sesame_result("83.8221")
+    assert result.ra == "05h 35m 17s"
+    assert astro.ra_to_degrees(result.ra) == pytest.approx(83.8221, abs=0.0025)  # rounded to whole seconds of RA: at most half of 15"
+    assert astro.ra_error(result.ra) is None
+
+
+def test_sesame_right_ascension_rounding_wraps_at_24_hours():
+    assert _sesame_result("359.9999").ra == "00h 00m 00s"
+
+
+def test_a_sesame_right_ascension_that_is_not_a_number_is_kept_as_received():
+    assert _sesame_result("abc").ra == "abc"
