@@ -603,12 +603,14 @@ _CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 def _csv_text_cell(value: str) -> str:
     """Free text exported so a spreadsheet shows it instead of evaluating it:
-    a leading apostrophe marks text, and the importer removes it again."""
-    return "'" + value if value.startswith(_CSV_FORMULA_PREFIXES) else value
+    a leading apostrophe marks text, and the importer removes it again. A
+    value that already has apostrophes in front of a formula character gets
+    one more, so the importer's removal restores it unchanged."""
+    return "'" + value if value.lstrip("'").startswith(_CSV_FORMULA_PREFIXES) else value
 
 
 def _csv_text_value(value: str) -> str:
-    return value[1:] if value.startswith("'") and value[1:].startswith(_CSV_FORMULA_PREFIXES) else value
+    return value[1:] if value.startswith("'") and value.lstrip("'").startswith(_CSV_FORMULA_PREFIXES) else value
 
 
 def _item_text_error(item_type: str, note: str) -> Optional[str]:

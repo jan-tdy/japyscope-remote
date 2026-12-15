@@ -1914,3 +1914,9 @@ def test_item_type_and_note_are_capped_at_the_importer_limit(tmp_path):
     item_id = ok.get_json()["id"]
     response = api_client.post(f"/api/v1/catalog/items/{item_id}/edit", json={"name": "M1", "note": long_note}, headers=API_HEADERS)
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize("value", ["=1+1", "'=1+1", "''@SUM(A1)", "'- tonight", "'plain", "plain", "", "-", "\tindented"])
+def test_csv_text_cell_encoding_is_reversible(value):
+    from webui.app import _csv_text_cell, _csv_text_value
+    assert _csv_text_value(_csv_text_cell(value)) == value
