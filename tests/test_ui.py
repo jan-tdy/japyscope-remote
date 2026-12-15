@@ -4250,3 +4250,16 @@ def test_japyscope_event_queued_when_the_process_is_torn_down_while_tracking():
         row = ui.events.list_batch()[0]
         assert row["object_name"] == "V445Her" and row["ended_at"] == 2202.0
     finally: conn.close(); os.unlink(path)
+
+
+def test_teardown_with_a_held_jog_does_not_queue_an_event_it_opened_itself():
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("japyscope_min_duration_seconds", "0")
+        ui.state.screen = "TRACK"
+        ui.handle("6")
+        assert ui._active_japyscope_event is None
+        ui.stop_motion()
+        assert ui._active_japyscope_event is None
+        assert ui.events.count() == 0
+    finally: conn.close(); os.unlink(path)

@@ -416,12 +416,15 @@ class ControllerUI:
     def stop_motion(self) -> None:
         """Best-effort stop for physical motion before process teardown, which
         also journals the observation still being tracked (power-off, restart)."""
+        open_event = self._active_japyscope_event
         try:
             if self.state.jog_ns.direction or self.state.jog_we.direction:
                 self._stop_jog("process teardown")
             elif self.state.screen == "SLEW":
                 self._abort_slew()
         finally:
+            if self._active_japyscope_event is not open_event:
+                self._active_japyscope_event = None  # opened by this very stop: nothing was observed
             self._close_japyscope_event()
 
     def _mono(self) -> float:
