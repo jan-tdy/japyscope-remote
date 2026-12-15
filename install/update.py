@@ -578,6 +578,8 @@ class Updater:
                 # predated that flag). Must run — and its systemd unit
                 # copy + daemon-reload land — before the restart below, or
                 # that restart still runs under the old unit definitions.
+                # The restart below stops the app, so never while the mount is moving.
+                _wait_for_mount_idle()
                 self._sync_system_files(target)
                 self._flip(target)
                 # Written before the restart below (which kills this very

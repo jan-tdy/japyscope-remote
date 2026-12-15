@@ -839,3 +839,14 @@ def test_rolled_back_release_is_not_marked_as_completely_installed(tmp_path, mon
     with pytest.raises(UpdateError):
         updater.apply()
     assert not (target / ".install-complete").exists()
+
+
+def test_apply_waits_for_the_mount_to_be_idle_before_restarting_the_app(tmp_path, monkeypatch):
+    # Restarting the controller mid-slew leaves a real mount moving unattended.
+    calls = []
+    updater, _target = _apply_with_fake_release(tmp_path, monkeypatch, lambda: None)
+    monkeypatch.setattr(update_module.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(returncode=0))
+    monkeypatch.setattr(update_module, "_wait_for_mount_idle", lambda *a, **k: calls.append("wait-idle"))
+    assert updater.apply() == "new"
+    restart = ["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"]
+    assert calls.index("wait-idle") < calls.index(restart)
