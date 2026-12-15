@@ -839,3 +839,32 @@ def test_rolled_back_release_is_not_marked_as_completely_installed(tmp_path, mon
     with pytest.raises(UpdateError):
         updater.apply()
     assert not (target / ".install-complete").exists()
+
+
+def test_apply_waits_for_the_mount_to_be_idle_before_restarting_the_app(tmp_path, monkeypatch):
+    # Restarting the controller mid-slew leaves a real mount moving unattended.
+    calls = []
+    updater, _target = _apply_with_fake_release(tmp_path, monkeypatch, lambda: None)
+    monkeypatch.setattr(update_module.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(returncode=0))
+    monkeypatch.setattr(update_module, "_wait_for_mount_idle", lambda *a, **k: calls.append("wait-idle"))
+    monkeypatch.setattr(update_module, "_write_update_status", lambda **fields: calls.append(f"status:{fields.get('status')}"))
+    assert updater.apply() == "new"
+    restart = ["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"]
+    # After the system-file sync (long enough for a jog to start), and before
+    # "success" is published, as the wait can last minutes.
+    assert calls.index("wait-idle") < calls.index("status:success") < calls.index(restart)
+    assert calls.index("wait-idle") > max(i for i, c in enumerate(calls) if isinstance(c, list) and c[:1] == ["bash"])
+
+
+def test_apply_waits_for_an_idle_mount_before_the_rollback_restart_too(tmp_path, monkeypatch):
+    def unhealthy():
+        raise UpdateError("not healthy")
+    calls = []
+    updater, _target = _apply_with_fake_release(tmp_path, monkeypatch, unhealthy)
+    monkeypatch.setattr(update_module.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(returncode=0))
+    monkeypatch.setattr(update_module, "_wait_for_mount_idle", lambda *a, **k: calls.append("wait-idle"))
+    with pytest.raises(UpdateError):
+        updater.apply()
+    restart = ["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"]
+    rollback_restart = len(calls) - 1 - calls[::-1].index(restart)
+    assert calls[rollback_restart - 1] == "wait-idle"

@@ -580,6 +580,9 @@ class Updater:
                 # that restart still runs under the old unit definitions.
                 self._sync_system_files(target)
                 self._flip(target)
+                # Stopping the app stops the mount's motion, so never while it is
+                # moving; before "success" is published, as this can take minutes.
+                _wait_for_mount_idle()
                 # Written before the restart below (which kills this very
                 # process's controller) so the controller that comes back
                 # up actually sees "success" on its first boot-time state
@@ -611,6 +614,7 @@ class Updater:
                     # new release's sync (which already ran above) is left
                     # in place rather than erroring the rollback over it.
                     self._sync_system_files(previous, required=False)
+                    _wait_for_mount_idle()
                     _write_update_status(status="failed", phase="rolled_back", error=str(exc)[:160])
                     subprocess.run(["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"], check=False, timeout=30)
                 else:
