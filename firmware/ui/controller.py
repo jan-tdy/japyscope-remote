@@ -1051,7 +1051,7 @@ class ControllerUI:
             names = [row["name"] for row in self.catalogs.list_catalogs()]
             lines = self._visible("Custom catalogs", names or ["(empty)"])
         elif screen == "LIST":
-            labels = [f"{o.name} [Alt:{'—' if o.alt is None else f'{o.alt:g}°'}]" for o in s.list_items]
+            labels = [f"{o.name} [Alt:{'—' if o.alt is None else f'{round(o.alt)}°'}]" for o in s.list_items]
             lines = self._visible(f"{s.catalog_title} ({len(labels)})", labels or ["(empty)"])
         elif screen == "TYPE":
             lines = ["SmartSearch", s.text + "_", "push=search BKSP=delete", "FN2=back · 9=wxyz"]
