@@ -1146,6 +1146,9 @@ def create_app(
         flash("Visual Astro disconnected.", "ok")
         return redirect(url_for("connectors"))
 
+    def _apply_debug_logging(enabled: bool) -> None:
+        logging.getLogger().setLevel(logging.DEBUG if enabled else app.config["BASE_LOG_LEVEL"])
+
     @app.route("/settings", methods=["GET", "POST"])
     @auth_required
     def settings():
@@ -1170,7 +1173,7 @@ def create_app(
                 # Applies to this process immediately -- the controller is a
                 # separate process that picks up the same setting on its own
                 # slow poll (see ControllerUI._poll_debug_logging()).
-                logging.getLogger().setLevel(logging.DEBUG if toggles["debug_logging"] == "1" else app.config["BASE_LOG_LEVEL"])
+                _apply_debug_logging(toggles["debug_logging"] == "1")
                 flash("Settings saved. Restart the controller for hardware changes to take effect.", "ok")
                 return redirect(url_for("settings"))
             values = repo.all()
@@ -1612,9 +1615,13 @@ def create_app(
                 submitted, errors = validate_settings_form(values_in)
                 if errors:
                     return jsonify(errors=errors), 400
-                toggles = {key: values_in.get(key, "0") for key in TOGGLE_FIELDS}
+                # Only what the client sent is written: a partial update must
+                # not switch off the toggles it left out.
+                toggles = {key: values_in[key] for key in TOGGLE_FIELDS if key in values_in}
                 for key, value in {**submitted, **toggles}.items():
                     repo.set(key, value)
+                if "debug_logging" in toggles:
+                    _apply_debug_logging(toggles["debug_logging"] == "1")
             return jsonify(settings=_public_settings(repo), hardware_components=list(HARDWARE_COMPONENTS))
 
     @app.route("/api/v1/system", methods=["GET", "POST"])
