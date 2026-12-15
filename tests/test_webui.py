@@ -1217,6 +1217,36 @@ def test_settings_debug_logging_toggle_saves_and_applies_immediately(tmp_path):
         logging.getLogger().setLevel(logging.WARNING)
 
 
+def test_api_partial_settings_update_keeps_toggles_it_did_not_send(tmp_path):
+    client, db_path = api_authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        repo = SettingsRepo(conn)
+        for key in ("joystick_enabled", "debug_logging", "hw_sim_mount"):
+            repo.set(key, "1")
+    assert client.post("/api/v1/settings", json={"latitude": "11"}, headers=API_HEADERS).status_code == 200
+    assert client.post("/api/v1/settings", json=[1], headers=API_HEADERS).status_code == 200
+    with db_session(db_path) as conn:
+        repo = SettingsRepo(conn)
+        assert [repo.get(key) for key in ("joystick_enabled", "debug_logging", "hw_sim_mount")] == ["1", "1", "1"]
+        assert repo.get("latitude") == "11"
+    client.post("/api/v1/settings", json={"joystick_enabled": False}, headers=API_HEADERS)
+    with db_session(db_path) as conn:
+        assert SettingsRepo(conn).get("joystick_enabled") == "0"
+        assert SettingsRepo(conn).get("debug_logging") == "1"
+
+
+def test_api_settings_debug_logging_applies_log_level_like_the_html_route(tmp_path):
+    logging.getLogger().setLevel(logging.WARNING)
+    client, _ = api_authenticated_client(tmp_path)
+    try:
+        client.post("/api/v1/settings", json={"debug_logging": True}, headers=API_HEADERS)
+        assert logging.getLogger().level == logging.DEBUG
+        client.post("/api/v1/settings", json={"debug_logging": False}, headers=API_HEADERS)
+        assert logging.getLogger().level == logging.WARNING
+    finally:
+        logging.getLogger().setLevel(logging.WARNING)
+
+
 def test_create_app_applies_debug_logging_already_enabled_on_restart(tmp_path):
     db_path = str(tmp_path / "restart.db")
     with db_session(db_path) as conn:
