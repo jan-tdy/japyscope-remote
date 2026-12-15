@@ -776,8 +776,42 @@ def test_unpark_failure_keeps_parked_screen(monkeypatch):
         monkeypatch.setattr(ui.indi, "unpark", fail)
         ui.state.screen = "PARKED"; ui.state.index = 0
         ui.handle(ENC_PUSH)
-        assert ui.state.screen == "PARKED"  # did not leave on failure
+        assert ui.state.screen == "DEV_MESSAGE"
+        assert ui.state.dev_message[0] == "Could not unpark mount"
         assert StateRepo(conn).get("parked") == "true"
+        ui.handle(ENC_PUSH)  # dismiss -> back to PARKED, did not leave on failure
+        assert ui.state.screen == "PARKED"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_unpark_failure_from_the_menu_toggle_is_reported(monkeypatch):
+    ui, conn, path = make_ui()
+    try:
+        StateRepo(conn).set("parked", "true")
+
+        def fail():
+            raise ConnectionError("driver unreachable")
+        monkeypatch.setattr(ui.indi, "unpark", fail)
+        ui.state.screen = "MENU"; ui.state.index = 2
+        ui.handle(ENC_PUSH)
+        assert ui.state.screen == "DEV_MESSAGE"
+        assert ui.state.dev_message[0] == "Could not unpark mount"
+        assert StateRepo(conn).get("parked") == "true"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_park_failure_is_reported_and_can_be_retried(monkeypatch):
+    ui, conn, path = make_ui()
+    try:
+        def fail():
+            raise ConnectionError("driver unreachable")
+        monkeypatch.setattr(ui.indi, "park", fail)
+        ui.state.screen = "PARK_CONFIRM"; ui.state.index = 0
+        ui.handle(ENC_PUSH)
+        assert ui.state.screen == "DEV_MESSAGE"
+        assert ui.state.dev_message[0] == "Could not park mount"
+        ui.handle(ENC_PUSH)
+        assert ui.state.screen == "PARK_CONFIRM"
     finally: conn.close(); os.unlink(path)
 
 

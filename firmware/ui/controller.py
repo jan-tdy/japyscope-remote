@@ -1434,6 +1434,10 @@ class ControllerUI:
         self.runtime.set("parked", "false")
         return True
 
+    def _unpark_failed(self, return_screen: str) -> None:
+        self.state.return_screen = return_screen
+        self._devtools_message(["Could not unpark mount", "check INDI connection"])
+
     def _unpark_for_alignment(self, return_screen: str) -> bool:
         """Entry gate for the two flows that move the mount and then teach
         it where it is: the boot question's "No — sync now" and Menu ->
@@ -1715,6 +1719,8 @@ class ControllerUI:
                     self.indi.park()
                 except (NotImplementedError, ConnectionError) as exc:
                     logger.error("INDI-002 park failed: %s", exc)
+                    s.return_screen = "PARK_CONFIRM"
+                    self._devtools_message(["Could not park mount", "check INDI connection"])
                     return
                 # Same reasoning as _begin_slew(): the mount is no longer
                 # pointed at whatever it was observing the instant park()
@@ -1733,6 +1739,7 @@ class ControllerUI:
                 self._set("IDLE")
             elif key == ENC_PUSH and s.index == 0:
                 if self._unpark(): self._set("IDLE")
+                else: self._unpark_failed("PARKED")
             elif key == ENC_PUSH and s.index == 1: self._shutdown()
             elif key == ENC_PUSH and s.index == 3:
                 # Home while staying parked, with nothing sent to the mount:
@@ -1930,6 +1937,7 @@ class ControllerUI:
         elif item == "menu.park_toggle":
             if self._truth(self.runtime.get("parked", "false")):
                 if self._unpark(): self._set("IDLE")
+                else: self._unpark_failed("MENU")
             else: self._set("PARK_CONFIRM")
         elif item == "menu.wifi_access":
             self._mint_or_reuse_access_code()
