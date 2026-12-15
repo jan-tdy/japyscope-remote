@@ -1673,7 +1673,7 @@ def create_app(
                     repo.set("ui_theme", theme)
                 elif action == "set-sudo-password":
                     code = str(payload.get("code", ""))
-                    if not (code.isdigit() and len(code) == 4):
+                    if not (code.isascii() and code.isdigit() and len(code) == 4):
                         return jsonify(error="Enter a 4-digit code."), 400
                     repo.set_password("sudo_password", code)
                     repo.set("sudo_password_is_default", "0")

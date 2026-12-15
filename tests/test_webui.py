@@ -1583,7 +1583,7 @@ def test_api_controls_sets_language_and_theme(tmp_path):
     assert client.post("/api/v1/controls", json={"action": "set-theme", "theme": "neon"}, headers=API_HEADERS).status_code == 400
 
 
-@pytest.mark.parametrize("code", ["123", "12345", "abcd", ""])
+@pytest.mark.parametrize("code", ["123", "12345", "abcd", "", "²³⁴⁵", "١٢٣٤", "１２３４"])
 def test_api_controls_rejects_invalid_sudo_password(tmp_path, code):
     client, db_path = _controls_client(tmp_path, [])
     with db_session(db_path) as conn: before = SettingsRepo(conn).get("sudo_password")
