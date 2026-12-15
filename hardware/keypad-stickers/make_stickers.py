@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Generate print-and-cut SVG key legends for the SparkFun COM-14662 keypad.
+
+Output is 1:1 in millimetres. Text is converted to outlines, so the files
+print identically without any font installed. Each sheet has a `print` layer
+(artwork, with bleed) and a `cut` layer (magenta hairline at the key size).
+
+    python3 make_stickers.py [--key-w 8 --key-h 6 --pitch-x 13 --pitch-y 11]
+
+Requires fontTools and DejaVu Sans Bold (override with --font).
+"""
+from __future__ import annotations
+
+import argparse
+import math
+from pathlib import Path
+
+from fontTools.pens.svgPathPen import SVGPathPen
+from fontTools.pens.transformPen import TransformPen
+from fontTools.ttLib import TTFont
+
+DEFAULT_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+# key id -> (big legend, T9 letters, top-right icon). FN2/BKSP draw their own centre glyph.
+KEYS = [
+    ("1", "abc", "menu_up"), ("2", "def", "jog_up"), ("3", "ghi", "refresh"),
+    ("4", "jkl", "jog_left"), ("5", "mno", "ok"), ("6", "pqrs", "jog_right"),
+    ("7", "tuv", "menu_down"), ("8", "wxyz", "jog_down"), ("9", "wxyz", "back"),
+    ("FN2", "", None), ("0", "space", None), ("BKSP", "", None),
+]
+
+THEMES = {
+    "dark": {"bg": "#1a2247", "fg": "#dfe4f2", "accent": "#ff7a6b"},
+    "light": {"bg": "#f4f4f2", "fg": "#1a2247", "accent": "#c23b3b"},
+}
+
+
+class Text:
+    def __init__(self, font_path: str):
+        self.font = TTFont(font_path)
+        self.gs = self.font.getGlyphSet()
+        self.cmap = self.font.getBestCmap()
+        self.upm = self.font["head"].unitsPerEm
+
+    def width(self, s: str, size: float, tracking: float = 0.0) -> float:
+        adv = sum(self.font["hmtx"][self.cmap[ord(c)]][0] for c in s)
+        return adv * size / self.upm + tracking * max(len(s) - 1, 0)
+
+    def path(self, s: str, x: float, y: float, size: float, anchor: str = "start",
+             tracking: float = 0.0) -> str:
+        """Outline path for `s` with its baseline at y; x is the start/middle/end."""
+        w = self.width(s, size, tracking)
+        if anchor == "middle":
+            x -= w / 2
+        elif anchor == "end":
+            x -= w
+        scale = size / self.upm
+        out = []
+        for c in s:
+            name = self.cmap[ord(c)]
+            pen = SVGPathPen(self.gs, ntos=lambda v: f"{v:.3f}".rstrip("0").rstrip("."))
+            self.gs[name].draw(TransformPen(pen, (scale, 0, 0, -scale, x, y)))
+            out.append(pen.getCommands())
+            x += self.font["hmtx"][name][0] * scale + tracking
+        return " ".join(p for p in out if p)
+
+
+def tri(cx: float, cy: float, r: float, direction: str) -> str:
+    pts = {
+        "up": [(cx, cy - r), (cx + r, cy + r * 0.8), (cx - r, cy + r * 0.8)],
+        "down": [(cx, cy + r), (cx + r, cy - r * 0.8), (cx - r, cy - r * 0.8)],
+        "left": [(cx - r, cy), (cx + r * 0.8, cy - r), (cx + r * 0.8, cy + r)],
+        "right": [(cx + r, cy), (cx - r * 0.8, cy - r), (cx - r * 0.8, cy + r)],
+    }[direction]
+    return "M" + " L".join(f"{x:.3f} {y:.3f}" for x, y in pts) + " Z"
+
+
+def refresh_icon(cx: float, cy: float, r: float) -> tuple[str, str]:
+    """Clockwise open circular arc (stroke) with an arrowhead (fill) at its end."""
+    a0, a1 = math.radians(-40), math.radians(250)
+    p0 = (cx + r * math.cos(a0), cy + r * math.sin(a0))
+    p1 = (cx + r * math.cos(a1), cy + r * math.sin(a1))
+    arc = f"M{p0[0]:.3f} {p0[1]:.3f} A{r} {r} 0 1 1 {p1[0]:.3f} {p1[1]:.3f}"
+    tx, ty = -math.sin(a1), math.cos(a1)
+    nx, ny = math.cos(a1), math.sin(a1)
+    h = r * 0.9
+    tip = (p1[0] + tx * h, p1[1] + ty * h)
+    b1 = (p1[0] + nx * h * 0.8, p1[1] + ny * h * 0.8)
+    b2 = (p1[0] - nx * h * 0.8, p1[1] - ny * h * 0.8)
+    head = "M" + " L".join(f"{x:.3f} {y:.3f}" for x, y in (tip, b1, b2)) + " Z"
+    return arc, head
+
+
+def key_art(t: Text, kid: str, letters: str, icon: str | None, w: float, h: float,
+            theme: dict, bleed: float) -> str:
+    """SVG fragment for one key, origin at its top-left corner."""
+    fg, accent = theme["fg"], theme["accent"]
+    sw = 0.2
+    parts = [f'<rect x="{-bleed}" y="{-bleed}" width="{w + 2 * bleed}" height="{h + 2 * bleed}" '
+             f'fill="{theme["bg"]}"/>']
+
+    def fill(d: str, colour: str) -> None:
+        parts.append(f'<path d="{d}" fill="{colour}"/>')
+
+    def stroke(d: str, colour: str, width: float = sw) -> None:
+        parts.append(f'<path d="{d}" fill="none" stroke="{colour}" stroke-width="{width}" '
+                     f'stroke-linecap="round" stroke-linejoin="round"/>')
+
+    cx = w / 2
+    if kid == "FN2":
+        fill(t.path("FN2", cx, h / 2 + 0.85, 2.4, "middle", 0.05), fg)
+        return "\n".join(parts)
+    if kid == "BKSP":
+        x0, x1, y0, y1 = cx - 1.9, cx + 1.9, h / 2 - 1.1, h / 2 + 1.1
+        stroke(f"M{x0 + 1.0:.3f} {y0:.3f} H{x1:.3f} V{y1:.3f} H{x0 + 1.0:.3f} L{x0:.3f} {h / 2:.3f} Z", fg)
+        c = (x0 + 1.0 + x1) / 2 + 0.1
+        stroke(f"M{c - 0.45:.3f} {h / 2 - 0.45:.3f} L{c + 0.45:.3f} {h / 2 + 0.45:.3f} "
+               f"M{c + 0.45:.3f} {h / 2 - 0.45:.3f} L{c - 0.45:.3f} {h / 2 + 0.45:.3f}", fg, 0.18)
+        return "\n".join(parts)
+
+    fill(t.path(kid, 0.9, 3.55, 3.5), fg)
+    if letters == "space":
+        stroke(f"M0.95 4.35 V4.95 H2.75 V4.35", fg, 0.16)
+    elif letters:
+        fill(t.path(letters, 0.95, 5.15, 1.25, "start", 0.12), fg)
+
+    ix, iy = w - 1.65, 1.55
+    if icon in ("jog_up", "jog_down", "jog_left", "jog_right"):
+        fill(tri(ix, iy, 0.72, icon.split("_")[1]), accent)
+    elif icon in ("menu_up", "menu_down"):
+        stroke(tri(ix, iy, 0.62, icon.split("_")[1]), accent, 0.16)
+    elif icon == "refresh":
+        arc, head = refresh_icon(ix, iy + 0.1, 0.55)
+        stroke(arc, accent, 0.17)
+        fill(head, accent)
+    elif icon == "ok":
+        fill(t.path("OK", ix + 0.2, iy + 0.45, 1.3, "middle", 0.04), accent)
+    elif icon == "back":
+        stroke(f"M{ix + 0.85:.3f} {iy - 0.65:.3f} V{iy + 0.2:.3f} H{ix - 0.35:.3f}", accent, 0.17)
+        fill(tri(ix - 0.75, iy + 0.2, 0.5, "left"), accent)
+    return "\n".join(parts)
+
+
+def sheet(t: Text, theme: dict, a: argparse.Namespace) -> str:
+    w, h, px, py, bleed, r = a.key_w, a.key_h, a.pitch_x, a.pitch_y, a.bleed, a.radius
+    set_w, set_h = 2 * px + w, 3 * py + h
+    gap = 8.0
+    cols, rows = a.sets_x, a.sets_y
+    page_w = 2 * a.margin + cols * set_w + (cols - 1) * gap
+    page_h = 2 * a.margin + rows * set_h + (rows - 1) * gap + 8
+    defs, art, cut = [], [], []
+    for i, (kid, letters, icon) in enumerate(KEYS):
+        defs.append(f'<g id="art-{i}">{key_art(t, kid, letters, icon, w, h, theme, bleed)}</g>')
+    n = 0
+    for sy in range(rows):
+        for sx in range(cols):
+            ox = a.margin + sx * (set_w + gap)
+            oy = a.margin + sy * (set_h + gap)
+            for i, (kid, _, _) in enumerate(KEYS):
+                x, y = ox + (i % 3) * px, oy + (i // 3) * py
+                art.append(f'<g id="key-{kid}-{n}" transform="translate({x:g} {y:g})">'
+                           f'<use href="#art-{i}"/></g>')
+                cut.append(f'<rect x="{x:g}" y="{y:g}" width="{w}" height="{h}" rx="{r}"/>')
+            n += 1
+    ruler_y = page_h - 4
+    ruler = (f'<path d="M{a.margin} {ruler_y} H{a.margin + 10} M{a.margin} {ruler_y - 1} V{ruler_y + 1} '
+             f'M{a.margin + 10} {ruler_y - 1} V{ruler_y + 1}" stroke="#000" stroke-width="0.15" fill="none"/>'
+             f'<path d="{t.path("10 mm", a.margin + 12, ruler_y + 0.9, 2.4)}" fill="#000"/>')
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{page_w:g}mm" height="{page_h:g}mm" '
+            f'viewBox="0 0 {page_w:g} {page_h:g}">\n'
+            f'<title>JapyScope Remote keypad legends ({a.theme_name}) - key {w}x{h} mm, '
+            f'pitch {px}x{py} mm</title>\n<defs>\n' + "\n".join(defs) + '\n</defs>\n'
+            f'<g id="print">\n' + "\n".join(art) + f'\n{ruler}\n</g>\n'
+            f'<g id="cut" fill="none" stroke="#ff00ff" stroke-width="0.1">\n' + "\n".join(cut) + '\n</g>\n</svg>\n')
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--key-w", type=float, default=8.0, help="key cap width, mm")
+    p.add_argument("--key-h", type=float, default=6.0, help="key cap height, mm")
+    p.add_argument("--pitch-x", type=float, default=13.0, help="column pitch, mm")
+    p.add_argument("--pitch-y", type=float, default=11.0, help="row pitch, mm")
+    p.add_argument("--radius", type=float, default=0.8, help="sticker corner radius, mm")
+    p.add_argument("--bleed", type=float, default=0.25, help="artwork bleed past the cut line, mm")
+    p.add_argument("--margin", type=float, default=10.0)
+    p.add_argument("--sets-x", type=int, default=3, help="key sets per row on the sheet")
+    p.add_argument("--sets-y", type=int, default=4, help="key set rows on the sheet")
+    p.add_argument("--font", default=DEFAULT_FONT)
+    p.add_argument("--out", type=Path, default=Path(__file__).parent)
+    a = p.parse_args()
+    t = Text(a.font)
+    for name, theme in THEMES.items():
+        a.theme_name = name
+        (a.out / f"keypad-stickers-{name}.svg").write_text(sheet(t, theme, a), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

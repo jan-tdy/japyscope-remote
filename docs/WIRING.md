@@ -76,7 +76,7 @@ same mount, they'll fight over the same connection.
 ## Keypad (3×4 matrix, stock SparkFun COM-14662)
 {: #keypad}
 
-Stickers-only key legend.
+Stickers-only key legend (print-and-cut SVGs in `hardware/keypad-stickers/`).
 Matrix scan pins (BCM numbering, `firmware/hal/input/keypad.py`):
 
 | Signal | BCM pin |
