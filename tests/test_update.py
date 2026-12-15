@@ -732,3 +732,32 @@ def test_run_scoped_reports_failure_for_unexpected_exception_types(monkeypatch, 
     rc = update_module.run_scoped(tmp_path, "o/r", "stable")
     assert rc == 1
     assert written[-1]["result"] == "failed"
+
+
+@pytest.mark.parametrize("tag, current, expected", [
+    ("v0.60.0", "v0.59.0", True),
+    ("v0.10.0", "v0.9.1", True),   # numeric, not lexical, ordering
+    ("v0.9.1", "v0.10.0", False),  # a backport published later is not an upgrade
+    ("v1.0.0", "v1.0.0", False),
+    ("v1.0.0", "v1.0.0-rc1", True),
+    ("v1.0.0-rc1", "v1.0.0", False),
+    ("v1.0.0", None, True),
+    ("nightly-2", "nightly-1", True),  # not versions: any different tag is an update
+    ("v1.0.0", "nightly-1", True),
+])
+def test_is_update_only_accepts_newer_versions(tag, current, expected):
+    assert update_module._is_update(tag, current) is expected
+
+
+def test_apply_and_check_do_not_downgrade_to_an_older_latest_release(tmp_path, monkeypatch):
+    root = tmp_path / "root"; (root / "releases" / "v0.10.0").mkdir(parents=True)
+    (root / "current").symlink_to(root / "releases" / "v0.10.0")
+    updater = Updater(root)
+    monkeypatch.setattr(Updater, "latest", lambda self: {"tag_name": "v0.9.1", "assets": []})
+    written = []
+    monkeypatch.setattr(update_module, "_write_update_status", lambda **fields: written.append(fields))
+    assert updater.check() == ("v0.9.1", False)
+    assert updater.apply() == "v0.10.0"
+    assert updater.current.resolve() == root / "releases" / "v0.10.0"
+    assert not (root / "releases" / "v0.9.1").exists()
+    assert written[-1] == {"status": "idle", "phase": "up_to_date"}
