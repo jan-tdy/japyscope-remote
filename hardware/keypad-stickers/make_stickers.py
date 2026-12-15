@@ -7,7 +7,8 @@ print identically without any font installed. Only svg/g/rect/path elements are 
 
     python3 make_stickers.py [--key-w 8 --key-h 6 --pitch-x 13 --pitch-y 11]
 
-Requires fontTools and DejaVu Sans Bold (override with --font).
+Also writes a native StencilCraft project per theme (stencilcraft_export.py).
+Requires fontTools, shapely and DejaVu Sans Bold (override with --font).
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import argparse
 import math
 from pathlib import Path
 
+import stencilcraft_export
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
@@ -94,7 +96,8 @@ def refresh_icon(cx: float, cy: float, r: float) -> tuple[str, str]:
 REF_W, REF_H = 8.0, 6.0  # artwork is drawn for this key size and scaled to the configured one
 
 
-def key_art(t: Text, kid: str, letters: str, label: str, icon: str | None, theme: dict) -> str:
+def key_art(t: Text, kid: str, letters: str, label: str, icon: str | None, theme: dict,
+            prims: list | None = None) -> str:
     """Artwork for one key on a REF_W x REF_H canvas, origin at its top-left corner."""
     w, h = REF_W, REF_H
     fg, accent = theme["fg"], theme["accent"]
@@ -102,8 +105,12 @@ def key_art(t: Text, kid: str, letters: str, label: str, icon: str | None, theme
 
     def fill(d: str, colour: str) -> None:
         parts.append(f'<path d="{d}" fill="{colour}"/>')
+        if prims is not None:
+            prims.append(("fill", d, colour))
 
     def stroke(d: str, colour: str, width: float) -> None:
+        if prims is not None:
+            prims.append(("stroke", d, colour, width))
         parts.append(f'<path d="{d}" fill="none" stroke="{colour}" stroke-width="{width}" '
                      f'stroke-linecap="round" stroke-linejoin="round"/>')
 
@@ -146,7 +153,8 @@ def key_art(t: Text, kid: str, letters: str, label: str, icon: str | None, theme
     return "\n".join(parts)
 
 
-def sheet(t: Text, theme: dict, a: argparse.Namespace) -> str:
+def sheet(t: Text, theme: dict, a: argparse.Namespace) -> tuple[str, str]:
+    """Returns the SVG sheet and the same layout as a native StencilCraft project."""
     w, h, px, py, bleed, r = a.key_w, a.key_h, a.pitch_x, a.pitch_y, a.bleed, a.radius
     set_w, set_h = 2 * px + w, 3 * py + h
     gap = 8.0
@@ -158,8 +166,10 @@ def sheet(t: Text, theme: dict, a: argparse.Namespace) -> str:
     fit = f"translate({(w - REF_W * k) / 2:g} {(h - REF_H * k) / 2:g}) scale({k:g})"
     bg = (f'<rect x="{-bleed}" y="{-bleed}" width="{w + 2 * bleed}" height="{h + 2 * bleed}" '
           f'fill="{theme["bg"]}"/>')
-    frags = [f'{bg}\n<g transform="{fit}">\n{key_art(t, kid, letters, label, icon, theme)}\n</g>'
-             for kid, letters, label, icon in KEYS]
+    key_prims: list[list] = [[] for _ in KEYS]
+    frags = [f'{bg}\n<g transform="{fit}">\n{key_art(t, kid, letters, label, icon, theme, key_prims[i])}\n</g>'
+             for i, (kid, letters, label, icon) in enumerate(KEYS)]
+    placed: list[dict] = []
     n = 0
     for sy in range(rows):
         for sx in range(cols):
@@ -169,15 +179,18 @@ def sheet(t: Text, theme: dict, a: argparse.Namespace) -> str:
                 x, y = ox + (i % 3) * px, oy + (i // 3) * py
                 art.append(f'<g id="key-{kid}-{n}" transform="translate({x:g} {y:g})">\n{frags[i]}\n</g>')
                 cut.append(f'<rect x="{x:g}" y="{y:g}" width="{w}" height="{h}" rx="{r}"/>')
+                placed.append({"x": x, "y": y, "k": k, "ox": (w - REF_W * k) / 2, "oy": (h - REF_H * k) / 2,
+                               "prims": key_prims[i]})
             n += 1
     ruler_y = page_h - 4
     ruler = (f'<path d="M{a.margin} {ruler_y} H{a.margin + 10} M{a.margin} {ruler_y - 1} V{ruler_y + 1} '
              f'M{a.margin + 10} {ruler_y - 1} V{ruler_y + 1}" stroke="#000" stroke-width="0.15" fill="none"/>'
              f'<path d="{t.path("10 mm", a.margin + 12, ruler_y + 0.9, 2.4)}" fill="#000"/>')
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{page_w:g}mm" height="{page_h:g}mm" '
-            f'viewBox="0 0 {page_w:g} {page_h:g}">\n'
-            f'<g id="print">\n' + "\n".join(art) + f'\n{ruler}\n</g>\n'
-            f'<g id="cut" fill="none" stroke="#ff00ff" stroke-width="0.1">\n' + "\n".join(cut) + '\n</g>\n</svg>\n')
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{page_w:g}mm" height="{page_h:g}mm" '
+           f'viewBox="0 0 {page_w:g} {page_h:g}">\n'
+           f'<g id="print">\n' + "\n".join(art) + f'\n{ruler}\n</g>\n'
+           f'<g id="cut" fill="none" stroke="#ff00ff" stroke-width="0.1">\n' + "\n".join(cut) + '\n</g>\n</svg>\n')
+    return svg, stencilcraft_export.build(placed, page_w, page_h, w, h, r, theme["bg"])
 
 
 def main() -> None:
@@ -197,7 +210,9 @@ def main() -> None:
     t = Text(a.font)
     for name, theme in THEMES.items():
         a.theme_name = name
-        (a.out / f"keypad-stickers-{name}.svg").write_text(sheet(t, theme, a), encoding="utf-8")
+        svg, project = sheet(t, theme, a)
+        (a.out / f"keypad-stickers-{name}.svg").write_text(svg, encoding="utf-8")
+        (a.out / f"keypad-stickers-{name}.stencilcraft").write_text(project, encoding="utf-8")
 
 
 if __name__ == "__main__":

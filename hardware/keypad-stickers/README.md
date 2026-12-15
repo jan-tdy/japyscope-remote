@@ -1,5 +1,7 @@
 # Keypad key legends (SparkFun COM-14662)
 
+`keypad-stickers-{dark,light}.stencilcraft` are native StencilCraft projects (format v2): every key is a flattened Print-then-cut shape with the rounded-rectangle cut outline and the legend artwork as its members. The SVG sheets below are the same layout for other tools.
+
 1:1 print-and-cut SVGs for the stock 3x4 keypad (`keypad-stickers-dark.svg`, `keypad-stickers-light.svg`). Each sheet holds 12 sets of all 12 keys laid out at the key pitch, a 10 mm scale bar, a `print` layer (artwork with 0.25 mm bleed) and a `cut` layer (magenta hairline at the key size). Text is outlined, so no fonts are needed, and only `svg`/`g`/`rect`/`path` elements are used so strict importers (e.g. StencilCraft) accept the files.
 
 Defaults follow the measured 8 x 6 mm key caps with 5 mm gaps (13 x 11 mm pitch). Check the scale bar after printing, measure your keypad, and regenerate if it differs:
