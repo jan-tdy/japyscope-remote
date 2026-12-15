@@ -22,6 +22,15 @@ logger = logging.getLogger(__name__)
 SESAME_URL = "https://cds.unistra.fr/cgi-bin/nph-sesame/-oxp/SNV?{query}"
 
 
+def _ra_hours(degrees: str) -> str:
+    """Sesame's decimal-degree RA as `05h 34m 32s`, the unit every other RA on the screens is in."""
+    try:
+        total = round(float(degrees) % 360 * 240) % 86400  # 360 deg = 24 h = 86400 s
+    except ValueError:
+        return degrees
+    return f"{total // 3600:02d}h {total % 3600 // 60:02d}m {total % 60:02d}s"
+
+
 @dataclass(frozen=True)
 class SearchResult:
     name: str
@@ -71,4 +80,4 @@ class SmartSearch:
         dec = resolver.findtext("jdedeg") or ""
         if not ra or not dec:
             return None
-        return SearchResult(name=name, ra=ra, dec=dec, source="sesame")
+        return SearchResult(name=name, ra=_ra_hours(ra), dec=dec, source="sesame")
