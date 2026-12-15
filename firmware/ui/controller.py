@@ -1583,6 +1583,7 @@ class ControllerUI:
             return
         if s.screen == "CUSTOM_CATALOGS":
             rows = self.catalogs.list_catalogs()
+            s.index = min(s.index, max(0, len(rows) - 1))  # catalogs can be deleted in the Web UI meanwhile
             if self._move(key, max(1, len(rows))): return
             if key == "9": self._set("CATALOG_MENU", 1)
             elif key == ENC_PUSH and rows:

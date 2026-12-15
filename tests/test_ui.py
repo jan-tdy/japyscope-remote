@@ -1024,6 +1024,24 @@ def test_custom_catalog_navigation_has_two_levels():
     finally: conn.close(); os.unlink(path)
 
 
+def test_custom_catalogs_screen_survives_catalogs_deleted_while_open():
+    ui, conn, path = make_ui()
+    try:
+        repo = CatalogRepo(conn)
+        ids = [repo.create_catalog(name) for name in ("A", "B", "C")]
+        repo.add_item(ids[0], "V445 Her", "18:24:11", "+12:09")
+        ui.state.screen = "CUSTOM_CATALOGS"; ui.state.index = 2
+        repo.delete_catalog(ids[2]); repo.delete_catalog(ids[1])
+        ui.handle(ENC_PUSH)
+        assert ui.state.screen == "LIST" and ui.state.list_items[0].name == "V445 Her"
+
+        ui.state.screen = "CUSTOM_CATALOGS"; ui.state.index = 0
+        repo.delete_catalog(ids[0])
+        ui.handle(ENC_PUSH)
+        assert ui.state.screen == "CUSTOM_CATALOGS"
+    finally: conn.close(); os.unlink(path)
+
+
 def test_custom_catalog_items_get_a_real_altitude_not_a_placeholder():
     # Custom catalog items (added through the Web UI) used to always show
     # "Alt: --" -- nothing ever computed one for them, unlike the
