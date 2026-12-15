@@ -1844,3 +1844,24 @@ def test_concurrent_wrong_codes_cannot_exceed_the_attempt_limit(tmp_path, monkey
 
     assert len(guesses) == 5
     assert sorted(statuses) == [401] * 4 + [429] * 16
+
+
+@pytest.mark.parametrize("delimiter", [";", "\t"])
+def test_catalog_csv_import_accepts_semicolon_and_tab_delimited_files(delimiter):
+    from webui.app import _parse_catalog_csv
+    lines = [
+        ["name", "ra", "dec", "type", "note"],
+        ["M31", "00:42:44", "+41:16:09", "Galaxy", "Andromeda, the big one"],
+        ["M42", "05:35:17", "-05:23:28", "Nebula", ""],
+    ]
+    text = "\n".join(delimiter.join(line) for line in lines).encode()
+    assert _parse_catalog_csv(io.BytesIO(text)) == [
+        ("M31", "00:42:44", "+41:16:09", "Galaxy", "Andromeda, the big one"),
+        ("M42", "05:35:17", "-05:23:28", "Nebula", ""),
+    ]
+
+
+def test_catalog_csv_import_keeps_commas_inside_quoted_names():
+    from webui.app import _parse_catalog_csv
+    text = b'name,ra,dec,type,note\n"Pleiades; M45, cluster",03:47:00,+24:07:00,Cluster,\n'
+    assert _parse_catalog_csv(io.BytesIO(text)) == [("Pleiades; M45, cluster", "03:47:00", "+24:07:00", "Cluster", "")]

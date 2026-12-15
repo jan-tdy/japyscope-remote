@@ -614,6 +614,19 @@ def _coordinate_error(ra: str, dec: str) -> Optional[str]:
     return astro.ra_error(ra) or astro.dec_error(dec)
 
 
+def _csv_delimiter(text: str) -> str:
+    """The delimiter of the first non-blank line: comma, or the semicolon or
+    tab that spreadsheets export in comma-decimal locales. Quoted text is
+    ignored so a comma inside a quoted name does not decide it."""
+    for line in text.splitlines():
+        if line.strip():
+            unquoted = re.sub(r'"[^"]*"', "", line)
+            counts = {delimiter: unquoted.count(delimiter) for delimiter in (",", ";", "\t")}
+            best = max(counts, key=counts.get)
+            return best if counts[best] else ","
+    return ","
+
+
 def _parse_catalog_csv(upload) -> list[tuple[str, str, str, str, str]]:
     """Parses an uploaded catalog CSV into (name, ra, dec, type, note) rows,
     raising ValueError with a user-facing message on any problem. Used by
@@ -622,7 +635,7 @@ def _parse_catalog_csv(upload) -> list[tuple[str, str, str, str, str]]:
         raise ValueError("Choose a CSV file")
     try:
         decoded = upload.read().decode("utf-8-sig", errors="strict")
-        rows = list(csv.reader(io.StringIO(decoded, newline=""), strict=True))
+        rows = list(csv.reader(io.StringIO(decoded, newline=""), delimiter=_csv_delimiter(decoded), strict=True))
     except (UnicodeDecodeError, csv.Error):
         raise ValueError("The upload must be valid UTF-8 CSV")
     items: list[tuple[str, str, str, str, str]] = []
