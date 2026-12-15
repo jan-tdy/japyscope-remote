@@ -42,3 +42,9 @@ def test_suffixed_tags_are_published_as_prereleases():
     assert '"${PRERELEASE[@]}"' in text
     # An already existing release (the changelog draft) only gets assets uploaded.
     assert 'gh release edit "$TAG" --prerelease' in text
+
+
+def test_a_release_created_by_the_workflow_is_a_draft_until_it_is_published_by_hand():
+    # Devices only see published releases; the Trixie venv asset arrives minutes after this one.
+    text = (WORKFLOWS / "release.yml").read_text()
+    assert 'gh release create "$TAG" "${FILES[@]}" "${PRERELEASE[@]}" --draft' in text
