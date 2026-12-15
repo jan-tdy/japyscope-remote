@@ -847,10 +847,13 @@ def test_apply_waits_for_the_mount_to_be_idle_before_restarting_the_app(tmp_path
     updater, _target = _apply_with_fake_release(tmp_path, monkeypatch, lambda: None)
     monkeypatch.setattr(update_module.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(returncode=0))
     monkeypatch.setattr(update_module, "_wait_for_mount_idle", lambda *a, **k: calls.append("wait-idle"))
+    monkeypatch.setattr(update_module, "_write_update_status", lambda **fields: calls.append(f"status:{fields.get('status')}"))
     assert updater.apply() == "new"
     restart = ["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"]
-    # Directly before the restart: the system-file sync takes long enough for a jog to start.
-    assert calls[calls.index(restart) - 1] == "wait-idle"
+    # After the system-file sync (long enough for a jog to start), and before
+    # "success" is published, as the wait can last minutes.
+    assert calls.index("wait-idle") < calls.index("status:success") < calls.index(restart)
+    assert calls.index("wait-idle") > max(i for i, c in enumerate(calls) if isinstance(c, list) and c[:1] == ["bash"])
 
 
 def test_apply_waits_for_an_idle_mount_before_the_rollback_restart_too(tmp_path, monkeypatch):
