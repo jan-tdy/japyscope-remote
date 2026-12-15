@@ -1635,7 +1635,7 @@ class ControllerUI:
             return
         if s.screen == "LIST":
             if self._move(key, max(1, len(s.list_items)), wrap=False): return
-            if key == "9": self._set("CUSTOM_CATALOGS" if s.catalog_id else "CATALOG_MENU")
+            if key == "9": self._leave_list()
             elif key == ENC_PUSH and s.list_items: self._confirm_slew(s.list_items[s.index], "LIST")
             return
         if s.screen == "TYPE": self._type(key); return
@@ -1971,6 +1971,15 @@ class ControllerUI:
         else:
             s.catalog_id = None; s.catalog_title = self.CATALOG[s.index]
             s.list_items = [self._with_live_alt(o) for o in BUILTIN_CATALOGS[s.catalog_title]]; self._set("LIST")
+
+    def _leave_list(self) -> None:
+        """Back from a catalog's items to the row that opened it."""
+        s = self.state
+        if not s.catalog_id:
+            self._set("CATALOG_MENU", self.CATALOG.index(s.catalog_title) if s.catalog_title in self.CATALOG else 0)
+            return
+        ids = [row["id"] for row in self.catalogs.list_catalogs()]
+        self._set("CUSTOM_CATALOGS", ids.index(s.catalog_id) if s.catalog_id in ids else 0)
 
     def _local_objects(self) -> list[SearchResult]:
         objects = [self._with_live_alt(item) for values in BUILTIN_CATALOGS.values() for item in values]
