@@ -33,6 +33,7 @@ reconfirm once the physical panel is in hand (see `docs/WIRING.md`).
 """
 from __future__ import annotations
 
+import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
@@ -191,6 +192,12 @@ def _draw_scrollbar(
             _set_black(buf, stride, width, height, x, y)
 
 
+def _printable(text: str) -> str:
+    """Control characters (a newline in a catalog name, say) make Pillow's
+    raqm layout raise, and a single-line label has no use for them."""
+    return "".join(" " if unicodedata.category(ch) == "Cc" else ch for ch in text)
+
+
 def text_size(text: str, font_px: int) -> tuple[int, int]:
     """The device-pixel (width, height) `text` occupies at `font_px`, as a
     real proportional font measures it — unlike the old dot-matrix grid,
@@ -199,6 +206,7 @@ def text_size(text: str, font_px: int) -> tuple[int, int]:
     per-row grid (e.g. `boot_logo.py`), so they size text identically."""
     if not text:
         return 0, 0
+    text = _printable(text)
     left, top, right, bottom = _font(font_px).getbbox(text)
     return max(0, right - left), max(0, bottom - top)
 
@@ -209,6 +217,7 @@ def draw_text(buf: bytearray, stride: int, width: int, height: int, x: int, y: i
     (x, y), thresholding each glyph pixel at `_INK_THRESHOLD`. Returns the
     measured width (`text_size()[0]`), so callers can advance x without
     re-measuring."""
+    text = _printable(text)
     w, h = text_size(text, font_px)
     if w <= 0 or h <= 0:
         return w
