@@ -280,3 +280,47 @@ def test_run_telescope_flush_loop_skips_when_not_linked(monkeypatch):
     assert TelescopeEventOutboxRepo(conn).count() == 1
     conn.close()
     os.unlink(path)
+
+
+class _ControllerUIThatNeedsTheDbToStop:
+    """run() returns as after SIGTERM; stop_motion() writes through the DB
+    connection like ControllerUI's jog stop does."""
+    instances = []
+
+    def __init__(self, display, input_hal, indi, conn, **kwargs):
+        self.conn = conn
+        self.stop_error = None
+        _ControllerUIThatNeedsTheDbToStop.instances.append(self)
+
+    def run(self):
+        pass
+
+    def stop_motion(self):
+        try:
+            self.conn.execute("SELECT 1")
+        except sqlite3.ProgrammingError as exc:
+            self.stop_error = exc
+            raise
+
+
+def test_mount_motion_is_stopped_while_the_database_is_still_open(monkeypatch, tmp_path):
+    _ControllerUIThatNeedsTheDbToStop.instances.clear()
+    monkeypatch.setattr(main_module, "make_display", lambda simulate: _RecordingDisplay())
+    monkeypatch.setattr(main_module, "ControllerUI", _ControllerUIThatNeedsTheDbToStop)
+
+    assert main_module.main(["--simulate", "--db", str(tmp_path / "test.db")]) == 0
+    assert _ControllerUIThatNeedsTheDbToStop.instances[0].stop_error is None
+
+
+def test_a_failing_shutdown_step_does_not_skip_the_remaining_cleanup(monkeypatch, tmp_path):
+    class _UIWhoseStopFails(_ControllerUIThatNeedsTheDbToStop):
+        def stop_motion(self):
+            raise RuntimeError("stop failed")
+
+    closed = []
+    monkeypatch.setattr(main_module, "make_display", lambda simulate: _RecordingDisplay())
+    monkeypatch.setattr(main_module, "ControllerUI", _UIWhoseStopFails)
+    monkeypatch.setattr(main_module.SimulatedIndiClient, "disconnect", lambda self: closed.append("indi"))
+
+    assert main_module.main(["--simulate", "--db", str(tmp_path / "test.db")]) == 0
+    assert closed == ["indi"]
