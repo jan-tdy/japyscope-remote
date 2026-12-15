@@ -84,6 +84,29 @@ def _write_update_status(**fields: str) -> None:
         logger.warning("could not write update status to shared.db: %s", exc)
 
 
+_VERSION_RE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:[-+.](.+))?")
+
+
+def _version_key(tag: str) -> Optional[tuple]:
+    match = _VERSION_RE.fullmatch(tag)
+    if match is None:
+        return None
+    major, minor, patch, suffix = match.groups()
+    # A release sorts after its own pre-releases (v1.2.3 > v1.2.3-rc1).
+    return (int(major), int(minor), int(patch), suffix is None, suffix or "")
+
+
+def _is_update(tag: str, current: Optional[str]) -> bool:
+    """Whether installing `tag` over `current` is an upgrade. Tags that do not
+    parse as versions fall back to "any different tag is an update"."""
+    if current is None:
+        return True
+    if tag == current:
+        return False
+    new, old = _version_key(tag), _version_key(current)
+    return True if new is None or old is None else new > old
+
+
 def _fetch_json(url: str) -> dict | list:
     request = Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "japyscope-updater/0"})
     with urlopen(request, timeout=15) as response:
@@ -442,7 +465,7 @@ class Updater:
     def check(self) -> tuple[str, bool]:
         tag = self.latest().get("tag_name", "").strip()
         if not tag: raise UpdateError("latest release has no tag_name")
-        return tag, tag != self.current_version()
+        return tag, _is_update(tag, self.current_version())
 
     def apply(self) -> str:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -459,9 +482,13 @@ class Updater:
                 tag = release.get("tag_name", "").strip()
                 if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):
                     raise UpdateError("unsafe release tag")
-                if tag == self.current_version():
+                current = self.current_version()
+                if not _is_update(tag, current):
+                    # Same tag, or an older one: /releases/latest is ordered by
+                    # creation date, so a backport published after a newer
+                    # release must not downgrade the device.
                     _write_update_status(status="idle", phase="up_to_date")
-                    return tag
+                    return current or tag
                 target = self.releases / tag
                 if target.exists():
                     # The live release was handled above, so this is what an
