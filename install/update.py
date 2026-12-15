@@ -591,6 +591,12 @@ class Updater:
                     pass  # stale marker only ever names a tag that is now current
                 subprocess.run(["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"], check=True, timeout=30)
                 self._health_check()
+                try:
+                    # Same marker install.sh writes: without it a re-run of
+                    # install.sh treats this live release as unfinished and removes it.
+                    (target / ".install-complete").touch()
+                except OSError as exc:
+                    logger.warning("could not mark %s as completely installed: %s", tag, exc)
             except (OSError, subprocess.SubprocessError, UpdateError) as exc:
                 logger.error("OTA-003 new release failed health check; rolling back: %s", exc)
                 if previous is not None:

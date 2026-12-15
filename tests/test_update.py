@@ -800,3 +800,42 @@ def test_rolled_back_tag_is_not_retried_until_a_newer_tag_appears(tmp_path, monk
     assert updater.check() == ("v3", True)
     assert updater.apply() == "v3"
     assert not (root / ".rolled-back-tag").exists()
+
+
+def _apply_with_fake_release(tmp_path, monkeypatch, health_check):
+    root = tmp_path / "root"; previous = root / "releases" / "old"
+    previous.mkdir(parents=True); (root / "current").symlink_to(previous)
+    updater = Updater(root)
+    monkeypatch.setattr(updater, "latest", lambda: {"tag_name": "new"})
+    monkeypatch.setattr(update_module, "_select_asset", lambda _release: ({"name": "release.tar.gz", "browser_download_url": "unused"}, "hash"))
+    monkeypatch.setattr(update_module, "_download", lambda _url, path: path.write_bytes(b"archive"))
+    monkeypatch.setattr(update_module, "_sha256", lambda _path: "hash")
+    extracted = tmp_path / "extracted"; (extracted / "install").mkdir(parents=True)
+    (extracted / "install" / "sync-system-files.sh").touch()
+    monkeypatch.setattr(update_module, "_safe_extract", lambda *_args: extracted)
+
+    def fake_move(source, target):
+        Path(target).mkdir()
+        for entry in Path(source).iterdir():
+            (Path(target) / entry.name).symlink_to(entry, target_is_directory=entry.is_dir())
+    monkeypatch.setattr(update_module.shutil, "move", fake_move)
+    monkeypatch.setattr(update_module.subprocess, "run", lambda cmd, **kw: SimpleNamespace(returncode=0))
+    monkeypatch.setattr(updater, "_health_check", health_check)
+    return updater, root / "releases" / "new"
+
+
+def test_apply_marks_the_healthy_release_as_completely_installed(tmp_path, monkeypatch):
+    # install.sh removes a release directory without this marker, which for an
+    # OTA-installed live release would delete the running application.
+    updater, target = _apply_with_fake_release(tmp_path, monkeypatch, lambda: None)
+    assert updater.apply() == "new"
+    assert (target / ".install-complete").exists()
+
+
+def test_rolled_back_release_is_not_marked_as_completely_installed(tmp_path, monkeypatch):
+    def unhealthy():
+        raise UpdateError("not healthy")
+    updater, target = _apply_with_fake_release(tmp_path, monkeypatch, unhealthy)
+    with pytest.raises(UpdateError):
+        updater.apply()
+    assert not (target / ".install-complete").exists()

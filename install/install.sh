@@ -219,6 +219,13 @@ fi
 
 release_dir=/opt/japyscope/releases/$version
 marker="$release_dir/.install-complete"
+if [[ -e $release_dir && ! -e $marker && -L /opt/japyscope/current \
+      && "$(readlink -f /opt/japyscope/current)" == "$(readlink -f "$release_dir")" ]]; then
+  # The live release: current is only ever flipped to a finished one, and an
+  # OTA update (install/update.py) used to leave it without this marker.
+  # Removing it would take the running app away until a full rebuild.
+  touch "$marker"
+fi
 if [[ -e $release_dir && ! -e $marker ]]; then
   # Re-running install.sh after an earlier failure (e.g. a missing apt
   # package mid-way through) always re-derives the same version string —
