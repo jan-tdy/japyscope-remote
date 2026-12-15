@@ -3197,7 +3197,7 @@ def test_jog_watchdog_stops_a_stuck_held_key():
     try:
         ui.state.screen = "TRACK"
         ui.handle("6")
-        ui.state.jog_we.started_at = ui.clock() - controller_module.JOG_HOLD_TIMEOUT_SECONDS - 1
+        ui.state.jog_we.started_at = ui._mono() - controller_module.JOG_HOLD_TIMEOUT_SECONDS - 1
         ui.tick()
         assert ui.indi.jog_stops == ["E"]
         assert ui.state.jog_we.direction == ""
@@ -4201,3 +4201,17 @@ def test_t9_multitap_uses_press_time_when_the_loop_was_busy_refreshing():
         assert ui.state.text == "e"
     finally:
         conn.close(); os.unlink(path)
+
+
+def test_timeouts_follow_monotonic_time_not_the_wall_clock(monkeypatch):
+    ui, conn, path = make_ui()
+    try:
+        monotonic_now = [1000.0]
+        monkeypatch.setattr(time, "monotonic", lambda: monotonic_now[0])
+        ui.state.screen = "TRACK"
+        ui.handle("6")
+        monotonic_now[0] += controller_module.JOG_HOLD_TIMEOUT_SECONDS + 1
+        ui.tick()
+        assert ui.indi.jog_stops == ["E"]
+        assert ui.state.last_status_at == monotonic_now[0]
+    finally: conn.close(); os.unlink(path)

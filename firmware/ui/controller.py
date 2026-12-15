@@ -420,37 +420,44 @@ class ControllerUI:
         elif self.state.screen == "SLEW":
             self._abort_slew()
 
+    def _mono(self) -> float:
+        """Time base for intervals and deadlines. The wall clock (`self.clock`)
+        steps when NTP corrects it, which would freeze or instantly fire them;
+        a clock injected in place of `time.time` drives both, as the tests need."""
+        return time.monotonic() if self.clock is time.time else self.clock()
+
     def tick(self) -> None:
         now = self.clock()
+        mono = self._mono()
         s = self.state
         for axis in ("ns", "we"):
             axis_state = self._jog_axis_state(axis)
-            if axis_state.direction and now - axis_state.started_at >= JOG_HOLD_TIMEOUT_SECONDS:
+            if axis_state.direction and mono - axis_state.started_at >= JOG_HOLD_TIMEOUT_SECONDS:
                 axis_state.blocked_key = axis_state.key
                 self._stop_jog_axis(axis, "jog hold timeout")
-        if now - s.last_status_at >= 2:
+        if mono - s.last_status_at >= 2:
             self._refresh_status()
             # From when the read finished, so slow (timing-out) reads can't run back-to-back.
-            s.last_status_at = self.clock()
+            s.last_status_at = self._mono()
             if s.screen == "SLEW":
                 # SLEW's progress line reads this same runtime -- without a
                 # redraw here it stayed frozen at its on-entry value for the
                 # whole slew, only updating once something else (a keypress,
                 # the eventual TRACK transition) forced a render anyway.
                 self.render(coalesce=True)
-        if now - s.last_diagnostics_at >= DIAGNOSTICS_POLL_SECONDS:
+        if mono - s.last_diagnostics_at >= DIAGNOSTICS_POLL_SECONDS:
             self._refresh_diagnostics()
-            s.last_diagnostics_at = self.clock()
-        if now - s.last_debug_logging_at >= DEBUG_LOGGING_POLL_SECONDS:
+            s.last_diagnostics_at = self._mono()
+        if mono - s.last_debug_logging_at >= DEBUG_LOGGING_POLL_SECONDS:
             self._poll_debug_logging()
             self._poll_site_change()
-            s.last_debug_logging_at = self.clock()
-        if s.transition_at and now >= s.transition_at and s.screen not in ("PARKING", "SLEW"):
+            s.last_debug_logging_at = self._mono()
+        if s.transition_at and mono >= s.transition_at and s.screen not in ("PARKING", "SLEW"):
             s.transition_at = 0
             if s.screen == "ALIGN_SAVE": self._set("IDLE")
         if s.screen == "WIFI_ACCESS":
-            remaining = max(0, int(s.access_expires - now))
-            if now >= s.access_expires: self._set_menu("menu.wifi_access")
+            remaining = max(0, int(s.access_expires - mono))
+            if mono >= s.access_expires: self._set_menu("menu.wifi_access")
             elif remaining != s.access_last_remaining:
                 s.access_last_remaining = remaining
                 self.render(coalesce=True)
@@ -484,7 +491,7 @@ class ControllerUI:
         if self._truth(self.runtime.get("parked", "false")):
             s.transition_at = 0
             self._set("PARKED")
-        elif s.transition_at and self.clock() >= s.transition_at:
+        elif s.transition_at and self._mono() >= s.transition_at:
             s.transition_at = 0
             logger.error("INDI-002 park did not confirm within %ss", PARK_CONFIRM_TIMEOUT_SECONDS)
             # _devtools_message()'s DEV_MESSAGE screen returns to
@@ -519,7 +526,7 @@ class ControllerUI:
             s.transition_at = 0
             self._set("TRACK")
             self._start_japyscope_event()
-        elif s.transition_at and self.clock() >= s.transition_at:
+        elif s.transition_at and self._mono() >= s.transition_at:
             s.transition_at = 0
             logger.error("INDI-002 slew did not confirm tracking within %ss", SLEW_CONFIRM_TIMEOUT_SECONDS)
             self._abort_slew()
@@ -676,7 +683,7 @@ class ControllerUI:
             logger.info("indiserver restarted -- replaying mount reconnect")
         elif (
             observed is not None and observed != self._setup_driver_pid
-            and self.clock() >= self._driver_replay_due_at
+            and self._mono() >= self._driver_replay_due_at
         ):
             logger.info("mount driver restarted -- replaying mount reconnect")
         else:
@@ -684,7 +691,7 @@ class ControllerUI:
         if not self._wait_for_indiserver():
             logger.error("INDI-002 indiserver did not come back up in time for mount reconnect replay")
             # The driver change stays pending; the wait blocks this thread, so don't retry every tick.
-            self._driver_replay_due_at = self.clock() + DRIVER_REPLAY_RETRY_SECONDS
+            self._driver_replay_due_at = self._mono() + DRIVER_REPLAY_RETRY_SECONDS
             return
         fresh = self._driver_pid_now()
         self._setup_driver_pid = fresh if fresh is not None else self._observed_driver_pid()
@@ -748,7 +755,7 @@ class ControllerUI:
         if self._truth(raw):
             self._mount_reconnect_due_at = 0.0
             return
-        now = self.clock()
+        now = self._mono()
         if now < self._mount_reconnect_due_at:
             return
         self._mount_reconnect_due_at = now + MOUNT_RECONNECT_RETRY_SECONDS
@@ -1120,7 +1127,7 @@ class ControllerUI:
                 [self._t("park.unpark"), self._t("park.power_off"), self._t("home.dev_tools"), self._t("park.home")],
             )
         elif screen == "WIFI_ACCESS":
-            remain = max(0, int(s.access_expires - self.clock()))
+            remain = max(0, int(s.access_expires - self._mono()))
             lines = [
                 "Web UI access code",
                 s.access_code,
@@ -1266,7 +1273,7 @@ class ControllerUI:
             self.indi.jog(direction, self.state.speed)
             axis_state.direction = direction
             axis_state.key = key
-            axis_state.started_at = self.clock()
+            axis_state.started_at = self._mono()
             if momentary:
                 self._stop_jog_axis(axis, "encoder detent")
         except (NotImplementedError, ConnectionError, OSError, subprocess.SubprocessError) as exc:
@@ -1681,7 +1688,7 @@ class ControllerUI:
             elif key == ENC_PUSH:
                 if s.index == 0:
                     self.runtime.set("aligned", "true")
-                    s.transition_at = self.clock() + 1.5
+                    s.transition_at = self._mono() + 1.5
                     self._set("ALIGN_SAVE")
                 else: self._set("ALIGN_STAR_PICK")
             return
@@ -1701,7 +1708,7 @@ class ControllerUI:
                 # is accepted, regardless of how long the physical slew to
                 # the park position actually takes.
                 self._close_japyscope_event()
-                s.transition_at = self.clock() + PARK_CONFIRM_TIMEOUT_SECONDS
+                s.transition_at = self._mono() + PARK_CONFIRM_TIMEOUT_SECONDS
                 self._set("PARKING")
             return
         if s.screen == "PARKED":
@@ -1874,7 +1881,7 @@ class ControllerUI:
     def _issue_access_code(self) -> None:
         s = self.state
         s.access_code = f"{random.SystemRandom().randrange(100000, 1000000)}"
-        s.access_expires = self.clock() + 600
+        s.access_expires = self._mono() + 600
         self.codes.issue(s.access_code, 600)
 
     def _mint_or_reuse_access_code(self) -> None:
@@ -1886,7 +1893,7 @@ class ControllerUI:
         itself, which calls `_issue_access_code()` directly and revokes the
         old code."""
         s = self.state
-        if not s.access_code or self.clock() >= s.access_expires:
+        if not s.access_code or self._mono() >= s.access_expires:
             self._issue_access_code()
         s.access_last_remaining = -1
 
@@ -2069,7 +2076,7 @@ class ControllerUI:
         # slew has actually arrived. Clearing it here forces _poll_slew()
         # to wait for a fresh sample.
         self.runtime.set("tracking", "false")
-        self.state.transition_at = self.clock() + SLEW_CONFIRM_TIMEOUT_SECONDS
+        self.state.transition_at = self._mono() + SLEW_CONFIRM_TIMEOUT_SECONDS
         self.state.slew_start_separation_deg = self._separation_to_target(obj)
         self._set("SLEW")
 
