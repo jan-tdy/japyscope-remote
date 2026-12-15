@@ -46,13 +46,15 @@ jobs:
     steps:
       - name: Resolve tag
         id: ref
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF_TYPE}" == tag ]]; then
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
-          fi
+          tag="${INPUT_TAG}"
+          if [[ "${GITHUB_REF_TYPE}" == tag ]]; then tag="${GITHUB_REF_NAME}"; fi
+          # Same rule install/update.py applies to release tags.
+          [[ "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "invalid tag: $tag" >&2; exit 1; }
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout the resolved tag
         uses: actions/checkout@v4
@@ -110,9 +112,10 @@ jobs:
             tar czf "$repo_dir/venv.tar.gz" -C /tmp japyscope-venv
 
       - name: Rename and checksum
+        env:
+          TAG: ${{ steps.ref.outputs.tag }}
         run: |
           set -euo pipefail
-          TAG="${{ steps.ref.outputs.tag }}"
           ASSET="japyscope-venv-trixie-armhf-${TAG}.tar.gz"
           mv venv.tar.gz "$ASSET"
           sha256sum "$ASSET" > "$ASSET.sha256"
