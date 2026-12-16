@@ -27,7 +27,7 @@ NoNewPrivileges=false
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/japyscope
+ReadWritePaths=/var/lib/japyscope -/etc/japyscope -/etc/wpa_supplicant
 
 [Install]
 WantedBy=multi-user.target
