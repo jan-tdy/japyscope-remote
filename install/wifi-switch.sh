@@ -44,9 +44,12 @@ if [[ ${JAPYSCOPE_NETWORK_BACKEND:-} == networkmanager ]]; then
       echo "secondary is not configured yet — set it up in the Web UI first." >&2
       exit 1
     fi
+    # Join first, flip autoconnect only once it worked: with `set -e` a
+    # secondary that is out of range used to abort here with the working
+    # network already disabled.
+    nmcli connection up id "$con_name" ifname wlan0
     nmcli connection modify "$con_name" connection.autoconnect yes
     nmcli connection modify "$other_con_name" connection.autoconnect no >/dev/null 2>&1 || true
-    nmcli connection up id "$con_name" ifname wlan0
     exit 0
   fi
   # primary: stop overriding with secondary and let NetworkManager fall

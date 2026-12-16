@@ -57,8 +57,12 @@ if [[ ${JAPYSCOPE_NETWORK_BACKEND:-} == networkmanager ]]; then
   if [[ $slot == primary ]]; then
     # The AP-join flow (/setup) always means "connect to this now" -- it's
     # how the device first gets online, or rejoins after a factory reset.
-    # Bring the new profile up before tearing down the setup AP so a
-    # failed association can still be recovered on the next boot.
+    # Autoconnect is only flipped after the join succeeded: a profile that
+    # failed to associate (wrong password, out of range) must not keep
+    # retrying against the setup AP, and the other slot must stay as it was.
+    # `connection up` on wlan0 itself replaces the setup AP, so the AP is
+    # only taken down once the join worked; if it did not, the AP profile is
+    # raised again right away instead of waiting for a reboot.
     #
     # Secondary is different on purpose: it's saved for later, often from
     # somewhere its network isn't even in range yet (that's the whole
@@ -69,10 +73,15 @@ if [[ ${JAPYSCOPE_NETWORK_BACKEND:-} == networkmanager ]]; then
     # auto-reconnect to EITHER network if the new one then failed to
     # associate. Activating a saved secondary slot is a separate, explicit
     # step (japyscope-wifi-switch), not a side effect of saving it.
+    join_rc=0
+    nmcli connection up id "$con_name" ifname wlan0 || join_rc=$?
+    if (( join_rc != 0 )); then
+      nmcli connection up id 'JapyScope Setup' >/dev/null 2>&1 || true
+      exit "$join_rc"
+    fi
     nmcli connection modify "$con_name" connection.autoconnect yes
     nmcli connection modify "$other_con_name" connection.autoconnect no >/dev/null 2>&1 || true
     nmcli connection down id 'JapyScope Setup' >/dev/null 2>&1 || true
-    nmcli connection up id "$con_name" ifname wlan0
   fi
   exit 0
 fi

@@ -5,10 +5,10 @@ import os
 import shutil
 import sqlite3
 import subprocess
-import socket
 import time
 
 from firmware.indi.manager import DEFAULT_DRIVER_BINARY, find_driver_child
+from shared import netinfo
 from shared.db import StateRepo
 from shared.version import current_version
 
@@ -126,16 +126,7 @@ def _default_action_runner(command: list[str]) -> None:
 
 
 def _local_ip() -> str:
-    # UDP "connect" never sends a packet -- just asks the routing table
-    # which local address would be used, which is all we need here.
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.connect(("8.8.8.8", 80))
-        return sock.getsockname()[0]
-    except OSError:
-        return "unknown"
-    finally:
-        sock.close()
+    return netinfo.local_ip()
 
 
 # Commands system() (and the JSON API's equivalent) may queue. Keyed by the

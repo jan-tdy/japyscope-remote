@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import logging
 import math
-import socket
 import subprocess
 import time
 from typing import Optional
 
+from shared import netinfo
 
 logger = logging.getLogger(__name__)
 
@@ -278,13 +278,4 @@ class MountLinkMixin:
 
     @staticmethod
     def _local_ip() -> str:
-        # UDP "connect" never sends a packet — just asks the routing table
-        # which local address would be used, which is all we need here.
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            sock.connect(("8.8.8.8", 80))
-            return sock.getsockname()[0]
-        except OSError:
-            return "unknown"
-        finally:
-            sock.close()
+        return netinfo.local_ip()
