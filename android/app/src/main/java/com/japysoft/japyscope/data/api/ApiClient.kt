@@ -19,7 +19,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** Matches webui/app.py's ANDROID_API_HEADER / ANDROID_API_HEADER_VALUE. */
+/** Matches webui/security.py's ANDROID_API_HEADER / ANDROID_API_HEADER_VALUE. */
 private const val APP_HEADER_NAME = "X-Japyscope-App"
 private const val APP_HEADER_VALUE = "android"
 
@@ -118,7 +118,7 @@ private fun cookieFromJson(json: JSONObject, fallbackHost: String): Cookie {
 }
 
 /**
- * Talks to a JapyScope device's JSON API (webui/app.py's `/api/v1` routes). One instance per
+ * Talks to a JapyScope device's JSON API (the `/api/v1` routes under webui/routes/). One instance per
  * connected device; its cookie jar carries the login session for every call made through it.
  */
 class ApiClient(context: Context, private val host: String, port: Int) {

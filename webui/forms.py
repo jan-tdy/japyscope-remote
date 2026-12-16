@@ -1,0 +1,142 @@
+"""Request parsing and validation shared by the HTML pages and the JSON API."""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import subprocess
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from flask import request
+from werkzeug.routing import IntegerConverter
+
+from firmware.ui.i18n import DEFAULT_LANGUAGE, LANGUAGES
+from firmware.ui.i18n import t as translate
+from firmware.ui.menu import MENU_ORDER_SETTING, menu_order
+from firmware.ui.themes import DEFAULT_THEME, THEMES
+from shared.db import HARDWARE_COMPONENTS, SettingsRepo
+from shared.scripts import list_custom_scripts, list_official_scripts
+
+logger = logging.getLogger(__name__)
+
+
+PARK_MODES = ("zenith", "home", "custom")
+
+
+# (label, min, max, max exclusive). Longitude is this project's -180..180 east-positive
+# convention (shared/astro.py); park alt/az are horizon-up degrees, az clockwise from north.
+SETTINGS_NUMBER_RANGES = {
+    "latitude": ("Latitude", -90.0, 90.0, False),
+    "longitude": ("Longitude", -180.0, 180.0, False),
+    "elevation_m": ("Elevation", -1000.0, 10000.0, False),
+    "park_alt": ("Custom park altitude", 0.0, 90.0, False),
+    "park_az": ("Custom park azimuth", 0.0, 360.0, True),
+    "japyscope_min_duration_seconds": ("Minimum tracked duration", 0.0, 86400.0, False),
+}
+
+
+SETTINGS_FIELDS = (*SETTINGS_NUMBER_RANGES, "timezone", "park_mode")
+
+
+TOGGLE_FIELDS = tuple(f"hw_sim_{name}" for name in HARDWARE_COMPONENTS) + ("joystick_enabled", "debug_logging")
+
+
+def _menu_items(repo: SettingsRepo) -> list[tuple[str, str]]:
+    """(key, English label) of the controller's Menu in its configured order."""
+    return [(key, translate(key, "en")) for key in menu_order(repo.get(MENU_ORDER_SETTING, ""))]
+
+
+WIFI_CREDENTIALS_MESSAGE = "Enter an SSID (up to 32 bytes) and a password of 8 to 63 characters."
+
+
+def _wifi_credentials_valid(ssid: str, password: str) -> bool:
+    """The limits install/wifi-config.sh enforces (WPA passphrase: 8-63)."""
+    return bool(ssid) and len(ssid.encode("utf-8")) <= 32 and 8 <= len(password) <= 63
+
+
+class _RowIdConverter(IntegerConverter):
+    """Path integer that fits SQLite's signed 64-bit INTEGER; larger ids 404."""
+
+    def __init__(self, url_map):
+        super().__init__(url_map, max=2**63 - 1)
+
+
+def _json_payload() -> dict:
+    """The request's JSON body, or {} when it is missing, not an object, or
+    holds a string SQLite cannot store (a lone surrogate)."""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return {}
+    try:
+        json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        return {}
+    return payload
+
+
+def _public_settings(repo: SettingsRepo) -> dict[str, str]:
+    """The JSON API's view of `settings` -- the same fields settings.html
+    actually renders (SETTINGS_FIELDS + TOGGLE_FIELDS), never the full
+    `repo.all()`, which also holds secrets (sudo_password's hash,
+    visual_astro_device_token, ...) that only belong on the server."""
+    return {key: repo.get(key, "") for key in (*SETTINGS_FIELDS, *TOGGLE_FIELDS)}
+
+
+# State keys that must never leave the device over HTTP.
+_SECRET_STATE_KEYS = frozenset({"sudo_password_first_boot"})
+
+
+def _public_state(values: dict[str, str]) -> dict[str, str]:
+    return {key: value for key, value in values.items() if key not in _SECRET_STATE_KEYS}
+
+
+def _safe_list_official_scripts() -> list[str]:
+    try:
+        return list_official_scripts()
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("CTRL-002 could not list official scripts: %s", exc)
+        return []
+
+
+def _controls_state(repo: SettingsRepo) -> dict:
+    """The Android app's Controls tab -- physical-controller-only settings
+    (display language/theme, sudo password, maintenance scripts) that have
+    no other HTTP exposure. Excludes backlight and mount
+    interface/Bluetooth pairing: those live entirely in the controller
+    process's own runtime state (hardware HAL, live INDI connection), which
+    this Flask process has no handle on."""
+    return {
+        "language": repo.get("language", DEFAULT_LANGUAGE),
+        "languages": [{"code": code, "label": label} for label, code in LANGUAGES],
+        "theme": repo.get("ui_theme", DEFAULT_THEME),
+        "themes": [{"key": theme.key, "label": theme.label} for theme in THEMES],
+        "sudo_password_is_default": repo.get("sudo_password_is_default") == "1",
+        "custom_scripts": list_custom_scripts(),
+        "official_scripts": _safe_list_official_scripts(),
+    }
+
+
+def validate_settings_form(form) -> tuple[dict[str, str], list[str]]:
+    """The submitted editable settings (fields left out of the form are not
+    touched) and one error message per invalid field."""
+    values = {key: form[key].strip() for key in SETTINGS_FIELDS if key in form}
+    errors = []
+    for key, (label, low, high, high_exclusive) in SETTINGS_NUMBER_RANGES.items():
+        if key not in values:
+            continue
+        try:
+            number = float(values[key])
+        except ValueError:
+            errors.append(f"{label} must be a number.")
+            continue
+        if not math.isfinite(number) or number < low or (number >= high if high_exclusive else number > high):
+            upper = f"below {high:g}" if high_exclusive else f"at most {high:g}"
+            errors.append(f"{label} must be at least {low:g} and {upper}.")
+    if "park_mode" in values and values["park_mode"] not in PARK_MODES:
+        errors.append(f"Park mode must be one of: {', '.join(PARK_MODES)}.")
+    if "timezone" in values:
+        try:
+            ZoneInfo(values["timezone"])
+        except (ZoneInfoNotFoundError, ValueError):
+            errors.append("Timezone must be an IANA name such as Europe/Madrid or UTC.")
+    return values, errors

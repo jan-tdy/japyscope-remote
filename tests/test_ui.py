@@ -16,7 +16,8 @@ from firmware.hal.input.keys import BKSP, ENC_DOWN, ENC_PUSH, ENC_UP, FN2, JOY_L
 from firmware.indi.client import MountDiagnostics, MountStatus
 from firmware.ui import ControllerUI, SearchResult, SmartSearch
 from firmware.ui import controller as controller_module
-from firmware.ui.controller import INDI_STATUS_FAILURES_BEFORE_DISCONNECTED, MOUNT_RECONNECT_RETRY_SECONDS
+from firmware.ui import state as state_module
+from firmware.ui.state import INDI_STATUS_FAILURES_BEFORE_DISCONNECTED, MOUNT_RECONNECT_RETRY_SECONDS
 from firmware.ui.menu import MENU_KEYS, MENU_ORDER_SETTING, menu_order
 from shared import astro
 from shared.db import AccessCodeRepo, CatalogRepo, SettingsRepo, StateRepo, connect, init_db
@@ -196,7 +197,7 @@ def test_boot_not_parked_walks_a_real_star_sync_before_idle():
         ui.start(); assert ui.state.screen == "BOOT_PARK_CHECK"
         ui.handle(ENC_DOWN); ui.handle(ENC_PUSH)  # "No — sync now"
         assert ui.state.screen == "ALIGN_STAR_PICK" and ui.state.boot_sync is True
-        star = controller_module.STARS[0]
+        star = state_module.STARS[0]
         ui.handle(ENC_PUSH)  # pick the first star
         assert ui.state.screen == "ALIGN_JOG" and ui.state.align_star is star
         ui.handle(ENC_PUSH)  # confirm it's centered
@@ -649,7 +650,7 @@ def test_park_confirmation_timeout_does_not_silently_claim_parked(monkeypatch):
         ui.handle(ENC_PUSH)
         assert ui.state.screen == "PARKING"
 
-        now[0] += controller_module.PARK_CONFIRM_TIMEOUT_SECONDS + 1
+        now[0] += state_module.PARK_CONFIRM_TIMEOUT_SECONDS + 1
         ui.tick()
         assert ui.state.screen == "DEV_MESSAGE"
         assert "did not confirm" in " ".join(ui.state.dev_message).lower()
@@ -672,7 +673,7 @@ def test_park_timeout_message_dismisses_to_idle_not_a_stale_return_screen():
         assert ui.state.screen == "PARKING"
 
         ui.indi.get_status = lambda: None  # never confirms parked
-        now[0] += controller_module.PARK_CONFIRM_TIMEOUT_SECONDS + 1
+        now[0] += state_module.PARK_CONFIRM_TIMEOUT_SECONDS + 1
         ui.tick()
         assert ui.state.screen == "DEV_MESSAGE"
         ui.handle("9")
@@ -691,7 +692,7 @@ def test_slew_timeout_message_dismisses_to_idle_not_a_stale_return_screen():
         assert ui.state.screen == "SLEW"
         assert ui.state.return_screen == "LIST"
 
-        now[0] += controller_module.SLEW_CONFIRM_TIMEOUT_SECONDS + 1
+        now[0] += state_module.SLEW_CONFIRM_TIMEOUT_SECONDS + 1
         ui.tick()
         assert ui.state.screen == "DEV_MESSAGE"
         assert ui.indi.aborted is True
@@ -1350,7 +1351,7 @@ def test_stale_wake_access_code_never_fires_once_idle():
         ui.state.screen = "TRACK"
         StateRepo(conn).set("wake_access_code", str(now[0]))
 
-        now[0] += controller_module.WAKE_ACCESS_CODE_MAX_AGE_SECONDS + 1
+        now[0] += state_module.WAKE_ACCESS_CODE_MAX_AGE_SECONDS + 1
         ui.state.screen = "IDLE"
         ui.tick()
         assert ui.state.screen == "IDLE"
@@ -1708,7 +1709,7 @@ def test_slew_confirmation_timeout_does_not_silently_claim_tracking(monkeypatch)
         ui._confirm_slew(SearchResult("Moon", ra="1h", dec="+1d"), "LIST")
         assert ui.state.screen == "SLEW"
 
-        now[0] += controller_module.SLEW_CONFIRM_TIMEOUT_SECONDS + 1
+        now[0] += state_module.SLEW_CONFIRM_TIMEOUT_SECONDS + 1
         ui.tick()
         assert ui.state.screen == "DEV_MESSAGE"
         assert "did not confirm" in " ".join(ui.state.dev_message).lower()
@@ -2559,7 +2560,7 @@ def test_driver_replay_stays_pending_when_indiserver_wait_fails(monkeypatch):
         ui._poll_indi_restart()
         assert len(waits) == 1, "within the retry delay -- must not block on another wait"
 
-        now[0] += controller_module.DRIVER_REPLAY_RETRY_SECONDS
+        now[0] += state_module.DRIVER_REPLAY_RETRY_SECONDS
         monkeypatch.setattr(ui, "_wait_for_indiserver", lambda: True)
         ui._poll_indi_restart()
         assert calls, "retry delay elapsed -- the replay must run"
@@ -3051,7 +3052,7 @@ def test_diagonal_jog_holds_both_axes_independently():
 def test_align_jog_screen_jogs_with_keypad_encoder_and_joystick():
     ui, conn, path = make_ui()
     try:
-        star = controller_module.STARS[1]  # Vega
+        star = state_module.STARS[1]  # Vega
         ui.state.screen = "ALIGN_JOG"
         ui.state.align_star = star; ui.state.jog_target = star.name; ui.state.align_points = 0
         ui.handle("2"); assert ui.indi.jogs[-1] == ("N", 1)
@@ -3093,7 +3094,7 @@ def test_align_jog_sync_failure_does_not_block_the_menu_flow():
         def fail(*_args): raise NotImplementedError("no hardware yet")
         ui.indi.sync = fail
         ui.state.screen = "ALIGN_JOG"
-        ui.state.align_star = controller_module.STARS[0]; ui.state.align_points = 0
+        ui.state.align_star = state_module.STARS[0]; ui.state.align_points = 0
         ui.handle(ENC_PUSH)
         assert ui.state.screen == "ALIGN_STAR_PICK" and ui.state.align_points == 1
     finally: conn.close(); os.unlink(path)
@@ -3105,7 +3106,7 @@ def test_align_jog_sync_rejected_by_driver_is_not_counted():
         def fail(*_args): raise ConnectionError("driver rejected the sync point")
         ui.indi.sync = fail
         ui.state.screen = "ALIGN_JOG"
-        ui.state.align_star = controller_module.STARS[0]; ui.state.align_points = 0
+        ui.state.align_star = state_module.STARS[0]; ui.state.align_points = 0
         ui.handle(ENC_PUSH)
         assert ui.state.screen == "DEV_MESSAGE" and ui.state.align_points == 0
         ui.handle(ENC_PUSH)  # dismiss -> back to centering the same star
@@ -3116,7 +3117,7 @@ def test_align_jog_sync_rejected_by_driver_is_not_counted():
 def test_manual_two_star_alignment_syncs_each_real_star():
     ui, conn, path = make_ui()
     try:
-        first, second = controller_module.STARS[0], controller_module.STARS[1]
+        first, second = state_module.STARS[0], state_module.STARS[1]
         ui.state.screen = "ALIGN_STAR_PICK"; ui.state.align_points = 0
         ui.handle(ENC_PUSH)  # pick first star (index 0)
         assert ui.state.align_star is first
@@ -3177,7 +3178,7 @@ def test_track_screen_jogs_and_keeps_its_own_keys_working():
 def test_jog_uses_the_current_speed():
     ui, conn, path = make_ui()
     try:
-        assert controller_module.SPEEDS == tuple(range(1, 10))
+        assert state_module.SPEEDS == tuple(range(1, 10))
         ui.state.screen = "TRACK"; ui.state.speed = 8
         ui.handle("6")
         assert ui.indi.jogs[-1] == ("E", 8)
@@ -3231,7 +3232,7 @@ def test_jog_watchdog_stops_a_stuck_held_key():
     try:
         ui.state.screen = "TRACK"
         ui.handle("6")
-        ui.state.jog_we.started_at = ui._mono() - controller_module.JOG_HOLD_TIMEOUT_SECONDS - 1
+        ui.state.jog_we.started_at = ui._mono() - state_module.JOG_HOLD_TIMEOUT_SECONDS - 1
         ui.tick()
         assert ui.indi.jog_stops == ["E"]
         assert ui.state.jog_we.direction == ""
@@ -3459,12 +3460,12 @@ def test_keypad_7_on_idle_still_opens_speed_adjust_not_navigation():
 def test_speed_adjust_accepts_keypad_1_and_7_like_the_encoder():
     ui, conn, path = make_ui()
     try:
-        ui.state.speed = controller_module.SPEEDS[1]
+        ui.state.speed = state_module.SPEEDS[1]
         ui._set("SPEED_ADJUST")
         ui.handle("7")
-        assert ui.state.speed == controller_module.SPEEDS[2]
+        assert ui.state.speed == state_module.SPEEDS[2]
         ui.handle("1")
-        assert ui.state.speed == controller_module.SPEEDS[1]
+        assert ui.state.speed == state_module.SPEEDS[1]
         assert ui.state.screen == "SPEED_ADJUST"
     finally: conn.close(); os.unlink(path)
 
@@ -3920,7 +3921,7 @@ def test_tick_polls_diagnostics_on_its_own_slower_cadence():
         now[0] += 2.0
         ui.tick()
         assert len(calls) == 1, "must not poll again before DIAGNOSTICS_POLL_SECONDS has passed"
-        now[0] += controller_module.DIAGNOSTICS_POLL_SECONDS
+        now[0] += state_module.DIAGNOSTICS_POLL_SECONDS
         ui.tick()
         assert len(calls) == 2
     finally: conn.close(); os.unlink(path)
@@ -3965,7 +3966,7 @@ def test_tick_polls_debug_logging_on_its_own_slower_cadence():
 
         root.setLevel(logging.WARNING)
         SettingsRepo(conn).set("debug_logging", "0")
-        now[0] += controller_module.DEBUG_LOGGING_POLL_SECONDS - 1
+        now[0] += state_module.DEBUG_LOGGING_POLL_SECONDS - 1
         ui.tick()
         assert root.level == logging.WARNING, "no poll yet -- nothing should have changed it anyway"
 
@@ -4072,7 +4073,7 @@ def test_japyscope_event_auto_closes_after_inactivity_timeout():
         assert ui.state.screen == "TRACK"
         assert ui._active_japyscope_event is not None
 
-        now[0] += controller_module.JAPYSCOPE_EVENT_INACTIVITY_SECONDS + 1
+        now[0] += state_module.JAPYSCOPE_EVENT_INACTIVITY_SECONDS + 1
         ui.tick()
 
         assert ui._active_japyscope_event is None
@@ -4207,7 +4208,7 @@ def test_align_jog_does_not_open_a_japyscope_event():
     # not an observation, and must never queue a JapyScope event.
     ui, conn, path = make_ui()
     try:
-        star = controller_module.STARS[1]
+        star = state_module.STARS[1]
         ui.state.screen = "ALIGN_JOG"
         ui.state.align_star = star; ui.state.jog_target = star.name; ui.state.align_points = 0
         StateRepo(conn).set("ra", "10.0")
@@ -4244,7 +4245,7 @@ def test_timeouts_follow_monotonic_time_not_the_wall_clock(monkeypatch):
         monkeypatch.setattr(time, "monotonic", lambda: monotonic_now[0])
         ui.state.screen = "TRACK"
         ui.handle("6")
-        monotonic_now[0] += controller_module.JOG_HOLD_TIMEOUT_SECONDS + 1
+        monotonic_now[0] += state_module.JOG_HOLD_TIMEOUT_SECONDS + 1
         ui.tick()
         assert ui.indi.jog_stops == ["E"]
         assert ui.state.last_status_at == monotonic_now[0]

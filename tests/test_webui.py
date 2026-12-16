@@ -9,10 +9,11 @@ from types import SimpleNamespace
 import pytest
 import requests
 
-from firmware.ui.search import SearchResult
+from firmware.ui.search import SearchResult, SmartSearch
 from shared.db import AccessCodeRepo, CatalogRepo, SettingsRepo, StateRepo, TelescopePairingRepo, db_session
-from shared.visual_astro import PairFetchResult, PairInitResult
-from webui.app import ANDROID_API_HEADER, ANDROID_API_HEADER_VALUE, create_app
+from shared.visual_astro import PairFetchResult, PairInitResult, VisualAstroClient
+from webui.app import create_app
+from webui.security import ANDROID_API_HEADER, ANDROID_API_HEADER_VALUE
 
 
 def test_gen_code_cli_requires_dev_mode(tmp_path, monkeypatch):
@@ -106,9 +107,8 @@ def test_catalog_item_name_cannot_break_out_of_the_delete_confirm_handler(tmp_pa
 
 
 def test_catalog_lookup_fills_ra_dec(tmp_path, monkeypatch):
-    import webui.app as webui_app
     monkeypatch.setattr(
-        webui_app.SmartSearch, "resolve_online",
+        SmartSearch, "resolve_online",
         lambda self, query: SearchResult(name="M31", ra="10.6847", dec="41.269", type="G", source="sesame"),
     )
     client, _ = authenticated_client(tmp_path)
@@ -117,8 +117,7 @@ def test_catalog_lookup_fills_ra_dec(tmp_path, monkeypatch):
 
 
 def test_catalog_lookup_reports_no_match(tmp_path, monkeypatch):
-    import webui.app as webui_app
-    monkeypatch.setattr(webui_app.SmartSearch, "resolve_online", lambda self, query: None)
+    monkeypatch.setattr(SmartSearch, "resolve_online", lambda self, query: None)
     client, _ = authenticated_client(tmp_path)
     response = client.get("/catalog/lookup?name=not-a-real-object")
     assert response.status_code == 404
@@ -126,10 +125,9 @@ def test_catalog_lookup_reports_no_match(tmp_path, monkeypatch):
 
 
 def test_catalog_lookup_reports_network_failure(tmp_path, monkeypatch):
-    import webui.app as webui_app
     def raise_offline(self, query):
         raise requests.ConnectionError("offline")
-    monkeypatch.setattr(webui_app.SmartSearch, "resolve_online", raise_offline)
+    monkeypatch.setattr(SmartSearch, "resolve_online", raise_offline)
     client, _ = authenticated_client(tmp_path)
     response = client.get("/catalog/lookup?name=M31")
     assert response.status_code == 502
@@ -238,7 +236,7 @@ def test_login_page_requests_access_code_wake_once_per_ten_minutes(tmp_path, mon
     client = app.test_client()
 
     now = [1_000_000.0]
-    monkeypatch.setattr("webui.app.time.time", lambda: now[0])
+    monkeypatch.setattr("webui.sysinfo.time.time", lambda: now[0])
 
     client.get("/"); client.get("/"); client.get("/")
     with db_session(db_path) as conn:
@@ -286,7 +284,7 @@ def test_api_session_does_not_wake_access_code_once_authenticated(tmp_path):
 
 
 def test_parse_journal_entries_keeps_raw_multiline_text_and_levels():
-    from webui.app import parse_journal_entries
+    from webui.journal import parse_journal_entries
 
     sample = (
         "Sep 20 12:00:01 pi japyscope-app[42]: ERROR: mount disconnected\n"
@@ -311,7 +309,7 @@ def test_diagnostics_page_renders_logs_or_fallback(tmp_path, monkeypatch):
 
 
 def test_diagnostics_reports_real_failure_instead_of_lying(tmp_path, monkeypatch):
-    from webui import app as app_module
+    from webui import journal as app_module
 
     def fake_run(command, **kwargs):
         if command[0] == "sudo":
@@ -327,7 +325,7 @@ def test_diagnostics_reports_real_failure_instead_of_lying(tmp_path, monkeypatch
 
 
 def test_collect_journal_keeps_multi_line_entries_together_when_reversing(monkeypatch):
-    from webui import app as app_module
+    from webui import journal as app_module
 
     newest_first = (
         "Sep 20 12:00:03 pi japyscope-app[1]: third\n"
@@ -357,7 +355,7 @@ def test_diagnostics_requests_reverse_order_and_displays_oldest_first(tmp_path, 
     # the newest N. --reverse forces a tail-anchored seek (guaranteed
     # newest N); the app then flips the lines back to the usual
     # oldest-on-top reading order.
-    from webui import app as app_module
+    from webui import journal as app_module
 
     def fake_run(command, **kwargs):
         assert "--reverse" in command
@@ -385,7 +383,7 @@ def test_diagnostics_structured_entries_show_newest_first(tmp_path, monkeypatch)
     # Unlike the raw log above, the structured/clickable entry list reads
     # newest-first -- the most recent event is what someone checking
     # Diagnostics almost always wants first, without scrolling.
-    from webui import app as app_module
+    from webui import journal as app_module
 
     def fake_run(command, **kwargs):
         return subprocess.CompletedProcess(
@@ -424,7 +422,7 @@ def test_diagnostics_follow_toggle_actually_polls_for_new_log_lines(tmp_path, mo
     # a cached copy -- which is what the poll depends on to ever show
     # anything new. It also checks the page actually ships the polling
     # logic, not just the checkbox.
-    from webui import app as app_module
+    from webui import journal as app_module
 
     responses = [
         "Sep 20 12:00:01 pi japyscope-app[1]: first\n",
@@ -452,7 +450,7 @@ def test_diagnostics_follow_toggle_actually_polls_for_new_log_lines(tmp_path, mo
 
 
 def test_diagnostics_uses_sudo_fallback_output(tmp_path, monkeypatch):
-    from webui import app as app_module
+    from webui import journal as app_module
 
     def fake_run(command, **kwargs):
         if command[0] == "sudo":
@@ -833,7 +831,7 @@ def test_connectors_page_lists_five_connectors(tmp_path):
 
 
 def test_connectors_page_shows_home_assistant_instructions_with_device_ip(tmp_path, monkeypatch):
-    import webui.app as webui_app
+    import webui.routes.connectors as webui_app
     monkeypatch.setattr(webui_app, "_local_ip", lambda: "192.168.1.42")
     client, _ = authenticated_client(tmp_path)
     page = client.get("/connectors").get_data(as_text=True)
@@ -847,7 +845,7 @@ def test_connectors_requires_login(tmp_path):
 
 
 def test_log_bundle_requires_login_and_redacts_secrets(tmp_path, monkeypatch):
-    import webui.app as webui_app
+    import webui.routes.diagnostics as webui_app
     secret_log = "Oct 29 10:00:00 pi japyscope-app[1]: sudo_password=hunter2 psk: abcdefgh passed: 3"
     monkeypatch.setattr(webui_app, "collect_journal", lambda units, lines: (secret_log, ""))
     anonymous = create_app(str(tmp_path / "anon.db")).test_client()
@@ -862,14 +860,15 @@ def test_log_bundle_requires_login_and_redacts_secrets(tmp_path, monkeypatch):
 
 
 def test_diagnostics_has_send_logs_mailto_and_report_issue(tmp_path, monkeypatch):
-    import webui.app as webui_app
+    import webui.routes.diagnostics as webui_app
+    from webui import journal
     noisy = "\n".join(f"Oct 29 10:00:{i:02d} pi japyscope-app[1]: ERROR INDI-002 failure {i} " + "x" * 150 for i in range(40))
     monkeypatch.setattr(webui_app, "collect_journal", lambda units, lines: (noisy, ""))
     client, _ = authenticated_client(tmp_path)
     page = client.get("/diagnostics").get_data(as_text=True)
     assert "mailto:j44soft@gmail.com?subject=" in page
     assert "https://github.com/jan-tdy/japyscope-remote/issues/new?template=bug_report.yml" in page
-    assert len(webui_app.build_mailto("v1", noisy)) <= webui_app.MAILTO_MAX_LENGTH
+    assert len(journal.build_mailto("v1", noisy)) <= journal.MAILTO_MAX_LENGTH
 
 
 def test_system_restart_indi_kills_only_indiserver(tmp_path):
@@ -906,7 +905,7 @@ def test_system_action_that_fails_immediately_is_reported(tmp_path):
 
 
 def test_default_action_runner_raises_on_immediate_failure_only():
-    import webui.app as webui_app
+    import webui.sysinfo as webui_app
     with pytest.raises(subprocess.CalledProcessError):
         webui_app._default_action_runner([sys.executable, "-c", "raise SystemExit(1)"])
     webui_app._default_action_runner([sys.executable, "-c", "pass"])
@@ -916,7 +915,7 @@ def test_default_action_runner_raises_on_immediate_failure_only():
 
 
 def test_status_shows_indi_process_and_connection_state(tmp_path, monkeypatch):
-    import webui.app as webui_app
+    import webui.routes.status as webui_app
     monkeypatch.setattr(webui_app, "indi_process_status", lambda: {"indiserver": True, "driver": False})
     client, db_path = authenticated_client(tmp_path)
     with db_session(db_path) as conn: StateRepo(conn).set("indi_connected", "True")
@@ -946,7 +945,7 @@ def test_status_shows_when_the_driver_read_back_was_last_polled(tmp_path):
 
 
 def test_indi_process_status_handles_missing_pgrep(monkeypatch):
-    import webui.app as webui_app
+    import webui.sysinfo as webui_app
     def fail(*_a, **_k): raise FileNotFoundError("pgrep")
     monkeypatch.setattr(webui_app.subprocess, "run", fail)
     assert webui_app.indi_process_status() == {"indiserver": False, "driver": False}
@@ -1018,14 +1017,14 @@ def test_api_connectors_lists_queued_events_for_the_outbox_view(tmp_path):
 
 
 def test_api_system_reports_the_installed_version(tmp_path, monkeypatch):
-    import webui.app as webui_app
+    import webui.routes.system as webui_app
     monkeypatch.setattr(webui_app, "current_version", lambda: "v1.2.3")
     http, _ = api_authenticated_client(tmp_path)
     assert http.get("/api/v1/system").get_json()["version"] == "v1.2.3"
 
 
 def test_indi_process_status_finds_driver_child_with_long_name(monkeypatch):
-    import webui.app as webui_app
+    import webui.sysinfo as webui_app
     monkeypatch.setattr(
         webui_app.subprocess, "run",
         lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout="4242\n"),
@@ -1040,7 +1039,7 @@ def test_indi_process_status_finds_driver_child_with_long_name(monkeypatch):
 
 
 def test_indi_process_status_without_indiserver_reports_no_driver(monkeypatch):
-    import webui.app as webui_app
+    import webui.sysinfo as webui_app
     monkeypatch.setattr(
         webui_app.subprocess, "run",
         lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout=""),
@@ -1087,9 +1086,8 @@ def test_visual_astro_connectors_page_shows_connect_when_not_linked(tmp_path):
 
 
 def test_visual_astro_pair_start_shows_code_and_stores_pairing(tmp_path, monkeypatch):
-    import webui.app as webui_app
     monkeypatch.setattr(
-        webui_app.VisualAstroClient, "pair_init",
+        VisualAstroClient, "pair_init",
         lambda self: PairInitResult(pairing_id="pairing-1", code="123456"),
     )
     client, db_path = authenticated_client(tmp_path)
@@ -1107,8 +1105,7 @@ def test_visual_astro_pair_start_shows_code_and_stores_pairing(tmp_path, monkeyp
 
 
 def test_visual_astro_pair_start_failure_does_not_store_pairing(tmp_path, monkeypatch):
-    import webui.app as webui_app
-    monkeypatch.setattr(webui_app.VisualAstroClient, "pair_init", lambda self: None)
+    monkeypatch.setattr(VisualAstroClient, "pair_init", lambda self: None)
     client, db_path = authenticated_client(tmp_path)
 
     client.post("/connectors/visual-astro/start", data={"csrf_token": csrf(client)})
@@ -1117,16 +1114,15 @@ def test_visual_astro_pair_start_failure_does_not_store_pairing(tmp_path, monkey
 
 
 def test_visual_astro_pair_poll_claims_token_and_links(tmp_path, monkeypatch):
-    import webui.app as webui_app
     monkeypatch.setattr(
-        webui_app.VisualAstroClient, "pair_init",
+        VisualAstroClient, "pair_init",
         lambda self: PairInitResult(pairing_id="pairing-1", code="123456"),
     )
     client, db_path = authenticated_client(tmp_path)
     client.post("/connectors/visual-astro/start", data={"csrf_token": csrf(client)})
 
     monkeypatch.setattr(
-        webui_app.VisualAstroClient, "pair_fetch",
+        VisualAstroClient, "pair_fetch",
         lambda self, pairing_id: PairFetchResult(status="claimed", device_token="tok-abc"),
     )
     response = client.post(
@@ -1146,16 +1142,15 @@ def test_visual_astro_pair_poll_claims_token_and_links(tmp_path, monkeypatch):
 
 
 def test_visual_astro_pair_poll_expired_clears_pairing(tmp_path, monkeypatch):
-    import webui.app as webui_app
     monkeypatch.setattr(
-        webui_app.VisualAstroClient, "pair_init",
+        VisualAstroClient, "pair_init",
         lambda self: PairInitResult(pairing_id="pairing-1", code="123456"),
     )
     client, db_path = authenticated_client(tmp_path)
     client.post("/connectors/visual-astro/start", data={"csrf_token": csrf(client)})
 
     monkeypatch.setattr(
-        webui_app.VisualAstroClient, "pair_fetch", lambda self, pairing_id: PairFetchResult(status="expired")
+        VisualAstroClient, "pair_fetch", lambda self, pairing_id: PairFetchResult(status="expired")
     )
     response = client.post("/connectors/visual-astro/poll", data={"csrf_token": csrf(client)})
     assert response.get_json() == {"status": "expired"}
@@ -1170,9 +1165,8 @@ def test_visual_astro_pair_poll_with_no_pending_pairing_reports_expired(tmp_path
 
 
 def test_visual_astro_disconnect_clears_token_and_revokes(tmp_path, monkeypatch):
-    import webui.app as webui_app
     revoked = []
-    monkeypatch.setattr(webui_app.VisualAstroClient, "revoke", lambda self, token: revoked.append(token) or True)
+    monkeypatch.setattr(VisualAstroClient, "revoke", lambda self, token: revoked.append(token) or True)
     client, db_path = authenticated_client(tmp_path)
     with db_session(db_path) as conn:
         SettingsRepo(conn).set("visual_astro_device_token", "tok-abc")
@@ -1188,8 +1182,7 @@ def test_visual_astro_disconnect_clears_token_and_revokes(tmp_path, monkeypatch)
 
 
 def test_visual_astro_disconnect_clears_token_even_if_revoke_fails(tmp_path, monkeypatch):
-    import webui.app as webui_app
-    monkeypatch.setattr(webui_app.VisualAstroClient, "revoke", lambda self, token: False)
+    monkeypatch.setattr(VisualAstroClient, "revoke", lambda self, token: False)
     client, db_path = authenticated_client(tmp_path)
     with db_session(db_path) as conn:
         SettingsRepo(conn).set("visual_astro_device_token", "tok-abc")
@@ -1563,9 +1556,8 @@ def test_api_catalog_item_rejects_unparseable_coordinates(tmp_path):
 
 
 def test_api_catalog_lookup_fills_ra_dec(tmp_path, monkeypatch):
-    import webui.app as webui_app
     monkeypatch.setattr(
-        webui_app.SmartSearch, "resolve_online",
+        SmartSearch, "resolve_online",
         lambda self, query: SearchResult(name="M31", ra="10.6847", dec="41.269", type="G", source="sesame"),
     )
     client, _ = api_authenticated_client(tmp_path)
@@ -1574,9 +1566,8 @@ def test_api_catalog_lookup_fills_ra_dec(tmp_path, monkeypatch):
 
 
 def test_api_connectors_visual_astro_start_and_poll(tmp_path, monkeypatch):
-    import webui.app as webui_app
     monkeypatch.setattr(
-        webui_app.VisualAstroClient, "pair_init",
+        VisualAstroClient, "pair_init",
         lambda self: PairInitResult(pairing_id="pairing-1", code="123456"),
     )
     client, db_path = api_authenticated_client(tmp_path)
@@ -1584,7 +1575,7 @@ def test_api_connectors_visual_astro_start_and_poll(tmp_path, monkeypatch):
     assert started["code"] == "123456"
 
     monkeypatch.setattr(
-        webui_app.VisualAstroClient, "pair_fetch",
+        VisualAstroClient, "pair_fetch",
         lambda self, pairing_id: PairFetchResult(status="claimed", device_token="tok-abc"),
     )
     polled = client.post("/api/v1/connectors/visual-astro/poll", headers=API_HEADERS).get_json()
@@ -1636,7 +1627,7 @@ def test_api_system_queues_action_and_rejects_unknown(tmp_path):
 
 
 def test_update_status_counts_the_scheduled_updater_unit_as_running(tmp_path, monkeypatch):
-    import webui.app as webui_app
+    import webui.sysinfo as webui_app
     http, db_path = api_authenticated_client(tmp_path)
     with db_session(db_path) as conn:
         StateRepo(conn).set("update_status", "running")
@@ -1669,7 +1660,7 @@ def test_api_update_status_reports_progress_and_blocks_a_second_start(tmp_path):
 
 
 def test_update_now_is_blocked_while_the_scheduled_updater_unit_is_active(tmp_path, monkeypatch):
-    import webui.app as webui_app
+    import webui.sysinfo as webui_app
     monkeypatch.setattr(webui_app, "_update_unit_active", lambda: True)
     triggered = []
     http, _ = _controls_client(tmp_path, triggered)
@@ -1704,7 +1695,7 @@ def test_api_controls_reports_languages_themes_and_scripts(tmp_path, monkeypatch
     (scripts_dir / "b.sh").write_text("#!/bin/sh\n")
     (scripts_dir / "a.sh").write_text("#!/bin/sh\n")
     monkeypatch.setenv("JAPYSCOPE_CUSTOM_SCRIPTS_DIR", str(scripts_dir))
-    import webui.app as webui_app
+    import webui.forms as webui_app
     monkeypatch.setattr(webui_app, "list_official_scripts", lambda: ["cleanup-old-rollbacks.sh"])
 
     client, _ = _controls_client(tmp_path, [])
@@ -1717,7 +1708,7 @@ def test_api_controls_reports_languages_themes_and_scripts(tmp_path, monkeypatch
 
 
 def test_api_controls_official_scripts_unavailable_reports_empty(tmp_path, monkeypatch):
-    import webui.app as webui_app
+    import webui.forms as webui_app
 
     def fail():
         raise subprocess.CalledProcessError(1, ["sudo"], stderr="offline")
@@ -1781,7 +1772,7 @@ def test_api_controls_runs_custom_script_from_the_configured_list_only(tmp_path,
 
 
 def test_api_controls_runs_official_script_from_the_verified_list_only(tmp_path, monkeypatch):
-    import webui.app as webui_app
+    import webui.forms as webui_app
     monkeypatch.setattr(webui_app, "list_official_scripts", lambda: ["cleanup-old-rollbacks.sh"])
     triggered = []
     client, _ = _controls_client(tmp_path, triggered)
@@ -1799,7 +1790,7 @@ def test_api_controls_runs_official_script_from_the_verified_list_only(tmp_path,
 
 
 def test_api_diagnostics_returns_structured_entries(tmp_path, monkeypatch):
-    import webui.app as webui_app
+    import webui.routes.diagnostics as webui_app
     monkeypatch.setattr(
         webui_app, "collect_journal",
         lambda units, lines: ("Sep 20 12:00:01 pi japyscope-app[1]: ERROR: mount disconnected", ""),
@@ -1848,7 +1839,7 @@ def test_concurrent_wrong_codes_cannot_exceed_the_attempt_limit(tmp_path, monkey
 
 @pytest.mark.parametrize("delimiter", [";", "\t"])
 def test_catalog_csv_import_accepts_semicolon_and_tab_delimited_files(delimiter):
-    from webui.app import _parse_catalog_csv
+    from webui.catalog_csv import _parse_catalog_csv
     lines = [
         ["name", "ra", "dec", "type", "note"],
         ["M31", "00:42:44", "+41:16:09", "Galaxy", "Andromeda, the big one"],
@@ -1862,7 +1853,7 @@ def test_catalog_csv_import_accepts_semicolon_and_tab_delimited_files(delimiter)
 
 
 def test_catalog_csv_import_keeps_commas_inside_quoted_names():
-    from webui.app import _parse_catalog_csv
+    from webui.catalog_csv import _parse_catalog_csv
     text = b'name,ra,dec,type,note\n"Pleiades; M45, cluster",03:47:00,+24:07:00,Cluster,\n'
     assert _parse_catalog_csv(io.BytesIO(text)) == [("Pleiades; M45, cluster", "03:47:00", "+24:07:00", "Cluster", "")]
 
@@ -1918,5 +1909,5 @@ def test_item_type_and_note_are_capped_at_the_importer_limit(tmp_path):
 
 @pytest.mark.parametrize("value", ["=1+1", "'=1+1", "''@SUM(A1)", "'- tonight", "'plain", "plain", "", "-", "\tindented"])
 def test_csv_text_cell_encoding_is_reversible(value):
-    from webui.app import _csv_text_cell, _csv_text_value
+    from webui.catalog_csv import _csv_text_cell, _csv_text_value
     assert _csv_text_value(_csv_text_cell(value)) == value

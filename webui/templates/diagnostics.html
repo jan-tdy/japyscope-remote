@@ -89,7 +89,7 @@ var followToggle = document.getElementById('follow-toggle');
 // The raw log is oldest-on-top, newest-on-bottom (the usual journalctl
 // order) -- "follow" there means tail -f, scroll to the bottom. The
 // structured list above is deliberately newest-first (see the entries=
-// comment in webui/app.py), so the newest entry is already visible at
+// comment in webui/routes/diagnostics.py), so the newest entry is already visible at
 // the top without scrolling; following only does something in Raw log.
 try { followToggle.checked = localStorage.getItem('diagnosticsFollow') === '1'; } catch (e) {}
 
