@@ -5,7 +5,7 @@ import pytest
 
 from firmware.ui.controller import ControllerUI
 from shared import netinfo
-from webui import app as webui_app
+from webui import sysinfo as webui_sysinfo
 
 
 class _NoRouteSocket:
@@ -62,4 +62,4 @@ def test_missing_hostname_binary_reports_unknown(monkeypatch):
 def test_ui_and_webui_share_the_helper(monkeypatch):
     monkeypatch.setattr(netinfo, "local_ip", lambda: "192.168.4.1")
     assert ControllerUI._local_ip() == "192.168.4.1"
-    assert webui_app._local_ip() == "192.168.4.1"
+    assert webui_sysinfo._local_ip() == "192.168.4.1"

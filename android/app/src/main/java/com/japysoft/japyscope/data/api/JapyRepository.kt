@@ -60,7 +60,7 @@ class JapyRepository(private val api: ApiClient) {
     suspend fun deleteItem(itemId: Int): ApiResult<Unit> =
         api.postEmpty("/api/v1/catalog/items/$itemId/delete").map { }
 
-    /** Resolves [name] to RA/Dec via the device's CDS Sesame lookup (webui/app.py's
+    /** Resolves [name] to RA/Dec via the device's CDS Sesame lookup (webui/routes/catalog.py's
      * `_catalog_lookup`), for prefilling the add/edit object dialog. */
     suspend fun lookupObject(name: String): ApiResult<LookupResult> =
         api.get("/api/v1/catalog/lookup?name=" + URLEncoder.encode(name, "UTF-8")).map(LookupResult::fromJson)

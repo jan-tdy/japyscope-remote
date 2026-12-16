@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS telescope_pairing (
 
 # Independently overridable hardware components during bring-up (see the
 # hw_sim_* settings below) — shared between firmware/main.py (which reads
-# them to pick real vs. simulated backends) and webui/app.py's Settings
+# them to pick real vs. simulated backends) and webui/routes/settings.py's Settings
 # page (which lets you flip them without needing firmware's own heavier
 # imports, e.g. RPi.GPIO attempts). "joystick"'s hw_sim flag only matters
 # when the accessory is actually enabled — see joystick_enabled below.
@@ -150,7 +150,7 @@ DEFAULT_SETTINGS = {
     # Settings -> Debug logging. Raises both this process's and the
     # firmware controller's root logger to DEBUG without editing
     # /etc/japyscope/environment or restarting either service -- see
-    # webui/app.py's settings() route and ControllerUI._poll_debug_logging().
+    # webui/routes/settings.py's settings() route and ControllerUI._poll_debug_logging().
     "debug_logging": "0",
     # Per-component hardware bring-up overrides: "1" = simulated, "0"/absent
     # = real hardware. Independent of --simulate (which forces everything
@@ -181,7 +181,7 @@ DEFAULT_SETTINGS = {
     ),
     # visual_astro_device_token is deliberately absent here -- it only
     # exists once a pairing actually completes (see TelescopePairingRepo /
-    # webui/app.py's connectors routes), not as an empty default row.
+    # webui/routes/connectors.py's routes), not as an empty default row.
 }
 
 # Oldest-first eviction cap for telescope_event_outbox -- a Pi Zero's SD

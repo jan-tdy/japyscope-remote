@@ -1,13 +1,13 @@
 """Listing the maintenance scripts an authenticated owner may run --
 shared between the hand controller's Dev Tools menu (Dev Tools codes
 9955/9956 in firmware/ui/controller.py) and the Web UI's JSON API
-(webui/app.py's /api/v1/controls), so both enumerate the exact same
+(webui/routes/system.py's /api/v1/controls), so both enumerate the exact same
 scripts the exact same way instead of drifting apart.
 
 Running a script stays with each caller: the controller fires scripts
 directly (subprocess.Popen, tied into its own UI feedback), while the Web
 UI's JSON API runs them through its injectable action_runner (see
-SYSTEM_COMMANDS in webui/app.py) for consistency with its other system
+SYSTEM_COMMANDS in webui/sysinfo.py) for consistency with its other system
 actions and easier testing.
 """
 from __future__ import annotations
