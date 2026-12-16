@@ -22,7 +22,7 @@ from firmware.hal.backlight.simulator import SimulatorBacklight
 from firmware.hal.display.base import DisplayHAL
 from firmware.hal.input.base import InputHAL, released_key, tapped_key
 from firmware.hal.input.keys import BKSP, DIGITS, ENC_DOWN, ENC_PUSH, ENC_UP, FN2, JOY_LEFT, JOY_RIGHT
-from shared import astro, scripts
+from shared import astro, netinfo, scripts
 from shared.db import AccessCodeRepo, CatalogRepo, SettingsRepo, StateRepo, TelescopeEventOutboxRepo
 from shared.version import current_version
 
@@ -2656,16 +2656,7 @@ class ControllerUI:
 
     @staticmethod
     def _local_ip() -> str:
-        # UDP "connect" never sends a packet — just asks the routing table
-        # which local address would be used, which is all we need here.
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            sock.connect(("8.8.8.8", 80))
-            return sock.getsockname()[0]
-        except OSError:
-            return "unknown"
-        finally:
-            sock.close()
+        return netinfo.local_ip()
 
     def _list_custom_scripts(self) -> list[str]:
         return scripts.list_custom_scripts()

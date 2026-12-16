@@ -36,7 +36,7 @@ from firmware.ui.i18n import t as translate
 from firmware.ui.menu import MENU_KEYS, MENU_ORDER_SETTING, menu_order, serialize_menu_order
 from firmware.ui.search import SmartSearch
 from firmware.ui.themes import DEFAULT_THEME, THEMES
-from shared import astro
+from shared import astro, netinfo
 from shared.db import (
     AccessCodeRepo, CatalogRepo, HARDWARE_COMPONENTS, SettingsRepo, StateRepo, TelescopeEventOutboxRepo,
     TelescopePairingRepo, db_session,
@@ -407,16 +407,7 @@ def _default_action_runner(command: list[str]) -> None:
 
 
 def _local_ip() -> str:
-    # UDP "connect" never sends a packet -- just asks the routing table
-    # which local address would be used, which is all we need here.
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.connect(("8.8.8.8", 80))
-        return sock.getsockname()[0]
-    except OSError:
-        return "unknown"
-    finally:
-        sock.close()
+    return netinfo.local_ip()
 
 
 def _visual_astro_client(settings: SettingsRepo) -> VisualAstroClient:
