@@ -72,7 +72,7 @@ def test_ui_lists_and_applies_custom_theme():
         repo = SettingsRepo(conn)
         repo.set("custom_themes", dump_custom_themes((custom_theme_from_payload({"name": "Mine", "marker": "# "}),)))
         ui._set("THEME", len(THEMES))
-        assert ui.display.lines[1].startswith("# ")
+        assert ui.display.lines[-1] == "# Mine"
         ui.handle(ENC_PUSH)
         assert repo.get("ui_theme") == "custom-mine"
         ui._set("MENU", 0)

@@ -3688,7 +3688,7 @@ def test_screen_transitions_are_always_a_full_refresh():
 
 
 def test_scroll_indicator_set_when_a_menu_does_not_fit_at_a_glance():
-    # MENU has 12 entries but only 5 rows are available for them (6
+    # MENU has more entries than the 5 rows available for them (6
     # visible_rows minus 1 for the title, no footer) — it doesn't fit at
     # a glance, so render() should hand the display a scrollbar (see
     # ControllerUI._visible()'s docstring): (row_start=1, rows, start,
@@ -3696,7 +3696,7 @@ def test_scroll_indicator_set_when_a_menu_does_not_fit_at_a_glance():
     ui, conn, path = make_ui()
     try:
         ui._set("MENU", 0)
-        assert ui.display.scroll == (1, 5, 0, 12)
+        assert ui.display.scroll == (1, 5, 0, len(MENU_KEYS))
     finally: conn.close(); os.unlink(path)
 
 
@@ -3715,12 +3715,12 @@ def test_scroll_indicator_tracks_the_current_position_while_scrolling():
     ui, conn, path = make_ui()
     try:
         ui._set("MENU", 0)
-        assert ui.display.scroll == (1, 5, 0, 12)
+        assert ui.display.scroll == (1, 5, 0, len(MENU_KEYS))
 
         for _ in range(6):
             ui.handle(ENC_DOWN)
         assert ui.state.index == 6
-        assert ui.display.scroll == (1, 5, 6, 12)  # window scrolled to keep index 6 visible
+        assert ui.display.scroll == (1, 5, 6, len(MENU_KEYS))  # window scrolled to keep index 6 visible
     finally: conn.close(); os.unlink(path)
 
 
