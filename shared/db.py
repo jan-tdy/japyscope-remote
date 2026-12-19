@@ -130,6 +130,9 @@ DEFAULT_SETTINGS = {
     "backlight_r": "1",  # index into ("Off","Med","High")
     "backlight_g": "0",
     "backlight_b": "0",
+    "custom_themes": "[]",  # user-defined interface themes, see firmware/ui/themes.py
+    "button_layout": "default",  # see firmware/ui/layouts.py
+    "custom_layouts": "[]",
     "language": "en",  # see firmware/ui/i18n.py LANGUAGES for supported codes
     "update_repo": "jan-tdy/japyscope-remote",  # OTA source repo — Dev Tools code 0022
     "update_channel": "stable",  # stable | prerelease — Dev Tools code 0033

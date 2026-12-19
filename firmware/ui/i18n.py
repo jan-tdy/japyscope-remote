@@ -36,6 +36,8 @@ STRINGS: dict[str, dict[str, str]] = {
     "menu.system": {"en": "System", "sk": "Systém"},
     "menu.about": {"en": "About", "sk": "O aplikácii"},
     "menu.connection": {"en": "Connection", "sk": "Pripojenie"},
+    "menu.layout": {"en": "Button Layout", "sk": "Rozloženie tlačidiel"},
+    "layout.title": {"en": "Button Layout", "sk": "Rozloženie tlačidiel"},
     "connection.reconnect": {"en": "Reconnect", "sk": "Pripojiť znova"},
     "language.title": {"en": "Language", "sk": "Jazyk"},
     "theme.title": {"en": "Interface Theme", "sk": "Téma rozhrania"},
