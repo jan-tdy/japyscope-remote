@@ -175,8 +175,11 @@ def register(app: Flask, wifi_configurator, action_runner) -> None:
                 elif action == "save-custom-theme":
                     try:
                         new = custom_theme_from_payload(payload)
-                    except ValueError as exc:
-                        return jsonify(error=str(exc)), 400
+                    except ValueError:
+                        return jsonify(error=(
+                            "Invalid theme: name up to 20 ASCII characters, marker up to 3 characters, "
+                            "an optional wrap pair of up to 2 characters each, or invert."
+                        )), 400
                     existing = load_custom_themes(repo.get(CUSTOM_THEMES_SETTING, ""))
                     if new.key not in (t.key for t in existing) and len(existing) >= MAX_CUSTOM_THEMES:
                         return jsonify(error=f"At most {MAX_CUSTOM_THEMES} custom themes."), 400
@@ -201,8 +204,11 @@ def register(app: Flask, wifi_configurator, action_runner) -> None:
                 elif action == "save-custom-layout":
                     try:
                         new = custom_layout_from_payload(payload)
-                    except ValueError as exc:
-                        return jsonify(error=str(exc)), 400
+                    except ValueError:
+                        return jsonify(error=(
+                            "Invalid layout: name up to 20 ASCII characters and a map of digit keys in which "
+                            "every key is also the target of another."
+                        )), 400
                     existing = load_custom_layouts(repo.get(CUSTOM_LAYOUTS_SETTING, ""))
                     if new.key in (item.key for item in existing):
                         layouts = tuple(new if item.key == new.key else item for item in existing)
