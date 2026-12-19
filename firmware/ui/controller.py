@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import os
 import random
+import re
 import subprocess
 import time
 from dataclasses import replace
@@ -25,7 +26,8 @@ from .i18n import DEFAULT_LANGUAGE, LANGUAGES
 from .i18n import t as translate
 from .menu import MENU_KEYS, MENU_ORDER_SETTING, menu_order
 from .search import SearchResult, SmartSearch
-from .themes import DEFAULT_THEME, THEMES, get_theme
+from .layouts import CUSTOM_LAYOUTS_SETTING, DEFAULT_LAYOUT, LAYOUT_SETTING, LITERAL_DIGIT_SCREENS, all_layouts, get_layout
+from .themes import CUSTOM_THEMES_SETTING, DEFAULT_THEME, all_themes, get_theme
 from .state import (
     BUILTIN_CATALOGS, DEBUG_LOGGING_POLL_SECONDS, DIAGNOSTICS_POLL_SECONDS,
     JOG_HOLD_TIMEOUT_SECONDS, PARK_CONFIRM_TIMEOUT_SECONDS, SPEEDS, SPEED_RATE_LABELS, STARS, T9,
@@ -313,8 +315,44 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
     def _t(self, key: str, **kwargs: object) -> str:
         return translate(key, self.settings.get("language", DEFAULT_LANGUAGE), **kwargs)
 
+    def _layouts(self):
+        return all_layouts(self.settings.get(CUSTOM_LAYOUTS_SETTING, ""))
+
     def _theme(self):
-        return get_theme(self.settings.get("ui_theme", DEFAULT_THEME))
+        return get_theme(self.settings.get("ui_theme", DEFAULT_THEME), self.settings.get(CUSTOM_THEMES_SETTING, ""))
+
+    def _themes(self):
+        return all_themes(self.settings.get(CUSTOM_THEMES_SETTING, ""))
+
+    def _layout_maps(self) -> tuple[dict[str, str], dict[str, str]]:
+        """(pressed -> logical, logical -> pressed) for the active button
+        layout; both empty on the default layout and on screens that read
+        digits literally."""
+        if self.state.screen in LITERAL_DIGIT_SCREENS:
+            return {}, {}
+        layout = get_layout(
+            self.settings.get(LAYOUT_SETTING, DEFAULT_LAYOUT), self.settings.get(CUSTOM_LAYOUTS_SETTING, "")
+        )
+        return layout.mapping(), layout.inverse()
+
+    _KEY_HINT = re.compile(r"(?<![0-9A-Za-z.])([0-9])(?==[A-Za-z])")
+
+    def _localize_key_hints(self, lines: list[str]) -> list[str]:
+        """Rewrite "9=back"-style hints to the keys the active layout puts those functions on."""
+        _, inverse = self._layout_maps()
+        if not inverse:
+            return lines
+
+        def swap(match: re.Match) -> str:
+            return inverse.get(match.group(1), match.group(1))
+
+        def localize(line: str) -> str:
+            if "2/8/4/6/stick=" in line:
+                jog = "/".join(inverse.get(k, k) for k in "2846")
+                line = line.replace("2/8/4/6/stick=", jog + "/stick=")
+            return self._KEY_HINT.sub(swap, line)
+
+        return [localize(line) for line in lines]
 
     def _visible(self, title: str, values: Sequence[str], footer: Optional[str] = None) -> list[str]:
         """`footer`, when given, is genuinely useful per-screen status (e.g.
@@ -417,7 +455,9 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
         elif screen == "LANGUAGE":
             lines = self._visible(self._t("language.title"), [name for name, _ in LANGUAGES])
         elif screen == "THEME":
-            lines = self._visible(self._t("theme.title"), [theme.label for theme in THEMES])
+            lines = self._visible(self._t("theme.title"), [theme.label for theme in self._themes()])
+        elif screen == "LAYOUT":
+            lines = self._visible(self._t("layout.title"), [layout.label for layout in self._layouts()])
         elif screen == "CATALOG_MENU":
             lines = self._visible("CATALOG", self.CATALOG)
         elif screen == "CUSTOM_CATALOGS":
@@ -561,7 +601,7 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
             lines = ["Cannot slew", s.error_message, "", "push/9=back"]
         else:
             lines = [screen]
-        visible_lines = lines[: self.display.visible_rows]
+        visible_lines = self._localize_key_hints(lines[: self.display.visible_rows])
         try:
             self.display.draw_lines(
                 visible_lines, invert_row=self._invert_row, partial=coalesce, scroll=self._scroll,
@@ -600,7 +640,9 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
         if momentary:
             key = tap_key
         up_key = released_key(key)
+        layout_map, _ = self._layout_maps()
         if up_key is not None:
+            up_key = layout_map.get(up_key, up_key)
             # Only the input that started the active hold owns its
             # release. Different devices can map to the same mount
             # direction (for example keypad "2" and joystick ENC_UP both
@@ -613,6 +655,7 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
                 if up_key == axis_state.blocked_key:
                     axis_state.blocked_key = ""
             return
+        key = layout_map.get(key, key)
         # Keypad "3" — manual "force a full refresh" on the current
         # screen, no state change. The only way to clear ghosting left
         # over from scrolling's partial refreshes, since nothing does
@@ -875,11 +918,20 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
                 self._set_menu("menu.language")
             return
         if s.screen == "THEME":
-            if self._move(key, len(THEMES)): return
+            themes = self._themes()
+            if self._move(key, len(themes)): return
             if key == "9": self._set_menu("menu.theme")
             elif key == ENC_PUSH:
-                self.settings.set("ui_theme", THEMES[s.index].key)
+                self.settings.set("ui_theme", themes[s.index].key)
                 self._set_menu("menu.theme")
+            return
+        if s.screen == "LAYOUT":
+            layouts = self._layouts()
+            if self._move(key, len(layouts)): return
+            if key == "9": self._set_menu("menu.layout")
+            elif key == ENC_PUSH:
+                self.settings.set(LAYOUT_SETTING, layouts[s.index].key)
+                self._set_menu("menu.layout")
             return
         if s.screen in {"DEVTOOLS", "SUDO_SET"}: self._digits(key); return
         if s.screen == "DEV_REPO_SELECT":
@@ -1034,8 +1086,12 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
             self._set("LANGUAGE", codes.index(current) if current in codes else 0)
         elif item == "menu.theme":
             current = self.settings.get("ui_theme", DEFAULT_THEME)
-            keys = [theme.key for theme in THEMES]
+            keys = [theme.key for theme in self._themes()]
             self._set("THEME", keys.index(current) if current in keys else 0)
+        elif item == "menu.layout":
+            current = self.settings.get(LAYOUT_SETTING, DEFAULT_LAYOUT)
+            keys = [layout.key for layout in self._layouts()]
+            self._set("LAYOUT", keys.index(current) if current in keys else 0)
         elif item == "menu.sudo_password": s.digits = []; s.digit_value = 0; self._set("SUDO_SET")
         elif item == "menu.system": self._set("SYSTEM_CONFIRM")
         elif item == "menu.about": self._set("ABOUT")

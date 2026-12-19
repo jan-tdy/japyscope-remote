@@ -8,7 +8,14 @@ import subprocess
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, url_for
 
 from firmware.ui.i18n import LANGUAGES
-from firmware.ui.themes import THEMES
+from firmware.ui.layouts import (
+    CUSTOM_LAYOUTS_SETTING, DEFAULT_LAYOUT, LAYOUT_SETTING, MAX_CUSTOM_LAYOUTS, all_layouts,
+    custom_layout_from_payload, dump_custom_layouts, load_custom_layouts,
+)
+from firmware.ui.themes import (
+    CUSTOM_THEMES_SETTING, DEFAULT_THEME, MAX_CUSTOM_THEMES, all_themes, custom_theme_from_payload,
+    dump_custom_themes, load_custom_themes,
+)
 from shared.db import SettingsRepo, StateRepo, db_session
 from shared.scripts import custom_scripts_dir, list_custom_scripts
 from shared.version import current_version
@@ -162,9 +169,62 @@ def register(app: Flask, wifi_configurator, action_runner) -> None:
                     repo.set("language", language)
                 elif action == "set-theme":
                     theme = str(payload.get("theme", ""))
-                    if theme not in (t.key for t in THEMES):
+                    if theme not in (t.key for t in all_themes(repo.get(CUSTOM_THEMES_SETTING, ""))):
                         return jsonify(error="Unknown theme."), 400
                     repo.set("ui_theme", theme)
+                elif action == "save-custom-theme":
+                    try:
+                        new = custom_theme_from_payload(payload)
+                    except ValueError:
+                        return jsonify(error=(
+                            "Invalid theme: name up to 20 ASCII characters, marker up to 3 characters, "
+                            "an optional wrap pair of up to 2 characters each, or invert."
+                        )), 400
+                    existing = load_custom_themes(repo.get(CUSTOM_THEMES_SETTING, ""))
+                    if new.key not in (t.key for t in existing) and len(existing) >= MAX_CUSTOM_THEMES:
+                        return jsonify(error=f"At most {MAX_CUSTOM_THEMES} custom themes."), 400
+                    if new.key in (t.key for t in existing):
+                        themes = tuple(new if t.key == new.key else t for t in existing)
+                    else:
+                        themes = (*existing, new)
+                    repo.set(CUSTOM_THEMES_SETTING, dump_custom_themes(themes))
+                elif action == "delete-custom-theme":
+                    key = str(payload.get("theme", ""))
+                    existing = load_custom_themes(repo.get(CUSTOM_THEMES_SETTING, ""))
+                    if key not in (t.key for t in existing):
+                        return jsonify(error="Unknown custom theme."), 400
+                    repo.set(CUSTOM_THEMES_SETTING, dump_custom_themes(tuple(t for t in existing if t.key != key)))
+                    if repo.get("ui_theme", DEFAULT_THEME) == key:
+                        repo.set("ui_theme", DEFAULT_THEME)
+                elif action == "set-layout":
+                    layout = str(payload.get("layout", ""))
+                    if layout not in (item.key for item in all_layouts(repo.get(CUSTOM_LAYOUTS_SETTING, ""))):
+                        return jsonify(error="Unknown layout."), 400
+                    repo.set(LAYOUT_SETTING, layout)
+                elif action == "save-custom-layout":
+                    try:
+                        new = custom_layout_from_payload(payload)
+                    except ValueError:
+                        return jsonify(error=(
+                            "Invalid layout: name up to 20 ASCII characters and a map of digit keys in which "
+                            "every key is also the target of another."
+                        )), 400
+                    existing = load_custom_layouts(repo.get(CUSTOM_LAYOUTS_SETTING, ""))
+                    if new.key in (item.key for item in existing):
+                        layouts = tuple(new if item.key == new.key else item for item in existing)
+                    elif len(existing) >= MAX_CUSTOM_LAYOUTS:
+                        return jsonify(error=f"At most {MAX_CUSTOM_LAYOUTS} custom layouts."), 400
+                    else:
+                        layouts = (*existing, new)
+                    repo.set(CUSTOM_LAYOUTS_SETTING, dump_custom_layouts(layouts))
+                elif action == "delete-custom-layout":
+                    key = str(payload.get("layout", ""))
+                    existing = load_custom_layouts(repo.get(CUSTOM_LAYOUTS_SETTING, ""))
+                    if key not in (item.key for item in existing):
+                        return jsonify(error="Unknown custom layout."), 400
+                    repo.set(CUSTOM_LAYOUTS_SETTING, dump_custom_layouts(tuple(i for i in existing if i.key != key)))
+                    if repo.get(LAYOUT_SETTING, DEFAULT_LAYOUT) == key:
+                        repo.set(LAYOUT_SETTING, DEFAULT_LAYOUT)
                 elif action == "set-sudo-password":
                     code = str(payload.get("code", ""))
                     if not (code.isascii() and code.isdigit() and len(code) == 4):

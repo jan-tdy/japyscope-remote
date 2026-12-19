@@ -9,7 +9,7 @@ MENU_ORDER_SETTING = "menu_order"
 MENU_KEYS = (
     "menu.time_sync", "menu.alignment", "menu.park_toggle", "menu.wifi_access",
     "menu.location", "menu.backlight", "menu.language", "menu.theme",
-    "menu.sudo_password", "menu.system", "menu.about", "menu.connection",
+    "menu.sudo_password", "menu.system", "menu.about", "menu.connection", "menu.layout",
 )
 
 

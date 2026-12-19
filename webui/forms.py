@@ -13,7 +13,11 @@ from werkzeug.routing import IntegerConverter
 from firmware.ui.i18n import DEFAULT_LANGUAGE, LANGUAGES
 from firmware.ui.i18n import t as translate
 from firmware.ui.menu import MENU_ORDER_SETTING, menu_order
-from firmware.ui.themes import DEFAULT_THEME, THEMES
+from firmware.ui.layouts import (
+    CUSTOM_LAYOUTS_SETTING, DEFAULT_LAYOUT, LAYOUT_SETTING, MAX_CUSTOM_LAYOUTS, all_layouts,
+    custom_layout_to_dict, load_custom_layouts,
+)
+from firmware.ui.themes import CUSTOM_THEMES_SETTING, DEFAULT_THEME, MAX_CUSTOM_THEMES, all_themes, custom_theme_to_dict, load_custom_themes
 from shared.db import HARDWARE_COMPONENTS, SettingsRepo
 from shared.scripts import list_custom_scripts, list_official_scripts
 
@@ -109,7 +113,22 @@ def _controls_state(repo: SettingsRepo) -> dict:
         "language": repo.get("language", DEFAULT_LANGUAGE),
         "languages": [{"code": code, "label": label} for label, code in LANGUAGES],
         "theme": repo.get("ui_theme", DEFAULT_THEME),
-        "themes": [{"key": theme.key, "label": theme.label} for theme in THEMES],
+        "themes": [{"key": theme.key, "label": theme.label} for theme in all_themes(repo.get(CUSTOM_THEMES_SETTING, ""))],
+        "custom_themes": [
+            {"key": theme.key, **custom_theme_to_dict(theme)}
+            for theme in load_custom_themes(repo.get(CUSTOM_THEMES_SETTING, ""))
+        ],
+        "max_custom_themes": MAX_CUSTOM_THEMES,
+        "layout": repo.get(LAYOUT_SETTING, DEFAULT_LAYOUT),
+        "layouts": [
+            {"key": layout.key, "label": layout.label}
+            for layout in all_layouts(repo.get(CUSTOM_LAYOUTS_SETTING, ""))
+        ],
+        "custom_layouts": [
+            {"key": layout.key, **custom_layout_to_dict(layout)}
+            for layout in load_custom_layouts(repo.get(CUSTOM_LAYOUTS_SETTING, ""))
+        ],
+        "max_custom_layouts": MAX_CUSTOM_LAYOUTS,
         "sudo_password_is_default": repo.get("sudo_password_is_default") == "1",
         "custom_scripts": list_custom_scripts(),
         "official_scripts": _safe_list_official_scripts(),
