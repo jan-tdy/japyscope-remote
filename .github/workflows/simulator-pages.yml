@@ -1,8 +1,11 @@
-name: Simulator (GitHub Pages)
+name: Docs site and simulator (GitHub Pages)
 
+# Publishes docs/ (Jekyll, as before) with the simulator built into /simulator/.
+# Pages must use "GitHub Actions" as its source; pull requests build and test without publishing.
 on:
   pull_request:
     paths:
+      - 'docs/**'
       - 'simulator/**'
       - 'firmware/**'
       - 'shared/**'
@@ -12,6 +15,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'docs/**'
       - 'simulator/**'
       - 'firmware/**'
       - 'shared/**'
@@ -36,13 +40,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Build the site
-        run: python simulator/build.py _site
+      - name: Build the simulator
+        run: python simulator/build.py _simulator
       - name: Smoke test in headless Chromium
         run: |
           npm install --no-save --prefix /tmp/pw playwright
           npx --prefix /tmp/pw playwright install --with-deps chromium
-          NODE_PATH=/tmp/pw/node_modules node simulator/smoke.js _site
+          NODE_PATH=/tmp/pw/node_modules node simulator/smoke.js _simulator
+      - name: Build the docs site
+        uses: actions/jekyll-build-pages@v1
+        with:
+          source: ./docs
+          destination: ./_site
+      - name: Add the simulator to the site
+        run: cp -r _simulator _site/simulator
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with:

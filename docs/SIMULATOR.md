@@ -6,7 +6,7 @@ The simulator runs the real controller UI and Web UI against a simulated mount (
 
 `https://jan-tdy.github.io/japyscope-remote/simulator/` runs everything client-side with Pyodide: the controller, the Web UI (in an iframe, served through a service worker) and one shared SQLite database. Nothing is sent anywhere and a reload resets all state. To sign in to the Web UI, open Menu → Wi-Fi / Web Access on the simulated controller and enter the six-digit code.
 
-The site is built by `python simulator/build.py _site` and published by `.github/workflows/simulator-pages.yml` on every push to `main` that touches the app code. Pull requests build it and run `simulator/smoke.js` (headless Chromium) without publishing.
+It is part of the docs site: `.github/workflows/simulator-pages.yml` builds `docs/` with Jekyll, adds the simulator (`python simulator/build.py <dir>`) under `/simulator/` and deploys on every push to `main` that touches the docs or the app code. Pull requests build everything and run `simulator/smoke.js` (headless Chromium) without publishing.
 
 Limits: the mount is `SimulatedIndiClient` (no real motion), there are no processes, Wi-Fi, journald or Visual Astro network access, and the Web UI session is one cookie jar inside the page.
 
