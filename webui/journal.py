@@ -68,7 +68,9 @@ def parse_journal_entries(log_text: str) -> list[dict[str, str]]:
             priority_match = _PRIORITY_RE.match(message)
             if level_match:
                 level = _LEVEL_NAMES[(level_match.group("bracket") or level_match.group("plain") or level_match.group("embedded")).lower()]
-                if level_match.start() == 0:
+                # Only an explicit "[level]" / "level:" prefix is a marker to strip;
+                # a bare leading word ("Error handling failed") is message text.
+                if level_match.start() == 0 and (level_match.group("bracket") or level_match.group("plain")):
                     message = message[level_match.end():].lstrip()
             elif priority_match:
                 level = _PRIORITY_LEVELS[priority_match.group(1)]

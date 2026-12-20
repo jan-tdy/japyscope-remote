@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 import queue
 import select
 import sys
@@ -83,19 +84,37 @@ class SimulatorInput(InputHAL):
             ready, _, _ = select.select([self._fd], [], [], _POLL_TIMEOUT_S)
             if not ready:
                 continue
-            ch = sys.stdin.read(1)
-            if not ch:
+            # Read the raw fd, not sys.stdin: select() on the fd can't see
+            # what the buffered text wrapper already pulled in, which used to
+            # drop arrow keys and strand every key typed in the same burst.
+            try:
+                data = os.read(self._fd, 64)
+            except OSError:
                 return
-            if ch == "\x1b":
-                # Only consume the rest of an arrow-key sequence if it's
-                # actually arriving as a burst — a lone Escape press must
-                # not block waiting for two bytes that will never come.
-                more_ready, _, _ = select.select([self._fd], [], [], _ESCAPE_FOLLOWUP_TIMEOUT_S)
-                if more_ready:
-                    ch += sys.stdin.read(2)
-            key = self._translate(ch)
-            if key is not None:
-                self._queue.put(key)
+            if not data:
+                return
+            text = data.decode("utf-8", errors="ignore")
+            i = 0
+            while i < len(text):
+                ch = text[i]
+                i += 1
+                if ch == "\x1b":
+                    rest = text[i:i + 2]
+                    i += len(rest)
+                    if len(rest) < 2:
+                        # Only wait for the rest of an arrow-key sequence if
+                        # it's actually arriving as a burst -- a lone Escape
+                        # press must not block for bytes that never come.
+                        more_ready, _, _ = select.select([self._fd], [], [], _ESCAPE_FOLLOWUP_TIMEOUT_S)
+                        if more_ready:
+                            try:
+                                rest += os.read(self._fd, 2 - len(rest)).decode("utf-8", errors="ignore")
+                            except OSError:
+                                return
+                    ch += rest
+                key = self._translate(ch)
+                if key is not None:
+                    self._queue.put(key)
 
     @staticmethod
     def _translate(ch: str) -> Optional[str]:
