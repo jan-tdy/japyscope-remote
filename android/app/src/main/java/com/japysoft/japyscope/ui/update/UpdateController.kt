@@ -32,6 +32,7 @@ data class UpdateUiState(
 private const val POLL_MS = 2_000L
 private const val NEVER_STARTED_MS = 30_000L
 private const val DEVICE_GONE_MS = 4 * 60_000L
+private const val UPDATE_MAX_MS = 45 * 60_000L
 
 /** Runs an update in the app's own scope, so it keeps going while the user browses other tabs.
  * Steps run in the order apt, japyscope-fw, app. */
@@ -66,7 +67,7 @@ class UpdateController(
     }
 
     private fun fail(message: String) {
-        state = state?.copy(finished = true, error = message, label = "Update failed")
+        state = state?.copy(finished = true, error = message, label = "Update failed", minimized = false)
     }
 
     private suspend fun run(steps: List<UpdateStep>) {
@@ -75,7 +76,10 @@ class UpdateController(
         var note: String? = null
 
         if (deviceSteps.isNotEmpty()) {
-            val baseline = (repository.fetchUpdateStatus() as? ApiResult.Success)?.value?.resultAt.orEmpty()
+            val baselineStatus = (repository.fetchUpdateStatus() as? ApiResult.Success)?.value
+            val baseline = baselineStatus?.resultAt.orEmpty()
+            // Without a baseline an old result can't be told from a new one, so wait to see it run first.
+            val baselineKnown = baselineStatus != null
             when (val started = repository.startUpdate(deviceSteps.map { it.key })) {
                 is ApiResult.Failure -> return fail(started.message)
                 is ApiResult.Success -> Unit
@@ -88,6 +92,7 @@ class UpdateController(
             while (true) {
                 delay(POLL_MS)
                 val now = System.currentTimeMillis()
+                if (now - startedAt > UPDATE_MAX_MS) return fail("The update is taking too long; check the device.")
                 when (val result = repository.fetchUpdateStatus()) {
                     is ApiResult.Failure -> {
                         // The Web UI restarts itself while the new release goes live.
@@ -99,7 +104,7 @@ class UpdateController(
                         lastContact = now
                         val status = result.value
                         if (status.running) seenRunning = true
-                        if (!status.running && status.resultAt != baseline) {
+                        if (!status.running && status.resultAt != baseline && (baselineKnown || seenRunning)) {
                             if (status.result == "failed") return fail(status.error.ifBlank { "The device update failed." })
                             if (status.aptError.isNotBlank()) note = "apt: ${status.aptError}"
                             break

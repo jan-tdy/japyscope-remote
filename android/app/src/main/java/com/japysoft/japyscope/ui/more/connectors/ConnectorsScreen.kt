@@ -80,6 +80,7 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
         when (val result = repository.fetchConnectors()) {
             is ApiResult.Success -> {
                 state = result.value
+                error = null
                 if (result.value.code != null) { pairingCode = result.value.code; remaining = result.value.remainingSeconds }
             }
             is ApiResult.Failure -> error = result.message
@@ -185,9 +186,10 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
                         if (current.linked) {
                             OutlinedButton(onClick = {
                                 scope.launch {
-                                    repository.disconnectVisualAstro()
-                                    pairingCode = null
+                                    val result = repository.disconnectVisualAstro()
+                                    if (result is ApiResult.Success) pairingCode = null
                                     refresh()
+                                    if (result is ApiResult.Failure) error = result.message
                                 }
                             }) { Text("Disconnect") }
                         } else if (pairingCode == null) {

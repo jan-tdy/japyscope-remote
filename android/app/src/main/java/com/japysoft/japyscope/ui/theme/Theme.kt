@@ -54,8 +54,10 @@ fun JapyScopeTheme(
         SideEffect {
             val window = (view.context as Activity).window
             window.statusBarColor = colorScheme.primary.toArgb()
+            // The bar is painted with `primary`: dark purple in the light theme (needs light icons),
+            // pale lavender in the dark theme (needs dark icons).
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars =
-                !darkTheme && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                darkTheme && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
         }
     }
 
