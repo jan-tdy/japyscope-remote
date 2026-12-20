@@ -48,7 +48,8 @@ async function answer(request) {
     }
     return new Response(request.method === "HEAD" ? null : payload, { status: reply.status, headers });
   } catch (error) {
-    return new Response(String(error), { status: 504 });
+    console.error("simulator request failed", error);
+    return new Response("The simulator did not answer this request.", { status: 504 });
   }
 }
 
