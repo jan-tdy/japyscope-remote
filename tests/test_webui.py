@@ -719,6 +719,64 @@ def test_setup_rejects_a_wifi_password_longer_than_63_characters(tmp_path):
     assert configured == []
 
 
+def test_setup_requires_the_hotspot_to_be_active_not_just_the_subnet(tmp_path, monkeypatch):
+    app = create_app(str(tmp_path / "gate.db"), wifi_configurator=lambda ssid, password: None)
+    client = app.test_client()
+    lan = {"REMOTE_ADDR": "192.168.4.77"}
+
+    monkeypatch.setattr("webui.routes.auth.hotspot_active", lambda: False)
+    assert client.get("/setup", environ_overrides=lan).status_code == 403
+
+    monkeypatch.setattr("webui.routes.auth.hotspot_active", lambda: True)
+    assert client.get("/setup", environ_overrides=lan).status_code == 200
+    assert client.get("/setup", environ_overrides={"REMOTE_ADDR": "10.0.0.5"}).status_code == 403
+
+
+def test_hotspot_active_needs_the_hotspot_address_on_this_host(monkeypatch):
+    import subprocess as sp
+    from shared import netinfo
+
+    def fake(output):
+        return lambda *a, **k: sp.CompletedProcess(a, 0, stdout=output)
+
+    monkeypatch.setattr(netinfo.subprocess, "run", fake("192.168.4.1 \n"))
+    assert netinfo.hotspot_active()
+    monkeypatch.setattr(netinfo.subprocess, "run", fake("192.168.4.12 10.0.0.4\n"))
+    assert not netinfo.hotspot_active()
+
+    def boom(*a, **k):
+        raise OSError("no hostname")
+
+    monkeypatch.setattr(netinfo.subprocess, "run", boom)
+    assert not netinfo.hotspot_active()
+
+
+def test_wifi_credentials_reject_control_characters_and_non_ascii_passwords():
+    from webui.forms import _wifi_credentials_valid
+
+    assert _wifi_credentials_valid("Home", "password1")
+    assert _wifi_credentials_valid("Caf\u00e9 WiFi", "pass word with spaces!")
+    assert not _wifi_credentials_valid('x"\n}\nnetwork={', "password1")
+    assert not _wifi_credentials_valid("Home\u2029Net", "password1")
+    assert not _wifi_credentials_valid("Home", "abcdefgh\nXXXX")
+    assert not _wifi_credentials_valid("Home", "abcdefgh\x00")
+    assert not _wifi_credentials_valid("Home", "\u017e" * 10)
+
+
+def test_system_api_rejects_a_wifi_password_with_a_newline(tmp_path):
+    configured = []
+    app = create_app(
+        str(tmp_path / "nl.db"),
+        wifi_configurator=lambda ssid, password, slot="primary": configured.append((ssid, password, slot)),
+    )
+    app.config.update(TESTING=True)
+    client = app.test_client()
+    client.get("/setup")
+    response = client.post("/setup", data={"csrf_token": csrf(client), "ssid": "Home", "password": "abcdefgh\nXXXX"})
+    assert "printable ASCII" in response.get_data(as_text=True)
+    assert configured == []
+
+
 def test_form_inputs_match_what_the_server_accepts(tmp_path):
     client, _ = authenticated_client(tmp_path)
     settings_page = client.get("/settings").get_data(as_text=True)

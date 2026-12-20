@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import subprocess
+import unicodedata
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import request
@@ -50,12 +51,25 @@ def _menu_items(repo: SettingsRepo) -> list[tuple[str, str]]:
     return [(key, translate(key, "en")) for key in menu_order(repo.get(MENU_ORDER_SETTING, ""))]
 
 
-WIFI_CREDENTIALS_MESSAGE = "Enter an SSID (up to 32 bytes) and a password of 8 to 63 characters."
+WIFI_CREDENTIALS_MESSAGE = (
+    "Enter an SSID (up to 32 bytes, no control characters) and a password of "
+    "8 to 63 characters (printable ASCII only)."
+)
 
 
 def _wifi_credentials_valid(ssid: str, password: str) -> bool:
-    """The limits install/wifi-config.sh enforces (WPA passphrase: 8-63)."""
-    return bool(ssid) and len(ssid.encode("utf-8")) <= 32 and 8 <= len(password) <= 63
+    """The limits install/wifi-config.sh enforces (WPA passphrase: 8-63).
+
+    A WPA passphrase is 8-63 printable ASCII characters (0x20-0x7e); anything
+    else (newlines, other control characters, non-ASCII) is rejected here
+    instead of reaching nmcli, where a newline would be silently truncated or
+    mangled. SSIDs may be any UTF-8 up to 32 bytes, but no control characters
+    or line/paragraph separators."""
+    if not ssid or len(ssid.encode("utf-8")) > 32:
+        return False
+    if any(unicodedata.category(ch)[0] == "C" or unicodedata.category(ch) in ("Zl", "Zp") for ch in ssid):
+        return False
+    return 8 <= len(password) <= 63 and all(0x20 <= ord(ch) <= 0x7E for ch in password)
 
 
 class _RowIdConverter(IntegerConverter):

@@ -12,6 +12,7 @@ from typing import Optional
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, session, url_for
 
 from shared.db import AccessCodeRepo, SettingsRepo, db_session
+from shared.netinfo import hotspot_active
 
 from webui.forms import WIFI_CREDENTIALS_MESSAGE, _json_payload, _wifi_credentials_valid
 from webui.security import auth_required
@@ -93,7 +94,11 @@ def register(app: Flask, wifi_configurator) -> None:
             client_ip = ipaddress.ip_address(request.remote_addr or "")
         except ValueError:
             abort(403)
-        if client_ip not in ipaddress.ip_network("192.168.4.0/24") and not app.testing:
+        # Unauthenticated page that can re-point the device's Wi-Fi: only
+        # reachable from the hotspot subnet *and* only while this device is
+        # actually the hotspot (it holds 192.168.4.1), not on any LAN that
+        # happens to use 192.168.4.0/24.
+        if not app.testing and (client_ip not in ipaddress.ip_network("192.168.4.0/24") or not hotspot_active()):
             abort(403)
         if request.method == "POST":
             ssid = request.form.get("ssid", "").strip()
