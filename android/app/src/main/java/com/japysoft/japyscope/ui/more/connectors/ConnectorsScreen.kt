@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.japysoft.japyscope.ui.rememberIsStarted
 import com.japysoft.japyscope.data.api.ApiResult
 import com.japysoft.japyscope.data.api.JapyRepository
 import com.japysoft.japyscope.data.api.VisualAstroState
@@ -91,9 +92,10 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
 
     LaunchedEffect(pairingCode) { if (pairingCode == null) showEmbeddedVisualAstro = false }
 
-    DisposableEffect(pairingCode) {
+    val started = rememberIsStarted()
+    DisposableEffect(pairingCode, started) {
         val job = scope.launch {
-            while (pairingCode != null) {
+            while (pairingCode != null && started) {
                 delay(3000)
                 when (val result = repository.pollVisualAstroPairing()) {
                     is ApiResult.Success -> if (result.value != "pending") {

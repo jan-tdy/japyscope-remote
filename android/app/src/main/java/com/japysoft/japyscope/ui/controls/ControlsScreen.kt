@@ -273,8 +273,8 @@ private fun LocationFields(draft: AppSettings, onDraftChange: ((AppSettings) -> 
         }
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) fetchLocation() else locationError = "Location permission denied."
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        if (results.values.any { it }) fetchLocation() else locationError = "Location permission denied."
     }
 
     Card(Modifier.fillMaxWidth()) {
@@ -303,10 +303,15 @@ private fun LocationFields(draft: AppSettings, onDraftChange: ((AppSettings) -> 
             )
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = {
-                val granted = ContextCompat.checkSelfPermission(
-                    context, Manifest.permission.ACCESS_FINE_LOCATION,
-                ) == PackageManager.PERMISSION_GRANTED
-                if (granted) fetchLocation() else permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                val granted = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                    .any { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+                if (granted) {
+                    fetchLocation()
+                } else {
+                    permissionLauncher.launch(
+                        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                    )
+                }
             }) { Text("📍 Use this device's location") }
             if (locationError != null) {
                 Spacer(Modifier.height(4.dp))

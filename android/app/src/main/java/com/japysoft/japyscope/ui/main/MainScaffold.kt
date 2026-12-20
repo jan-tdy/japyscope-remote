@@ -39,6 +39,7 @@ import com.japysoft.japyscope.data.api.ApiResult
 import com.japysoft.japyscope.data.api.FatalAlert
 import com.japysoft.japyscope.data.api.JapyRepository
 import com.japysoft.japyscope.discovery.JapyDevice
+import com.japysoft.japyscope.ui.rememberIsStarted
 import com.japysoft.japyscope.ui.catalog.CatalogScreen
 import com.japysoft.japyscope.ui.controls.ControlsScreen
 import com.japysoft.japyscope.ui.more.MoreScreen
@@ -75,7 +76,9 @@ fun MainScaffold(
         UpdateController(repository, device, context.applicationContext, scope)
     }
 
-    LaunchedEffect(repository) {
+    val started = rememberIsStarted()
+    LaunchedEffect(repository, started) {
+        if (!started) return@LaunchedEffect
         while (true) {
             val result = repository.fetchFatalAlert()
             if (result is ApiResult.Success) alert = result.value
