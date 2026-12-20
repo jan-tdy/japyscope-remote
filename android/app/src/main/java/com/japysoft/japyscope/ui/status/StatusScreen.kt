@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.japysoft.japyscope.ui.rememberIsStarted
 import com.japysoft.japyscope.data.api.ApiResult
 import com.japysoft.japyscope.data.api.JapyRepository
 import com.japysoft.japyscope.data.api.MountStatus
@@ -66,9 +67,10 @@ fun StatusScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
 
     // While live, the device's status.html polled every 2s with a meta-refresh; this mirrors
     // that cadence for the native screen.
-    DisposableEffect(status?.live) {
+    val started = rememberIsStarted()
+    DisposableEffect(status?.live, started) {
         val job = scope.launch {
-            while (status?.live == true) {
+            while (started && status?.live == true) {
                 delay(2000)
                 refresh()
             }
