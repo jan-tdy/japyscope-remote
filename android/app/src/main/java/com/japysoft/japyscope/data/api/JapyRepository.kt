@@ -88,8 +88,8 @@ class JapyRepository(private val api: ApiClient) {
 
     /** On validation failure [ApiClient] joins the device's one-message-per-field report into
      * [ApiResult.Failure.message]. */
-    suspend fun saveSettings(settings: AppSettings): ApiResult<Unit> =
-        api.postJson("/api/v1/settings", settings.toJsonPayload()).map { }
+    suspend fun saveSettings(settings: AppSettings, baseline: AppSettings? = null): ApiResult<Unit> =
+        api.postJson("/api/v1/settings", settings.toJsonPayload(baseline)).map { }
 
     suspend fun fetchFatalAlert(): ApiResult<FatalAlert?> = api.get("/api/v1/alerts").map(FatalAlert::fromJson)
 
