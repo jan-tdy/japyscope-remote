@@ -14,7 +14,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from shared.db import AccessCodeRepo, SettingsRepo, db_session
 from shared.netinfo import hotspot_active
 
-from webui.forms import WIFI_CREDENTIALS_MESSAGE, _json_payload, _wifi_credentials_valid
+from webui.forms import WIFI_CREDENTIALS_MESSAGE, _json_payload, _text, _wifi_credentials_valid
 from webui.security import auth_required
 from webui.sysinfo import request_access_code_wake
 
@@ -136,7 +136,7 @@ def register(app: Flask, wifi_configurator) -> None:
     @app.route("/api/v1/login", methods=["POST"])
     def api_login():
         payload = _json_payload()
-        code = str(payload.get("code", "")).strip()
+        code = _text(payload.get("code")).strip()
         ok, message, status = consume_access_code(code, request.remote_addr or "unknown")
         if not ok:
             return jsonify(error=message), status

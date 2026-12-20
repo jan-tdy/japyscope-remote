@@ -312,6 +312,25 @@ def test_mount_motion_is_stopped_while_the_database_is_still_open(monkeypatch, t
     assert _ControllerUIThatNeedsTheDbToStop.instances[0].stop_error is None
 
 
+def test_a_stop_signal_during_ui_construction_is_not_lost(monkeypatch, tmp_path):
+    ran = []
+
+    class _UIBuiltWhileSigtermArrives(_ControllerUIThatNeedsTheDbToStop):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            monkeypatch.setattr(main_module, "_stop_requested", True)  # what stop() does
+
+        def run(self):
+            ran.append(True)
+
+    monkeypatch.setattr(main_module, "_stop_requested", False)
+    monkeypatch.setattr(main_module, "make_display", lambda simulate: _RecordingDisplay())
+    monkeypatch.setattr(main_module, "ControllerUI", _UIBuiltWhileSigtermArrives)
+
+    assert main_module.main(["--simulate", "--db", str(tmp_path / "test.db")]) == 0
+    assert ran == [], "run() must not start once a stop was requested"
+
+
 def test_a_failing_shutdown_step_does_not_skip_the_remaining_cleanup(monkeypatch, tmp_path):
     class _UIWhoseStopFails(_ControllerUIThatNeedsTheDbToStop):
         def stop_motion(self):

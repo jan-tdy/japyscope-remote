@@ -154,6 +154,7 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
         self._status_read_failures = 0
         # Site last accepted by the driver -- see _poll_site_change().
         self._sent_site: Optional[tuple[float, float, float]] = None
+        self._site_retry_at = 0.0  # monotonic time before which a rejected set_location isn't retried
         # Settings -> Debug logging raises this to DEBUG and restores it to
         # whatever level the process actually started at (JAPYSCOPE_LOG_LEVEL,
         # not necessarily INFO) when turned back off -- see _poll_debug_logging().

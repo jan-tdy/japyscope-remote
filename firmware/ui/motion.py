@@ -229,6 +229,11 @@ class MotionMixin:
         unparked"). Returns whether the driver took it; on failure the flow
         stops here with a message instead of running where nothing works."""
         if self._unpark():
+            # The jogs that follow center alignment stars, not the target the
+            # open JapyScope event was recorded for: end that observation now
+            # instead of letting it run on (and be journaled) against the
+            # wrong object.
+            self._close_japyscope_event()
             return True
         s = self.state
         s.return_screen = return_screen

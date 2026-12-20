@@ -20,7 +20,7 @@ from shared.db import SettingsRepo, StateRepo, db_session
 from shared.scripts import custom_scripts_dir, list_custom_scripts
 from shared.version import current_version
 
-from webui.forms import WIFI_CREDENTIALS_MESSAGE, _controls_state, _json_payload, _safe_list_official_scripts, _wifi_credentials_valid
+from webui.forms import WIFI_CREDENTIALS_MESSAGE, _controls_state, _json_payload, _safe_list_official_scripts, _text, _wifi_credentials_valid
 from webui.security import auth_required
 from webui.sysinfo import SYSTEM_COMMANDS, UPDATE_SCOPES, _update_busy, _update_status
 
@@ -102,10 +102,10 @@ def register(app: Flask, wifi_configurator, action_runner) -> None:
             repo = SettingsRepo(conn)
             if request.method == "POST":
                 payload = _json_payload()
-                action = str(payload.get("action", ""))
+                action = _text(payload.get("action"))
                 if action == "configure-wifi-secondary":
-                    ssid = str(payload.get("ssid", "")).strip()
-                    password = str(payload.get("password", ""))
+                    ssid = _text(payload.get("ssid")).strip()
+                    password = _text(payload.get("password"))
                     if not _wifi_credentials_valid(ssid, password):
                         return jsonify(error=WIFI_CREDENTIALS_MESSAGE), 400
                     try:
@@ -116,7 +116,7 @@ def register(app: Flask, wifi_configurator, action_runner) -> None:
                     repo.set("wifi_ssid_secondary", ssid)
                     return jsonify(ok=True, message=f"Secondary network saved as {ssid}.")
                 if action == "configure-mount-wifi":
-                    host = str(payload.get("mount_wifi_host", "")).strip()
+                    host = _text(payload.get("mount_wifi_host")).strip()
                     try:
                         ipaddress.ip_address(host)
                     except ValueError:
@@ -161,14 +161,14 @@ def register(app: Flask, wifi_configurator, action_runner) -> None:
             repo = SettingsRepo(conn)
             if request.method == "POST":
                 payload = _json_payload()
-                action = str(payload.get("action", ""))
+                action = _text(payload.get("action"))
                 if action == "set-language":
-                    language = str(payload.get("language", ""))
+                    language = _text(payload.get("language"))
                     if language not in (code for _, code in LANGUAGES):
                         return jsonify(error="Unknown language."), 400
                     repo.set("language", language)
                 elif action == "set-theme":
-                    theme = str(payload.get("theme", ""))
+                    theme = _text(payload.get("theme"))
                     if theme not in (t.key for t in all_themes(repo.get(CUSTOM_THEMES_SETTING, ""))):
                         return jsonify(error="Unknown theme."), 400
                     repo.set("ui_theme", theme)
@@ -189,7 +189,7 @@ def register(app: Flask, wifi_configurator, action_runner) -> None:
                         themes = (*existing, new)
                     repo.set(CUSTOM_THEMES_SETTING, dump_custom_themes(themes))
                 elif action == "delete-custom-theme":
-                    key = str(payload.get("theme", ""))
+                    key = _text(payload.get("theme"))
                     existing = load_custom_themes(repo.get(CUSTOM_THEMES_SETTING, ""))
                     if key not in (t.key for t in existing):
                         return jsonify(error="Unknown custom theme."), 400
@@ -197,7 +197,7 @@ def register(app: Flask, wifi_configurator, action_runner) -> None:
                     if repo.get("ui_theme", DEFAULT_THEME) == key:
                         repo.set("ui_theme", DEFAULT_THEME)
                 elif action == "set-layout":
-                    layout = str(payload.get("layout", ""))
+                    layout = _text(payload.get("layout"))
                     if layout not in (item.key for item in all_layouts(repo.get(CUSTOM_LAYOUTS_SETTING, ""))):
                         return jsonify(error="Unknown layout."), 400
                     repo.set(LAYOUT_SETTING, layout)
@@ -218,7 +218,7 @@ def register(app: Flask, wifi_configurator, action_runner) -> None:
                         layouts = (*existing, new)
                     repo.set(CUSTOM_LAYOUTS_SETTING, dump_custom_layouts(layouts))
                 elif action == "delete-custom-layout":
-                    key = str(payload.get("layout", ""))
+                    key = _text(payload.get("layout"))
                     existing = load_custom_layouts(repo.get(CUSTOM_LAYOUTS_SETTING, ""))
                     if key not in (item.key for item in existing):
                         return jsonify(error="Unknown custom layout."), 400
@@ -226,14 +226,14 @@ def register(app: Flask, wifi_configurator, action_runner) -> None:
                     if repo.get(LAYOUT_SETTING, DEFAULT_LAYOUT) == key:
                         repo.set(LAYOUT_SETTING, DEFAULT_LAYOUT)
                 elif action == "set-sudo-password":
-                    code = str(payload.get("code", ""))
+                    code = _text(payload.get("code"))
                     if not (code.isascii() and code.isdigit() and len(code) == 4):
                         return jsonify(error="Enter a 4-digit code."), 400
                     repo.set_password("sudo_password", code)
                     repo.set("sudo_password_is_default", "0")
                     StateRepo(conn).delete("sudo_password_first_boot")
                 elif action == "run-custom-script":
-                    name = str(payload.get("name", ""))
+                    name = _text(payload.get("name"))
                     if name not in list_custom_scripts():
                         return jsonify(error="Unknown script."), 400
                     try:
@@ -242,7 +242,7 @@ def register(app: Flask, wifi_configurator, action_runner) -> None:
                         logger.error("CTRL-001 custom script %s failed: %s", name, exc)
                         return jsonify(error=f"Script failed: {name}. Check Diagnostics."), 502
                 elif action == "run-official-script":
-                    name = str(payload.get("name", ""))
+                    name = _text(payload.get("name"))
                     if name not in _safe_list_official_scripts():
                         return jsonify(error="Unknown script, or the official script list is currently unavailable."), 400
                     try:
