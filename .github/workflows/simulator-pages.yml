@@ -53,7 +53,9 @@ jobs:
           source: ./docs
           destination: ./_site
       - name: Add the simulator to the site
-        run: cp -r _simulator _site/simulator
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" _site
+          cp -r _simulator _site/simulator
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with:
