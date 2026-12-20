@@ -58,7 +58,12 @@ import com.japysoft.japyscope.data.api.Catalog
 import com.japysoft.japyscope.data.api.CatalogItem
 import com.japysoft.japyscope.data.api.JapyRepository
 import com.japysoft.japyscope.data.enqueueAuthenticatedDownload
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** The server rejects CSV uploads over this size. */
+private const val MAX_CSV_BYTES = 1_000_000
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -238,13 +243,27 @@ private fun CatalogDetailScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         importing = true
         scope.launch {
-            val bytes = try {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            } catch (e: Exception) {
-                null
+            // Read off the main thread, and never more than the server accepts (1 MB).
+            val bytes = withContext(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val buffer = java.io.ByteArrayOutputStream()
+                        val chunk = ByteArray(8192)
+                        while (buffer.size() <= MAX_CSV_BYTES) {
+                            val n = input.read(chunk)
+                            if (n < 0) break
+                            buffer.write(chunk, 0, n)
+                        }
+                        buffer.toByteArray()
+                    }
+                } catch (e: Exception) {
+                    null
+                }
             }
             val message = if (bytes == null) {
                 "Could not read the selected file"
+            } else if (bytes.size > MAX_CSV_BYTES) {
+                "The file is too large (max 1 MB)"
             } else {
                 when (val result = repository.importCsv(catalog.id, "import.csv", bytes, merge = mergeOnImport)) {
                     is ApiResult.Success -> {
