@@ -86,16 +86,26 @@ def _write_update_status(**fields: str) -> None:
         logger.warning("could not write update status to shared.db: %s", exc)
 
 
-_VERSION_RE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:[-+.](.+))?")
+_VERSION_RE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:([-+.])(.+))?")
+_DESCRIBE_RE = re.compile(r"\d+-g[0-9a-f]+")  # `git describe`: N commits past the tag
+
+
+def _natural(text: str) -> tuple:
+    """rc10 > rc9: digit runs compare as numbers, words as lowercase text."""
+    return tuple((0, int(part)) if part.isdigit() else (1, part.lower()) for part in re.findall(r"\d+|[A-Za-z]+", text))
 
 
 def _version_key(tag: str) -> Optional[tuple]:
     match = _VERSION_RE.fullmatch(tag)
     if match is None:
         return None
-    major, minor, patch, suffix = match.groups()
-    # A release sorts after its own pre-releases (v1.2.3 > v1.2.3-rc1).
-    return (int(major), int(minor), int(patch), suffix is None, suffix or "")
+    major, minor, patch, separator, suffix = match.groups()
+    base = (int(major), int(minor), int(patch))
+    if suffix is None:
+        return base + (1, ())  # a release sorts after its own pre-releases (v1.2.3 > v1.2.3-rc1)
+    if _DESCRIBE_RE.fullmatch(suffix) or (separator == "." and suffix.isdigit()):
+        return base + (2, _natural(suffix))  # built past the tag / a fourth number: after the release
+    return base + (0, _natural(suffix))
 
 
 def _is_update(tag: str, current: Optional[str]) -> bool:

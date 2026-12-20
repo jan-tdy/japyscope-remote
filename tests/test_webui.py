@@ -300,6 +300,22 @@ def test_parse_journal_entries_keeps_raw_multiline_text_and_levels():
     assert "\n".join(entry["raw"] for entry in entries) == sample
 
 
+def test_parse_journal_entries_keeps_a_leading_level_word_that_is_message_text():
+    from webui.journal import parse_journal_entries
+
+    sample = (
+        "Sep 20 12:00:01 pi japyscope-app[42]: Error handling request failed\n"
+        "Sep 20 12:00:02 pi japyscope-app[42]: Warning level reached 90%\n"
+        "Sep 20 12:00:03 pi japyscope-app[42]: [warning] disk almost full"
+    )
+    entries = parse_journal_entries(sample)
+
+    assert [entry["message"] for entry in entries] == [
+        "Error handling request failed", "Warning level reached 90%", "disk almost full",
+    ]
+    assert [entry["level"] for entry in entries] == ["error", "warning", "warning"]
+
+
 def test_diagnostics_page_renders_logs_or_fallback(tmp_path, monkeypatch):
     client, _ = authenticated_client(tmp_path)
     response = client.get("/diagnostics?unit=app&lines=50")

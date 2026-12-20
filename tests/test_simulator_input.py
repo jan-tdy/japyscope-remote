@@ -22,6 +22,27 @@ def test_no_tty_logs_sim_001_and_never_produces_events(monkeypatch, caplog):
     assert any("SIM-001" in record.message for record in caplog.records)
 
 
+def test_arrow_keys_and_bursts_of_keys_are_not_dropped(monkeypatch):
+    import pty
+
+    controller_fd, terminal_fd = pty.openpty()
+    monkeypatch.setattr("sys.stdin", os.fdopen(terminal_fd, "r"))
+    sim = SimulatorInput()
+    try:
+        os.write(controller_fd, b"\x1b[A5\r13")  # Up, 5, Enter, 1, 3 in one burst
+        keys = []
+        for _ in range(40):
+            key = sim.poll(timeout=0.1)
+            if key and not key.startswith("KEY_UP:"):
+                keys.append(key)
+            if len(keys) >= 5:
+                break
+        assert keys == ["ENC_UP", "5", "ENC_PUSH", "1", "3"], keys
+    finally:
+        sim.close()
+        os.close(controller_fd)
+
+
 def test_real_tty_does_not_log_sim_001(monkeypatch, caplog):
     import pty
 

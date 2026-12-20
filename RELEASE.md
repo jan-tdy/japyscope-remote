@@ -82,7 +82,7 @@ release is still fully installable without it.
    `OTA-003` rollbacks. If the venv workflow failed, publishing anyway is
    fine; those devices just build on the device.
 
-6. **Devices pick it up**:
+7. **Devices pick it up**:
    - Automatically, next time `japyscope-update.timer` fires (daily, plus
      up to 30 min random jitter, per `install/systemd/japyscope-update.timer`).
    - Immediately, by running on the device (or over SSH):

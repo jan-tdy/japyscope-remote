@@ -757,6 +757,11 @@ def test_run_scoped_reports_failure_for_unexpected_exception_types(monkeypatch, 
     ("v1.0.0", "v1.0.0-rc1", True),
     ("v1.0.0-rc1", "v1.0.0", False),
     ("v1.0.0", None, True),
+    ("v1.2.10-rc10", "v1.2.10-rc9", True),   # numeric within the pre-release suffix
+    ("v1.0.0-rc2", "v1.0.0-rc10", False),    # was a "downgrade" under string order
+    ("v1.2.3", "v1.2.3-4-gabc1234", False),  # a git-describe build past the tag is newer than the tag
+    ("v1.2.4", "v1.2.3-4-gabc1234", True),
+    ("v1.2.3.4", "v1.2.3", True),
     ("nightly-2", "nightly-1", True),  # not versions: any different tag is an update
     ("v1.0.0", "nightly-1", True),
 ])

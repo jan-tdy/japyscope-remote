@@ -83,6 +83,10 @@ class IndiServerManager:
         self._watchdog_thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
+        # Serialises start()/stop()/restart() against each other (the watchdog
+        # only takes _lock), so one caller's stop() can't join a watchdog
+        # whose stop flag another caller just cleared -- that hung forever.
+        self._control_lock = threading.RLock()
         # Bumped every time indiserver is (re)spawned -- by start(),
         # restart(), or the watchdog respawning a crashed one -- so
         # ControllerUI can notice a fresh driver (which has no memory of
@@ -95,15 +99,16 @@ class IndiServerManager:
         self.restart_count = 0
 
     def start(self) -> None:
-        with self._lock:
-            if self.is_running():
-                return
-            logger.info("Starting indiserver with driver %s", self.driver_binary)
-            self._spawn_locked()
-        if self._watchdog_thread is None or not self._watchdog_thread.is_alive():
-            self._stop.clear()
-            self._watchdog_thread = threading.Thread(target=self._watchdog_loop, daemon=True)
-            self._watchdog_thread.start()
+        with self._control_lock:
+            with self._lock:
+                if self.is_running():
+                    return
+                logger.info("Starting indiserver with driver %s", self.driver_binary)
+                self._spawn_locked()
+            if self._watchdog_thread is None or not self._watchdog_thread.is_alive():
+                self._stop.clear()
+                self._watchdog_thread = threading.Thread(target=self._watchdog_loop, daemon=True)
+                self._watchdog_thread.start()
 
     def is_running(self) -> bool:
         return self._process is not None and self._process.poll() is None
@@ -113,18 +118,20 @@ class IndiServerManager:
         # whether a process happens to be running right now — so a stale
         # watchdog can never keep running (and spawning replacements)
         # alongside a later start()'s fresh one.
-        self._stop.set()
-        with self._lock:
-            if self._process is not None:
-                logger.info("Stopping indiserver")
-                self._terminate_locked()
-        if self._watchdog_thread is not None:
-            self._watchdog_thread.join()
-            self._watchdog_thread = None
+        with self._control_lock:
+            self._stop.set()
+            with self._lock:
+                if self._process is not None:
+                    logger.info("Stopping indiserver")
+                    self._terminate_locked()
+            if self._watchdog_thread is not None:
+                self._watchdog_thread.join()
+                self._watchdog_thread = None
 
     def restart(self) -> None:
-        self.stop()
-        self.start()
+        with self._control_lock:
+            self.stop()
+            self.start()
 
     @property
     def driver_tracking(self) -> bool:
