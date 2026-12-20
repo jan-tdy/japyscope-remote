@@ -62,6 +62,7 @@ not guessed from naming convention:
 from __future__ import annotations
 
 import logging
+import math
 import socket
 import subprocess
 import time
@@ -276,6 +277,8 @@ class IndiClient:
             )
             ra_hours = float(values["EQUATORIAL_EOD_COORD.RA"])
             dec_deg = float(values["EQUATORIAL_EOD_COORD.DEC"])
+            if not (math.isfinite(ra_hours) and math.isfinite(dec_deg)):
+                raise ValueError(f"non-finite RA/Dec from driver: {ra_hours!r}/{dec_deg!r}")
         except (ConnectionError, ValueError) as exc:
             logger.debug("INDI status read failed: %s", exc)
             return None

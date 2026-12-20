@@ -160,6 +160,8 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
         self._base_log_level = logging.getLogger().level
 
     def start(self) -> None:
+        # A previous process may have died while "moving"; this one starts idle.
+        self.runtime.set("mount_busy", "false")
         self.render()
         if self.indi_manager is not None:
             # Baseline before sending, so a restart during setup still triggers a replay.
@@ -217,6 +219,13 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
             if self._active_japyscope_event is not open_event:
                 self._active_japyscope_event = None  # opened by this very stop: nothing was observed
             self._close_japyscope_event()
+            # Nothing moves under this process any more; don't leave the
+            # flag install/update.py waits on stuck at "true" (e.g. after an
+            # aborted SLEW/PARKING, where the screen is never left again).
+            try:
+                self.runtime.set("mount_busy", "false")
+            except Exception as exc:
+                logger.error("could not clear mount_busy at teardown: %s", exc)
 
     def _mono(self) -> float:
         """Time base for intervals and deadlines. The wall clock (`self.clock`)

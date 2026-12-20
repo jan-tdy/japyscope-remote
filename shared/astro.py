@@ -20,7 +20,7 @@ def _sexagesimal_tokens(value: str) -> Optional[tuple[float, list[float]]]:
     if not value or not value.strip():
         return None
     sign = -1.0 if re.search(r"[-−]", value) else 1.0
-    tokens = re.findall(r"\d+(?:\.\d+)?", value)
+    tokens = re.findall(r"[0-9]+(?:\.[0-9]+)?", value)  # ASCII only: \d also matches e.g. Arabic-Indic digits
     if not tokens:
         return None
     return sign, [float(t) for t in tokens]
@@ -61,7 +61,7 @@ def dec_to_degrees(dec: str) -> Optional[float]:
     return max(-90.0, min(90.0, value))
 
 
-_NUM = r"\d+(?:\.\d+)?"
+_NUM = r"[0-9]+(?:\.[0-9]+)?"
 _PLAIN = rf"{_NUM}(?:(?: ?: ?| ){_NUM}){{0,2}}"  # 12:34:56, 12 34 56, 10.6847
 _RA_UNITS = rf"{_NUM} ?[hH](?: ?{_NUM}(?: ?[mM'′](?: ?{_NUM}(?: ?[sS\"″])?)?)?)?"
 _DEC_UNITS = rf"{_NUM} ?[dD°º](?: ?{_NUM}(?: ?[mM'′](?: ?{_NUM}(?: ?[sS\"″])?)?)?)?"

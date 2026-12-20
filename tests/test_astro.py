@@ -202,6 +202,13 @@ def test_ra_error_accepts_usable_right_ascensions(ra):
     assert astro.ra_error(ra) is None
 
 
+@pytest.mark.parametrize("ra", ["\u0663h", "1\u0662:00:00", "\u0661\u0662h30m"])  # Arabic-Indic digits
+def test_ra_and_dec_reject_non_ascii_digits(ra):
+    assert astro.ra_error(ra)  # the validator the Web UI and catalog import use
+    assert astro.ra_to_degrees("\u0663h") is None  # nothing parseable at all
+    assert astro.dec_to_degrees("\u0663d") is None
+
+
 @pytest.mark.parametrize("ra", ["99:00:00", "25h", "24:00:00", "12:70:00", "abc", "12abc", "360", "-1:00:00", "1:2:3:4", "12+30", "12h30h", "12h30m30m", "12m", "12h30s", "12:30:"])
 def test_ra_error_rejects_what_ra_to_degrees_would_wrap_or_misread(ra):
     assert astro.ra_error(ra)
