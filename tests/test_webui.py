@@ -1910,6 +1910,35 @@ def test_catalog_csv_import_accepts_semicolon_and_tab_delimited_files(delimiter)
     ]
 
 
+def test_catalog_csv_import_preserves_object_named_name():
+    from webui.catalog_csv import _parse_catalog_csv
+    expected = [("Name", "10", "20", "", "")]
+    for header in (b"", b" Name , RA , Dec\n"):
+        assert _parse_catalog_csv(io.BytesIO(header + b"Name,10,20\n")) == expected
+
+
+def test_catalog_csv_import_warns_on_header_only(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        catalog_id = CatalogRepo(conn).create_catalog("Import")
+    url = f"/catalog/{catalog_id}/import"
+    header = b"name,ra,dec\n"
+    response = client.post(
+        url, data={"csrf_token": csrf(client), "file": (io.BytesIO(header), "objects.csv")},
+        follow_redirects=True,
+    )
+    assert b"Nothing imported" in response.data
+    for merge, counts in [("0", {"imported": 0}), ("1", {"inserted": 0, "updated": 0})]:
+        response = client.post(
+            "/api/v1" + url, headers=API_HEADERS,
+            data={"merge": merge, "file": (io.BytesIO(header), "objects.csv")},
+        )
+        assert response.status_code == 200
+        result = response.get_json()
+        assert "Nothing imported" in result.pop("warning")
+        assert result == {"ok": True, **counts}
+
+
 def test_catalog_csv_import_keeps_commas_inside_quoted_names():
     from webui.catalog_csv import _parse_catalog_csv
     text = b'name,ra,dec,type,note\n"Pleiades; M45, cluster",03:47:00,+24:07:00,Cluster,\n'
