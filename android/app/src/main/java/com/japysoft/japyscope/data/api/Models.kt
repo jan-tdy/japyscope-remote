@@ -154,18 +154,24 @@ data class AppSettings(
         }
     }
 
-    fun toJsonPayload(): JSONObject = JSONObject().apply {
-        put("latitude", latitude)
-        put("longitude", longitude)
-        put("elevation_m", elevationM)
-        put("timezone", timezone)
-        put("park_mode", parkMode)
-        put("park_alt", parkAlt)
-        put("park_az", parkAz)
-        put("japyscope_min_duration_seconds", minDurationSeconds)
-        put("joystick_enabled", joystickEnabled)
-        put("debug_logging", debugLogging)
-        for (component in hardwareComponents) put("hw_sim_$component", hardwareSim[component] == true)
+    /** The settings to send. With a [baseline], only the fields that differ from it: a save then
+     * can't revert something changed elsewhere (the Web UI, say) since the baseline was loaded.
+     * The device applies partial updates. */
+    fun toJsonPayload(baseline: AppSettings? = null): JSONObject = JSONObject().apply {
+        fun <T> field(key: String, value: T, old: T?) { if (baseline == null || value != old) put(key, value) }
+        field("latitude", latitude, baseline?.latitude)
+        field("longitude", longitude, baseline?.longitude)
+        field("elevation_m", elevationM, baseline?.elevationM)
+        field("timezone", timezone, baseline?.timezone)
+        field("park_mode", parkMode, baseline?.parkMode)
+        field("park_alt", parkAlt, baseline?.parkAlt)
+        field("park_az", parkAz, baseline?.parkAz)
+        field("japyscope_min_duration_seconds", minDurationSeconds, baseline?.minDurationSeconds)
+        field("joystick_enabled", joystickEnabled, baseline?.joystickEnabled)
+        field("debug_logging", debugLogging, baseline?.debugLogging)
+        for (component in hardwareComponents) {
+            field("hw_sim_$component", hardwareSim[component] == true, baseline?.let { it.hardwareSim[component] == true })
+        }
     }
 }
 

@@ -159,7 +159,7 @@ fun SettingsScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
                     onClick = {
                         saving = true
                         scope.launch {
-                            val message = when (val result = repository.saveSettings(draft)) {
+                            val message = when (val result = repository.saveSettings(draft, currentSettings)) {
                                 is ApiResult.Success -> "Settings saved."
                                 is ApiResult.Failure -> result.message
                             }

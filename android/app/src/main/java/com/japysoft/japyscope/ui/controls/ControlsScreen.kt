@@ -219,17 +219,15 @@ private fun LocationScreen(modifier: Modifier, repository: JapyRepository, onBac
         var draft by remember(current) { mutableStateOf(current) }
 
         Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState())) {
-            LocationFields(draft = draft, onDraftChange = { draft = it })
+            LocationFields(draft = draft, onDraftChange = { change -> draft = change(draft) })
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = {
                     saving = true
                     scope.launch {
-                        // Sends every settings field, not just location -- same as the
-                        // Settings tab's own Save button -- but since `draft` started
-                        // from the last-fetched values, anything else goes back
-                        // unchanged; only the location fields here were edited.
-                        val message = when (val result = repository.saveSettings(draft)) {
+                        // Only the fields edited here are sent, so settings changed elsewhere
+                        // since this screen loaded are left alone.
+                        val message = when (val result = repository.saveSettings(draft, current)) {
                             is ApiResult.Success -> "Location saved."
                             is ApiResult.Failure -> result.message
                         }
@@ -250,7 +248,7 @@ private fun LocationScreen(modifier: Modifier, repository: JapyRepository, onBac
 }
 
 @Composable
-private fun LocationFields(draft: AppSettings, onDraftChange: (AppSettings) -> Unit) {
+private fun LocationFields(draft: AppSettings, onDraftChange: ((AppSettings) -> AppSettings) -> Unit) {
     val context = LocalContext.current
     var locationError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -262,13 +260,15 @@ private fun LocationFields(draft: AppSettings, onDraftChange: (AppSettings) -> U
                 locationError = "Couldn't get location. Make sure Location is turned on."
             } else {
                 locationError = null
-                onDraftChange(
-                    draft.copy(
+                // Applied to the draft as it is now: the fix can take a while and the user may have
+                // edited other fields meanwhile.
+                onDraftChange { latest ->
+                    latest.copy(
                         latitude = formatCoordinate(location.latitude),
                         longitude = formatCoordinate(location.longitude),
-                        elevationM = if (location.hasAltitude()) location.altitude.toInt().toString() else draft.elevationM,
-                    ),
-                )
+                        elevationM = if (location.hasAltitude()) location.altitude.toInt().toString() else latest.elevationM,
+                    )
+                }
             }
         }
     }
@@ -281,24 +281,24 @@ private fun LocationFields(draft: AppSettings, onDraftChange: (AppSettings) -> U
         Column(Modifier.padding(12.dp)) {
             NumberSettingField(
                 field = SettingsNumberField.LATITUDE,
-                value = draft.latitude, onValueChange = { onDraftChange(draft.copy(latitude = it)) },
+                value = draft.latitude, onValueChange = { onDraftChange { d -> d.copy(latitude = it) } },
                 label = "Latitude", modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
             NumberSettingField(
                 field = SettingsNumberField.LONGITUDE,
-                value = draft.longitude, onValueChange = { onDraftChange(draft.copy(longitude = it)) },
+                value = draft.longitude, onValueChange = { onDraftChange { d -> d.copy(longitude = it) } },
                 label = "Longitude", modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
             NumberSettingField(
                 field = SettingsNumberField.ELEVATION_M,
-                value = draft.elevationM, onValueChange = { onDraftChange(draft.copy(elevationM = it)) },
+                value = draft.elevationM, onValueChange = { onDraftChange { d -> d.copy(elevationM = it) } },
                 label = "Elevation (m)", modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
-                value = draft.timezone, onValueChange = { onDraftChange(draft.copy(timezone = it)) },
+                value = draft.timezone, onValueChange = { onDraftChange { d -> d.copy(timezone = it) } },
                 label = { Text("Timezone (e.g. Europe/Madrid)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
