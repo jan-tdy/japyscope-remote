@@ -57,6 +57,33 @@ WIFI_CREDENTIALS_MESSAGE = (
 )
 
 
+def _text(value) -> str:
+    """A JSON field as text: strings as-is, numbers via str(), and anything
+    else (null, booleans, lists, objects) as "" -- str(None) would otherwise
+    be stored as the literal name "None"."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    return ""
+
+
+def _toggle_value(value) -> bool | None:
+    """A JSON toggle as a bool, or None when it isn't recognisably one
+    (so the API can answer 400 instead of silently switching it off)."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("1", "true", "on", "yes"):
+            return True
+        if text in ("0", "false", "off", "no"):
+            return False
+    return None
+
+
 def _wifi_credentials_valid(ssid: str, password: str) -> bool:
     """The limits install/wifi-config.sh enforces (WPA passphrase: 8-63).
 

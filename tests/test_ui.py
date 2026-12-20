@@ -2693,6 +2693,41 @@ def test_location_includes_elevation_and_follows_settings_changes():
     finally: conn.close(); os.unlink(path)
 
 
+def test_rejected_location_is_retried_with_a_cooldown_not_every_poll():
+    ui, conn, path = make_ui()
+    try:
+        ui.indi_manager = object()
+        SettingsRepo(conn).set("latitude", "37.9")
+        SettingsRepo(conn).set("longitude", "-4.8")
+        attempts = []
+        def fail(*args, **kwargs):
+            attempts.append(args)
+            raise ConnectionError("driver rejects it")
+        ui.indi.set_location = fail
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui._poll_site_change()
+        ui._poll_site_change()
+        ui._poll_site_change()
+        assert len(attempts) == 1, "a rejected location must not be retried on every poll"
+        now[0] += 61.0
+        ui._poll_site_change()
+        assert len(attempts) == 2
+    finally: conn.close(); os.unlink(path)
+
+
+def test_alignment_closes_the_open_japyscope_event_of_the_previous_target():
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("japyscope_min_duration_seconds", "0")
+        ui._active_japyscope_event = {"id": 1, "object_name": "M31"}
+        closed = []
+        ui._close_japyscope_event = lambda *a, **k: closed.append(True)
+        assert ui._unpark_for_alignment("IDLE") is True
+        assert closed, "alignment jogs center a star, not the previous GoTo target"
+    finally: conn.close(); os.unlink(path)
+
+
 def test_invalid_location_still_sends_time():
     ui, conn, path = make_ui()
     try:

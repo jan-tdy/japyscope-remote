@@ -10,7 +10,7 @@ from flask import Flask, Response, abort, flash, jsonify, redirect, render_templ
 from shared.db import CatalogRepo, db_session
 
 from webui.catalog_csv import _catalog_csv_rows, _catalog_lookup, _coordinate_error, _item_text_error, _parse_catalog_csv, _safe_download_filename
-from webui.forms import _json_payload
+from webui.forms import _json_payload, _text
 from webui.security import auth_required
 
 
@@ -168,7 +168,7 @@ def register(app: Flask) -> None:
             repo = CatalogRepo(conn)
             if request.method == "POST":
                 payload = _json_payload()
-                name = str(payload.get("name", "")).strip()
+                name = _text(payload.get("name")).strip()
                 if not name or len(name) > 80:
                     return jsonify(error="Catalog name is required and must be at most 80 characters"), 400
                 try:
@@ -183,7 +183,7 @@ def register(app: Flask) -> None:
     @auth_required
     def api_catalog_rename(catalog_id: int):
         payload = _json_payload()
-        name = str(payload.get("name", "")).strip()
+        name = _text(payload.get("name")).strip()
         if not name or len(name) > 80:
             return jsonify(error="Catalog name is required and must be at most 80 characters"), 400
         with db_session(app.config["DATABASE"]) as conn:
@@ -210,11 +210,11 @@ def register(app: Flask) -> None:
     @auth_required
     def api_item_add(catalog_id: int):
         payload = _json_payload()
-        name = str(payload.get("name", "")).strip()
+        name = _text(payload.get("name")).strip()
         if not name or len(name) > 120:
             return jsonify(error="Object name is required and must be at most 120 characters"), 400
-        coordinate_error = _coordinate_error(str(payload.get("ra", "")).strip(), str(payload.get("dec", "")).strip())
-        coordinate_error = coordinate_error or _item_text_error(str(payload.get("type", "")).strip(), str(payload.get("note", "")).strip())
+        coordinate_error = _coordinate_error(_text(payload.get("ra")).strip(), _text(payload.get("dec")).strip())
+        coordinate_error = coordinate_error or _item_text_error(_text(payload.get("type")).strip(), _text(payload.get("note")).strip())
         if coordinate_error:
             return jsonify(error=coordinate_error), 400
         with db_session(app.config["DATABASE"]) as conn:
@@ -223,8 +223,8 @@ def register(app: Flask) -> None:
                 return jsonify(error="Catalog not found"), 404
             item_id = repo.add_item(
                 catalog_id, name,
-                str(payload.get("ra", "")).strip(), str(payload.get("dec", "")).strip(),
-                str(payload.get("type", "")).strip(), str(payload.get("note", "")).strip(),
+                _text(payload.get("ra")).strip(), _text(payload.get("dec")).strip(),
+                _text(payload.get("type")).strip(), _text(payload.get("note")).strip(),
             )
             item = repo.get_item(item_id)
         return jsonify(dict(item))
@@ -233,11 +233,11 @@ def register(app: Flask) -> None:
     @auth_required
     def api_item_edit(item_id: int):
         payload = _json_payload()
-        name = str(payload.get("name", "")).strip()
+        name = _text(payload.get("name")).strip()
         if not name or len(name) > 120:
             return jsonify(error="Object name is required and must be at most 120 characters"), 400
-        coordinate_error = _coordinate_error(str(payload.get("ra", "")).strip(), str(payload.get("dec", "")).strip())
-        coordinate_error = coordinate_error or _item_text_error(str(payload.get("type", "")).strip(), str(payload.get("note", "")).strip())
+        coordinate_error = _coordinate_error(_text(payload.get("ra")).strip(), _text(payload.get("dec")).strip())
+        coordinate_error = coordinate_error or _item_text_error(_text(payload.get("type")).strip(), _text(payload.get("note")).strip())
         if coordinate_error:
             return jsonify(error=coordinate_error), 400
         with db_session(app.config["DATABASE"]) as conn:
@@ -246,8 +246,8 @@ def register(app: Flask) -> None:
                 return jsonify(error="Object not found"), 404
             repo.update_item(
                 item_id, name,
-                str(payload.get("ra", "")).strip(), str(payload.get("dec", "")).strip(),
-                str(payload.get("type", "")).strip(), str(payload.get("note", "")).strip(),
+                _text(payload.get("ra")).strip(), _text(payload.get("dec")).strip(),
+                _text(payload.get("type")).strip(), _text(payload.get("note")).strip(),
             )
             item = repo.get_item(item_id)
         return jsonify(dict(item))

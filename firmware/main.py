@@ -233,7 +233,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             )
             flush_thread.start()
             try:
-                ui.run()
+                # A SIGTERM/SIGINT that landed while the UI was being built
+                # found `ui` still None and could not stop it.
+                if not _stop_requested:
+                    ui.run()
             finally:
                 # Before the db_session closes: stopping a held jog writes mount_busy.
                 _best_effort("stop mount motion", lambda: getattr(ui, "stop_motion", lambda: None)())

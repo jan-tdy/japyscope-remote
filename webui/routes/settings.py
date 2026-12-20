@@ -8,7 +8,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from firmware.ui.menu import MENU_KEYS, MENU_ORDER_SETTING, menu_order, serialize_menu_order
 from shared.db import HARDWARE_COMPONENTS, SettingsRepo, db_session
 
-from webui.forms import SETTINGS_FIELDS, TOGGLE_FIELDS, _json_payload, _menu_items, _public_settings, validate_settings_form
+from webui.forms import SETTINGS_FIELDS, TOGGLE_FIELDS, _json_payload, _menu_items, _public_settings, _toggle_value, validate_settings_form
 from webui.security import auth_required
 
 
@@ -79,9 +79,16 @@ def register(app: Flask) -> None:
                 for key in SETTINGS_FIELDS:
                     if key in payload:
                         values_in[key] = str(payload[key])
+                toggle_errors: list[str] = []
                 for key in TOGGLE_FIELDS:
                     if key in payload:
-                        values_in[key] = "1" if payload[key] in (True, "1", 1) else "0"
+                        flag = _toggle_value(payload[key])
+                        if flag is None:
+                            toggle_errors.append(f"{key} must be true or false.")
+                        else:
+                            values_in[key] = "1" if flag else "0"
+                if toggle_errors:
+                    return jsonify(errors=toggle_errors), 400
                 submitted, errors = validate_settings_form(values_in)
                 if errors:
                     return jsonify(errors=errors), 400

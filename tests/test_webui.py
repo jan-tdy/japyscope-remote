@@ -719,6 +719,38 @@ def test_setup_rejects_a_wifi_password_longer_than_63_characters(tmp_path):
     assert configured == []
 
 
+def test_api_settings_accepts_truthy_strings_and_rejects_unknown_toggle_values(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    assert client.post("/api/v1/settings", json={"debug_logging": "true"}, headers=API_HEADERS).status_code == 200
+    with db_session(db_path) as conn: assert SettingsRepo(conn).get("debug_logging") == "1"
+    assert client.post("/api/v1/settings", json={"debug_logging": "off"}, headers=API_HEADERS).status_code == 200
+    with db_session(db_path) as conn: assert SettingsRepo(conn).get("debug_logging") == "0"
+    client.post("/api/v1/settings", json={"debug_logging": True}, headers=API_HEADERS)
+    response = client.post("/api/v1/settings", json={"debug_logging": "banana"}, headers=API_HEADERS)
+    assert response.status_code == 400
+    assert "debug_logging" in response.get_json()["errors"][0]
+    with db_session(db_path) as conn: assert SettingsRepo(conn).get("debug_logging") == "1"  # untouched
+
+
+def test_api_does_not_store_json_null_or_containers_as_text(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    for bad in (None, ["a"], {"a": 1}, True):
+        response = client.post("/api/v1/catalog", json={"name": bad}, headers=API_HEADERS)
+        assert response.status_code == 400, bad
+    created = client.post("/api/v1/catalog", json={"name": "Mine"}, headers=API_HEADERS)
+    assert created.status_code == 200
+    catalog_id = created.get_json()["id"] if "id" in created.get_json() else created.get_json()["catalog"]["id"]
+    item = client.post(
+        f"/api/v1/catalog/{catalog_id}/items",
+        json={"name": "X", "ra": "1h", "dec": "+1d", "type": None, "note": None},
+        headers=API_HEADERS,
+    )
+    assert item.status_code == 200
+    with db_session(db_path) as conn:
+        rows = [dict(r) for r in CatalogRepo(conn).list_items(catalog_id)]
+    assert rows and rows[0]["type"] != "None" and rows[0]["note"] != "None"
+
+
 def test_setup_requires_the_hotspot_to_be_active_not_just_the_subnet(tmp_path, monkeypatch):
     app = create_app(str(tmp_path / "gate.db"), wifi_configurator=lambda ssid, password: None)
     client = app.test_client()

@@ -11,6 +11,8 @@ from shared import netinfo
 
 logger = logging.getLogger(__name__)
 
+SITE_RETRY_SECONDS = 60.0  # cooldown after the driver rejects the observer location
+
 
 class MountLinkMixin:
     def _indi_setprop_steps(self, indi_host: str, indi_port: str, steps: list[str]) -> Optional[Exception]:
@@ -98,6 +100,7 @@ class MountLinkMixin:
         Best-effort, same as _reconnect_mount_interface(): logs and
         continues on failure rather than blocking boot on it."""
         self._sent_site = None
+        self._site_retry_at = 0.0
         self._send_site_to_driver()
         # Time doesn't depend on the site; the driver needs it either way.
         try:
@@ -138,7 +141,11 @@ class MountLinkMixin:
             self.indi.set_location(*site)
         except (NotImplementedError, ConnectionError) as exc:
             logger.error("INDI-002 setting location failed: %s", exc)
+            # Don't hammer a driver that rejects it (or a mount that's off):
+            # each attempt is a blocking indi_setprop on the UI thread.
+            self._site_retry_at = self._mono() + SITE_RETRY_SECONDS
             return
+        self._site_retry_at = 0.0
         self._sent_site = site
 
     def _poll_site_change(self) -> None:
@@ -146,7 +153,7 @@ class MountLinkMixin:
         if self.indi_manager is None:
             return
         site = self._driver_site()
-        if site is not None and site != self._sent_site:
+        if site is not None and site != self._sent_site and self._mono() >= getattr(self, "_site_retry_at", 0.0):
             logger.info("Site location changed in Settings -- sending it to the mount driver")
             self._send_site_to_driver()
 
