@@ -100,3 +100,15 @@ python -m webui.app --db /tmp/japyscope.db --host 127.0.0.1 --port 8080
 ```
 
 Simulation does not start `indiserver` and does not require GPIO/SPI hardware.
+
+To use the display and keys in a browser instead of the terminal (for example in a container
+without a TTY), add `--panel-port`:
+
+```sh
+python -m firmware.main --simulate --panel-port 8765 --db /tmp/japyscope.db
+```
+
+Open `http://127.0.0.1:8765/`. The panel shows the same frames as the e-paper driver renders and
+has the keypad, encoder and joystick buttons (keyboard: 0-9, Enter, arrow keys, Backspace, F). It has
+no login, so it listens on loopback only; `--panel-host 0.0.0.0` exposes it to the network, so use
+it only inside a throwaway container or behind your own access control.
