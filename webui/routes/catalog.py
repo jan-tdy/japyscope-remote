@@ -147,7 +147,9 @@ def register(app: Flask) -> None:
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if repo.get_catalog(catalog_id) is None: abort(404)
-            if merge:
+            if not items:
+                flash("Nothing imported: the CSV contains no objects.", "warning")
+            elif merge:
                 inserted, updated = repo.merge_items(catalog_id, items)
                 flash(f"Imported {inserted} new object(s), updated {updated} existing.", "ok")
             else:
@@ -281,6 +283,9 @@ def register(app: Flask) -> None:
             repo = CatalogRepo(conn)
             if repo.get_catalog(catalog_id) is None:
                 return jsonify(error="Catalog not found"), 404
+            if not items:
+                counts = {"inserted": 0, "updated": 0} if merge else {"imported": 0}
+                return jsonify(ok=True, warning="Nothing imported: the CSV contains no objects.", **counts)
             if merge:
                 inserted, updated = repo.merge_items(catalog_id, items)
                 return jsonify(ok=True, inserted=inserted, updated=updated)

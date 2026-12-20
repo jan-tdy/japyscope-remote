@@ -99,7 +99,7 @@ def _parse_catalog_csv(upload) -> list[tuple[str, str, str, str, str]]:
         raise ValueError("The upload must be valid UTF-8 CSV")
     items: list[tuple[str, str, str, str, str]] = []
     for number, row in enumerate(rows, start=1):
-        if number == 1 and row and row[0].strip().casefold() == "name":
+        if number == 1 and [cell.strip().casefold() for cell in row[:2]] == ["name", "ra"]:
             continue
         if not row or all(not value.strip() for value in row):
             continue
