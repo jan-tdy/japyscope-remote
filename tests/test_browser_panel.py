@@ -24,6 +24,14 @@ def test_draw_lines_publishes_the_same_frame_the_epaper_renders():
     assert bitmap == render(PROFILE_2_13, ["Home", "Menu"], 1, (0, 2, 0, 9))
 
 
+def test_frame_text_is_available_for_scripts_and_agents():
+    display = BrowserDisplay(PROFILE_2_13)
+    display.draw_lines(["Home", "Menu"], invert_row=1)
+    assert display.snapshot_with_text()[2:] == (["Home", "Menu"], 1)
+    display.draw_bitmap(bytes(stride_for(PROFILE_2_13.width) * PROFILE_2_13.height))
+    assert display.snapshot_with_text()[2:] == ([], None)
+
+
 def test_sensitive_lines_are_redacted_and_rows_clipped():
     display = BrowserDisplay(PROFILE_2_13)
     display.draw_lines(["Password: hunter2", "Lat 49.1", "Lon 20.2", "a", "b", "c", "d", "e"])
@@ -128,6 +136,7 @@ def test_screen_returns_frame_then_unchanged_marker(panel):
     assert status == 200
     assert (frame["width"], frame["height"], frame["profile"]) == (250, 122, "2.13in")
     assert base64.b64decode(frame["bitmap"]) == render(PROFILE_2_13, ["Home"])
+    assert frame["lines"] == ["Home"] and frame["invert_row"] is None
     again = json.loads(request(panel, f"/screen?since={frame['seq']}")[1])
     assert again == {"seq": frame["seq"], "unchanged": True}
     panel.display.draw_lines(["Menu"])

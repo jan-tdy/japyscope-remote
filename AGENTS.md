@@ -52,3 +52,7 @@ Never leave a merged PR unlabeled; it silently drops out of the changelog sectio
 
 ## Other instructions
 When you spot e.g. some TODO or smillar notice in code, file a GitHub issue for it immediately.
+
+## Simulator
+
+Use the simulator to look at UI behavior instead of guessing: `python -m firmware.main --simulate --panel-port 8765` and `curl localhost:8765/screen`, or the browser build with `window.japyscope`. See [docs/SIMULATOR.md](docs/SIMULATOR.md).

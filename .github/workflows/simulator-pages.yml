@@ -1,0 +1,63 @@
+name: Simulator (GitHub Pages)
+
+on:
+  pull_request:
+    paths:
+      - 'simulator/**'
+      - 'firmware/**'
+      - 'shared/**'
+      - 'webui/**'
+      - 'requirements.lock'
+      - '.github/workflows/simulator-pages.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'simulator/**'
+      - 'firmware/**'
+      - 'shared/**'
+      - 'webui/**'
+      - 'requirements.lock'
+      - '.github/workflows/simulator-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build the site
+        run: python simulator/build.py _site
+      - name: Smoke test in headless Chromium
+        run: |
+          npm install --no-save --prefix /tmp/pw playwright
+          npx --prefix /tmp/pw playwright install --with-deps chromium
+          NODE_PATH=/tmp/pw/node_modules node simulator/smoke.js _site
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

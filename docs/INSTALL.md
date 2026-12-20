@@ -111,4 +111,5 @@ python -m firmware.main --simulate --panel-port 8765 --db /tmp/japyscope.db
 Open `http://127.0.0.1:8765/`. The panel shows the same frames as the e-paper driver renders and
 has the keypad, encoder and joystick buttons (keyboard: 0-9, Enter, arrow keys, Backspace, F). It has
 no login, so it listens on loopback only; `--panel-host 0.0.0.0` exposes it to the network, so use
-it only inside a throwaway container or behind your own access control.
+it only inside a throwaway container or behind your own access control. See [SIMULATOR.md](SIMULATOR.md) for the
+browser version of the whole app and for driving the simulator from scripts.

@@ -74,7 +74,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(404, {"error": "not found"})
 
     def _send_screen(self, since: str) -> None:
-        seq, bitmap = self.server.display.snapshot()
+        seq, bitmap, lines, invert_row = self.server.display.snapshot_with_text()
         if since == str(seq):
             self._send_json(200, {"seq": seq, "unchanged": True})
             return
@@ -84,6 +84,8 @@ class _Handler(BaseHTTPRequestHandler):
             "width": profile.width,
             "height": profile.height,
             "profile": profile.name,
+            "lines": lines,
+            "invert_row": invert_row,
             "bitmap": base64.b64encode(bitmap).decode("ascii"),
         })
 
