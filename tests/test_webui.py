@@ -735,6 +735,20 @@ def test_setup_rejects_a_wifi_password_longer_than_63_characters(tmp_path):
     assert configured == []
 
 
+def test_api_upload_over_the_limit_answers_json_413(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    created = client.post("/api/v1/catalog", json={"name": "Big"}, headers=API_HEADERS).get_json()
+    catalog_id = created["id"] if "id" in created else created["catalog"]["id"]
+    big = b"Name,RA,Dec\n" + b"x" * 1_100_000
+    response = client.post(
+        f"/api/v1/catalog/{catalog_id}/import",
+        data={"file": (io.BytesIO(big), "big.csv")},
+        headers=API_HEADERS, content_type="multipart/form-data",
+    )
+    assert response.status_code == 413
+    assert response.is_json and "too large" in response.get_json()["error"].lower()
+
+
 def test_api_settings_accepts_truthy_strings_and_rejects_unknown_toggle_values(tmp_path):
     client, db_path = authenticated_client(tmp_path)
     assert client.post("/api/v1/settings", json={"debug_logging": "true"}, headers=API_HEADERS).status_code == 200

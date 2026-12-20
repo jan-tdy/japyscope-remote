@@ -20,7 +20,7 @@ class JapyRepository(private val api: ApiClient) {
 
     suspend fun login(code: String): ApiResult<Unit> = api.login(code)
     suspend fun logout(): ApiResult<Unit> = api.logout()
-    suspend fun isAuthenticated(): Boolean = api.isAuthenticated()
+    suspend fun isAuthenticated(): Boolean? = api.isAuthenticated()
 
     suspend fun fetchStatus(): ApiResult<MountStatus> = api.get("/api/v1/status").map(MountStatus::fromJson)
 

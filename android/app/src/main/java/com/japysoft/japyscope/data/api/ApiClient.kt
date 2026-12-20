@@ -146,10 +146,12 @@ class ApiClient(context: Context, private val host: String, port: Int) {
     suspend fun logout(): ApiResult<Unit> =
         postJson("/api/v1/logout", JSONObject()).map { }.also { cookieJar.clear() }
 
-    suspend fun isAuthenticated(): Boolean =
+    /** True/false when the device answered; null when it could not be reached (timeout, 5xx),
+     * which says nothing about whether the session is still valid. */
+    suspend fun isAuthenticated(): Boolean? =
         when (val result = get("/api/v1/session")) {
             is ApiResult.Success -> result.value.optBoolean("authenticated", false)
-            is ApiResult.Failure -> false
+            is ApiResult.Failure -> null
         }
 
     suspend fun get(path: String): ApiResult<JSONObject> = execute(
