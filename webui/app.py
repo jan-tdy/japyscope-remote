@@ -57,6 +57,13 @@ def create_app(
             logging.getLogger().setLevel(logging.DEBUG)
     app.before_request(verify_csrf)
 
+    @app.errorhandler(413)
+    def payload_too_large(error):
+        # The Android app (and any API client) expects JSON errors, not Werkzeug's HTML page.
+        if request.path.startswith("/api/"):
+            return jsonify(error=f"Upload too large (max {MAX_UPLOAD_BYTES // 1_000_000} MB)"), 413
+        return error
+
     @app.context_processor
     def common_template_values():
         token = session.setdefault("csrf_token", secrets.token_urlsafe(24))

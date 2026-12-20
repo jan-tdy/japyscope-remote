@@ -115,8 +115,9 @@ fun CatalogScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
                         onRename = { renameTarget = catalog },
                         onDelete = {
                             scope.launch {
-                                repository.deleteCatalog(catalog.id)
+                                val result = repository.deleteCatalog(catalog.id)
                                 refresh()
+                                if (result is ApiResult.Failure) scope.launch { snackbar.showSnackbar(result.message) }
                             }
                         },
                     )
@@ -242,18 +243,20 @@ private fun CatalogDetailScreen(
             } catch (e: Exception) {
                 null
             }
-            if (bytes == null) {
-                snackbar.showSnackbar("Could not read the selected file")
+            val message = if (bytes == null) {
+                "Could not read the selected file"
             } else {
                 when (val result = repository.importCsv(catalog.id, "import.csv", bytes, merge = mergeOnImport)) {
                     is ApiResult.Success -> {
-                        snackbar.showSnackbar(if (mergeOnImport) "Imported/updated ${result.value} object(s)" else "Imported ${result.value} object(s)")
                         onChanged()
+                        if (mergeOnImport) "Imported/updated ${result.value} object(s)" else "Imported ${result.value} object(s)"
                     }
-                    is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+                    is ApiResult.Failure -> result.message
                 }
             }
             importing = false
+            // showSnackbar() suspends until the snackbar times out; don't hold the UI state behind it.
+            scope.launch { snackbar.showSnackbar(message) }
         }
     }
 
@@ -308,7 +311,13 @@ private fun CatalogDetailScreen(
                         ItemRow(
                             item = item,
                             onEdit = { editTarget = item },
-                            onDelete = { scope.launch { repository.deleteItem(item.id); onChanged() } },
+                            onDelete = {
+                                scope.launch {
+                                    val result = repository.deleteItem(item.id)
+                                    onChanged()
+                                    if (result is ApiResult.Failure) scope.launch { snackbar.showSnackbar(result.message) }
+                                }
+                            },
                         )
                         Spacer(Modifier.height(8.dp))
                     }

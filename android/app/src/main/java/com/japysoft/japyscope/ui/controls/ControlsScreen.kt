@@ -229,11 +229,13 @@ private fun LocationScreen(modifier: Modifier, repository: JapyRepository, onBac
                         // Settings tab's own Save button -- but since `draft` started
                         // from the last-fetched values, anything else goes back
                         // unchanged; only the location fields here were edited.
-                        when (val result = repository.saveSettings(draft)) {
-                            is ApiResult.Success -> snackbar.showSnackbar("Location saved.")
-                            is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+                        val message = when (val result = repository.saveSettings(draft)) {
+                            is ApiResult.Success -> "Location saved."
+                            is ApiResult.Failure -> result.message
                         }
                         saving = false
+                        // showSnackbar() suspends until it times out; don't hold the button behind it.
+                        scope.launch { snackbar.showSnackbar(message) }
                     }
                 },
                 enabled = !saving && listOf(
@@ -449,11 +451,12 @@ private fun ScriptsScreen(modifier: Modifier, repository: JapyRepository, offici
                                 busy = true
                                 val action = if (official) "run-official-script" else "run-custom-script"
                                 scope.launch {
-                                    when (val result = repository.runControlsAction(action, mapOf("name" to name))) {
-                                        is ApiResult.Success -> snackbar.showSnackbar("Running $name…")
-                                        is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+                                    val message = when (val result = repository.runControlsAction(action, mapOf("name" to name))) {
+                                        is ApiResult.Success -> "Running $name…"
+                                        is ApiResult.Failure -> result.message
                                     }
                                     busy = false
+                                    scope.launch { snackbar.showSnackbar(message) }
                                 }
                             },
                         )
@@ -516,8 +519,8 @@ private fun NetworkScreen(modifier: Modifier, repository: JapyRepository, onBack
         fun run(action: String, params: Map<String, String>) {
             scope.launch {
                 when (val result = repository.runSystemAction(action, params)) {
-                    is ApiResult.Success -> { snackbar.showSnackbar(result.value); refresh() }
-                    is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+                    is ApiResult.Success -> { scope.launch { snackbar.showSnackbar(result.value) }; refresh() }
+                    is ApiResult.Failure -> scope.launch { snackbar.showSnackbar(result.message) }
                 }
             }
         }

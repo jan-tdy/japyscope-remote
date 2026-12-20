@@ -65,7 +65,7 @@ fun SettingsScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
     suspend fun refresh() {
         when (val result = repository.fetchSettings()) {
             is ApiResult.Success -> settings = result.value
-            is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+            is ApiResult.Failure -> scope.launch { snackbar.showSnackbar(result.message) }
         }
     }
 
@@ -159,12 +159,14 @@ fun SettingsScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
                     onClick = {
                         saving = true
                         scope.launch {
-                            when (val result = repository.saveSettings(draft)) {
-                                is ApiResult.Success -> snackbar.showSnackbar("Settings saved.")
-                                is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+                            val message = when (val result = repository.saveSettings(draft)) {
+                                is ApiResult.Success -> "Settings saved."
+                                is ApiResult.Failure -> result.message
                             }
                             refresh()
                             saving = false
+                            // showSnackbar() suspends until it times out; don't hold the button behind it.
+                            scope.launch { snackbar.showSnackbar(message) }
                         }
                     },
                     enabled = !saving && draftValid,
