@@ -4300,6 +4300,26 @@ def test_teardown_with_a_held_jog_does_not_queue_an_event_it_opened_itself():
     finally: conn.close(); os.unlink(path)
 
 
+def test_teardown_stops_the_second_jog_axis_even_if_the_first_axis_bookkeeping_raises():
+    import sqlite3
+
+    ui, conn, path = make_ui()
+    try:
+        ui.state.screen = "IDLE"
+        ui.handle("2")
+        ui.handle("6")  # diagonal: N and E held
+        assert ui.state.jog_ns.direction and ui.state.jog_we.direction
+
+        def read_only(*args, **kwargs):
+            raise sqlite3.OperationalError("attempt to write a readonly database")
+
+        ui.runtime.set = read_only
+        ui.stop_motion()  # must not raise
+
+        assert len(ui.indi.jog_stops) == 2  # both axes were told to stop
+    finally: conn.close(); os.unlink(path)
+
+
 def test_parking_can_be_aborted_with_key_7():
     ui, conn, path = make_ui()
     try:

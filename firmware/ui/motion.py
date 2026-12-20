@@ -102,9 +102,17 @@ class MotionMixin:
         teardown, a screen change, the bare `handle()` release path's
         key-without-a-matching-axis case. Prefer `_stop_jog_axis()`
         directly when the axis is already known."""
-        stopped_ns = self._stop_jog_axis("ns", reason)
-        stopped_we = self._stop_jog_axis("we", reason)
-        return stopped_ns and stopped_we
+        # Every held axis gets its stop even if the first one's bookkeeping
+        # raises (e.g. a locked or read-only DB in _refresh_mount_busy): a
+        # diagonal jog must never be left half-stopped.
+        stopped = True
+        for axis in ("ns", "we"):
+            try:
+                stopped = self._stop_jog_axis(axis, reason) and stopped
+            except Exception as exc:
+                logger.error("INDI-004 jog stop bookkeeping failed on %s (%s): %s", axis, reason, exc)
+                stopped = False
+        return stopped
 
     def _park_alt_az(self) -> tuple[float, float]:
         """The configured park position (Settings page's "Park

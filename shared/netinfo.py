@@ -22,6 +22,22 @@ def _hostname_ipv4() -> str | None:
     return None
 
 
+HOTSPOT_ADDRESS = "192.168.4.1"
+
+
+def hotspot_active() -> bool:
+    """True while this host itself holds the setup hotspot address (192.168.4.1).
+
+    That only happens while the `JapyScope Setup` AP is up, so unlike a plain
+    subnet check it is false for a device on an ordinary LAN that merely uses
+    192.168.4.0/24."""
+    try:
+        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=2, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return HOTSPOT_ADDRESS in out.split()
+
+
 def local_ip() -> str:
     # UDP "connect" never sends a packet -- just asks the routing table
     # which local address would be used, which is all we need here.
