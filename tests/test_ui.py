@@ -3307,6 +3307,20 @@ def test_mount_busy_flag_tracks_jog_start_and_stop():
     finally: conn.close(); os.unlink(path)
 
 
+def test_mount_busy_is_cleared_by_teardown_during_slew_and_by_a_fresh_start():
+    ui, conn, path = make_ui()
+    try:
+        ui.state.screen = "SLEW"
+        ui._refresh_mount_busy()
+        assert StateRepo(conn).get("mount_busy") == "true"
+        ui.stop_motion()
+        assert StateRepo(conn).get("mount_busy") == "false"
+        StateRepo(conn).set("mount_busy", "true")  # left behind by a process that died mid-slew
+        ui.start()
+        assert StateRepo(conn).get("mount_busy") == "false"
+    finally: conn.close(); os.unlink(path)
+
+
 def test_mount_busy_flag_tracks_slew_until_tracking_confirmed():
     ui, conn, path = make_ui()
     try:

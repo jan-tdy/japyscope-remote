@@ -95,6 +95,21 @@ def test_select_asset_ignores_precompiled_venv_asset():
     assert digest == "a" * 64
 
 
+def test_select_asset_falls_back_to_sidecar_when_digest_is_null(monkeypatch):
+    # GitHub reports "digest": null for assets uploaded before digests existed.
+    monkeypatch.setattr(
+        update_module, "_download",
+        lambda url, path, *a, **k: Path(path).write_text(("c" * 64) + "  release.tar.gz\n"),
+    )
+    release = {"assets": [
+        {"name": "release.tar.gz", "digest": None},
+        {"name": "release.tar.gz.sha256", "digest": None, "browser_download_url": "https://example.invalid/x"},
+    ]}
+    asset, digest = _select_asset(release)
+    assert asset["name"] == "release.tar.gz"
+    assert digest == "c" * 64
+
+
 def test_select_precompiled_venv_asset_matches_codename_and_arch():
     release = {
         "assets": [

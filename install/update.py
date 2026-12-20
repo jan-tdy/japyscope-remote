@@ -152,7 +152,7 @@ def _select_asset(release: dict) -> tuple[dict, str]:
     asset = archives[0]
     if Path(asset.get("name", "")).name != asset.get("name"):
         raise UpdateError("unsafe release asset name")
-    digest = asset.get("digest", "")
+    digest = asset.get("digest") or ""  # GitHub sends null for assets that predate digests
     if digest.startswith("sha256:"): return asset, digest[len("sha256:"):]
     checksum_name = asset["name"] + ".sha256"
     checksum = next((a for a in release.get("assets", []) if a.get("name") == checksum_name), None)
@@ -197,7 +197,7 @@ def _select_precompiled_venv_asset(release: dict, tag: str, codename: str, arch:
     expected_name = f"{VENV_ASSET_PREFIX}{codename}-{arch}-{tag}.tar.gz"
     asset = next((a for a in release.get("assets", []) if a.get("name") == expected_name), None)
     if asset is None: return None
-    digest = asset.get("digest", "")
+    digest = asset.get("digest") or ""  # GitHub sends null for assets that predate digests
     if digest.startswith("sha256:"): return asset, digest[len("sha256:"):]
     checksum_name = asset["name"] + ".sha256"
     checksum = next((a for a in release.get("assets", []) if a.get("name") == checksum_name), None)
