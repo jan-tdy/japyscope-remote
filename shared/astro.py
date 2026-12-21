@@ -23,7 +23,10 @@ def _sexagesimal_tokens(value: str) -> Optional[tuple[float, list[float]]]:
     tokens = re.findall(r"[0-9]+(?:\.[0-9]+)?", value)  # ASCII only: \d also matches e.g. Arabic-Indic digits
     if not tokens:
         return None
-    return sign, [float(t) for t in tokens]
+    numbers = [float(token) for token in tokens]
+    if not all(map(math.isfinite, numbers)):
+        return None
+    return sign, numbers
 
 
 def ra_to_degrees(ra: str) -> Optional[float]:
@@ -42,7 +45,8 @@ def ra_to_degrees(ra: str) -> Optional[float]:
         h = nums[0] if nums else 0.0
         m = nums[1] if len(nums) > 1 else 0.0
         s = nums[2] if len(nums) > 2 else 0.0
-        return (sign * (h + m / 60 + s / 3600) * 15) % 360
+        degrees = sign * (h + m / 60 + s / 3600) * 15
+        return degrees % 360 if math.isfinite(degrees) else None
     return (sign * nums[0]) % 360
 
 
@@ -167,7 +171,10 @@ def altitude_degrees(
 ) -> float:
     """Topocentric altitude, in degrees, of (`ra_deg`, `dec_deg`) for an
     observer at (`latitude_deg`, `longitude_deg` east-positive) at
-    `when_epoch` (Unix timestamp, i.e. `ControllerUI.clock()`)."""
+    `when_epoch` (Unix timestamp, i.e. `ControllerUI.clock()`).
+    Raises `ValueError` on non-finite inputs."""
+    if not all(map(math.isfinite, (ra_deg, dec_deg, latitude_deg, longitude_deg, when_epoch))):
+        raise ValueError("Coordinates and timestamp must be finite")
     hour_angle = _hour_angle_radians(ra_deg, longitude_deg, when_epoch)
     lat = math.radians(latitude_deg)
     dec = math.radians(dec_deg)
@@ -245,7 +252,10 @@ def ra_dec_from_alt_az(
     (round-trip verified to floating-point noise) -- this is already in
     the equinox of date (uses the current sidereal time directly, not a
     catalog epoch), so unlike catalog RA/Dec it must NOT be passed through
-    `precess_j2000_to_date()` again."""
+    `precess_j2000_to_date()` again.
+    Raises `ValueError` on non-finite inputs."""
+    if not all(map(math.isfinite, (alt_deg, az_deg, latitude_deg, longitude_deg, when_epoch))):
+        raise ValueError("Coordinates and timestamp must be finite")
     alt = math.radians(alt_deg)
     az = math.radians(az_deg)
     lat = math.radians(latitude_deg)
@@ -284,7 +294,10 @@ def precess_j2000_to_date(ra_deg: float, dec_deg: float, when_epoch: float) -> t
 
     Standard low-precision precession (Meeus, *Astronomical Algorithms*
     2nd ed., ch. 21, IAU 1976 model) -- accurate to a few arcseconds over
-    a century, far more than this device needs."""
+    a century, far more than this device needs.
+    Raises `ValueError` on non-finite inputs."""
+    if not all(map(math.isfinite, (ra_deg, dec_deg, when_epoch))):
+        raise ValueError("Coordinates and timestamp must be finite")
     when_utc = datetime.fromtimestamp(when_epoch, tz=timezone.utc)
     jd = _julian_date(when_utc)
     t = (jd - 2451545.0) / 36525.0  # Julian centuries since J2000.0

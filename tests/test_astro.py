@@ -26,6 +26,25 @@ def test_ra_dec_return_none_for_garbage():
     assert astro.dec_to_degrees("") is None
 
 
+@pytest.mark.parametrize("bad_value", [math.nan, math.inf, -math.inf])
+@pytest.mark.parametrize("transform, args", [
+    (astro.altitude_degrees, (15.0, 20.0, 45.0, 10.0, 1_700_000_000.0)),
+    (astro.ra_dec_from_alt_az, (15.0, 20.0, 45.0, 10.0, 1_700_000_000.0)),
+    (astro.precess_j2000_to_date, (15.0, 20.0, 1_700_000_000.0)),
+])
+def test_transforms_reject_nonfinite_input(transform, args, bad_value):
+    for index in range(len(args)):
+        with pytest.raises(ValueError, match="finite"):
+            transform(*args[:index], bad_value, *args[index + 1:])
+
+
+def test_coordinate_parsers_reject_overflow():
+    oversized = "9" * 400
+    assert astro.ra_to_degrees(oversized) is None
+    assert astro.dec_to_degrees(oversized) is None
+    assert astro.ra_to_degrees("1" + "0" * 308 + "h") is None
+
+
 def test_altitude_is_90_at_zenith():
     when_epoch = 1_700_000_000.0
     when_utc = datetime.datetime.fromtimestamp(when_epoch, tz=datetime.timezone.utc)
