@@ -43,6 +43,8 @@ async function webUiFrame(page) {
     const result = await page.evaluate(async () => {
       const api = window.japyscope;
       await api.ready;
+      // `ready` fires when the Python side is up; the first frame arrives a moment later.
+      while (!api.screen()) await new Promise((resolve) => setTimeout(resolve, 50));
       const first = api.screen().lines;
       await api.pressSequence(["ENC_DOWN", "ENC_DOWN", "ENC_DOWN", "ENC_PUSH", "ENC_PUSH"]);
       const code = (await api.waitForText("access code")).lines[1];
