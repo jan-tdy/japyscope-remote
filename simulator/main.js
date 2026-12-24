@@ -22,6 +22,9 @@ let resolveReady;
 const readyPromise = new Promise((resolve) => { resolveReady = resolve; });
 const pendingHttp = new Map();
 let nextHttpId = 1;
+// Names this tab's Web UI under app/<pageId>/, so the service worker routes the iframe's
+// requests to this tab and not to another simulator tab of the same site (#390).
+const pageId = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 function fail(text) {
   loading.textContent = text;
@@ -110,7 +113,7 @@ function startWorker(prefix) {
     } else if (message.type === "ready") {
       loading.hidden = true;
       document.getElementById("app").hidden = false;
-      document.getElementById("webui").src = "app/";
+      document.getElementById("webui").src = `app/${pageId}/`;
       resolveReady(api);
     }
   };
@@ -180,6 +183,11 @@ function forwardWebRequests() {
   navigator.serviceWorker.addEventListener("message", (event) => {
     const { method, path, contentType, body } = event.data;
     const port = event.ports[0];
+    if (event.data.pageId !== pageId) {
+      // Another simulator tab's request: say so at once instead of leaving it to time out.
+      port.postMessage({ notMine: true });
+      return;
+    }
     const id = nextHttpId++;
     pendingHttp.set(id, (reply) => port.postMessage(reply, [reply.body.buffer]));
     worker.postMessage({ type: "http", id, method, path, contentType, body }, [body]);
@@ -213,7 +221,7 @@ async function main() {
     navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true });
     setTimeout(resolve, 2000);
   });
-  const prefix = new URL("app", registration.scope).pathname;
+  const prefix = new URL("app/" + pageId, registration.scope).pathname;
   startWorker(prefix);
   forwardWebRequests();
 }
