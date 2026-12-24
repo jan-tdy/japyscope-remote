@@ -51,12 +51,20 @@ jobs:
 
       - name: Resolve INDI ref
         id: ref
+        env:
+          INPUT_REF: ${{ inputs.indi_ref }}
         run: |
           set -euo pipefail
           if [[ "${GITHUB_REF_TYPE}" == tag ]]; then
             ref="${GITHUB_REF_NAME#libindi-armhf-}"
           else
-            ref="${{ inputs.indi_ref }}"
+            ref="${INPUT_REF}"
+          fi
+          # The value is interpolated into shell and QEMU commands below; a git tag may
+          # contain $ ( ) ; and backticks, so only plain ref characters are accepted.
+          if [[ ! "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            echo "Unsafe INDI ref: refusing to build" >&2
+            exit 1
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
