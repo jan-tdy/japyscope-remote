@@ -54,6 +54,7 @@ def test_downgrade_guard_logic_blocks_mismatch_and_force_overrides():
 set -euo pipefail
 force={1 if force else 0}
 version={version!r}
+script_dir={str(ROOT / "install")!r}
 {guard.replace("/opt/japyscope/current", str(current))}
 echo NOT-BLOCKED
 """
@@ -84,6 +85,53 @@ echo NOT-BLOCKED
         result = run_guard(make(tmp / "same"), version="v0.7.0", force=False, active_dir_name="v0.7.0")
         assert result.returncode == 0, result.stderr
         assert "NOT-BLOCKED" in result.stdout
+
+
+def test_guard_allows_a_newer_checkout_after_git_pull_and_blocks_only_older_ones(tmp_path):
+    # #400: the documented `git pull && sudo install/install.sh` always has a
+    # checkout version different from (newer than) the active release.
+    installer = read("install/install.sh")
+    start = installer.index("if [[ $force -eq 0 && -z ${JAPYSCOPE_VERSION_OVERRIDE:-}")
+    end = installer.index("\nfi\n", start) + len("\nfi")
+    guard = installer[start:end]
+
+    def run_guard(name, version, active):
+        base = tmp_path / name
+        release = base / "releases" / active
+        release.mkdir(parents=True)
+        (base / "current").symlink_to(release)
+        script = f"""
+set -euo pipefail
+force=0
+version={version!r}
+script_dir={str(ROOT / "install")!r}
+{guard.replace("/opt/japyscope/current", str(base / "current"))}
+echo NOT-BLOCKED
+"""
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+
+    for index, (version, active) in enumerate([
+        ("v0.6.0-20-gbbbbbbb", "v0.6.0-12-gaaaaaaa"),
+        ("v0.7.0", "v0.6.0"),
+        ("V0.48.0", "V0.47.0"),
+        ("0123abc", "v0.6.0"),  # unparseable checkout version: treated as an update
+    ]):
+        result = run_guard(f"newer{index}", version, active)
+        assert result.returncode == 0, (version, active, result.stderr)
+        assert "NOT-BLOCKED" in result.stdout
+
+    for index, (version, active) in enumerate([("v0.6.0", "v0.7.0"), ("V0.47.0", "v0.48.0")]):
+        result = run_guard(f"older{index}", version, active)
+        assert result.returncode == 1, (version, active, result.stdout)
+        assert "Refusing to switch" in result.stderr
+
+
+def test_installer_shares_the_update_lock_and_waits_for_an_idle_mount():
+    installer = read("install/install.sh")
+    assert "/opt/japyscope/.update.lock" in installer and "flock -w" in installer  # #403
+    assert ".current.new" not in installer  # update.py's temp name; install.sh uses its own
+    assert "update.py" in installer and "wait-idle" in installer  # #407
+    assert installer.index("wait-idle") < installer.index("systemctl restart japyscope-app.service")
 
 
 def test_rerun_keeps_the_live_release_without_a_marker_and_removes_a_stale_one(tmp_path):
