@@ -311,6 +311,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         flush_stop_event.set()
         if panel is not None:
             _best_effort("stop browser panel", panel.stop)
+        if display is not None:
+            _best_effort("sleep display", display.sleep)
         if input_hal is not None:
             _best_effort("close input", input_hal.close)
         if indi is not None:

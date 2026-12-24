@@ -11,10 +11,9 @@ debounce could fire again).
 
 Note: RPi.GPIO's setmode()/cleanup() are process-global. If both this class
 and encoder.py's EncoderInput are constructed together (both real), each
-calls GPIO.setmode(GPIO.BCM) — harmless, same mode both times — but
-GPIO.cleanup() with no arguments resets every channel, not just this
-instance's own pins. Not a practical problem today since both are always
-closed together at shutdown, but worth knowing before changing that.
+calls GPIO.setmode(GPIO.BCM) — harmless, same mode both times. close()
+passes its own pins to GPIO.cleanup(): a bare cleanup() would also reset
+the e-paper DC/RST/CS lines owned by the display driver.
 """
 from __future__ import annotations
 
@@ -125,4 +124,5 @@ class KeypadInput(InputHAL):
     def close(self) -> None:
         self._stop.set()
         self._thread.join()
-        self._gpio.cleanup()
+        # Only our own pins: a bare cleanup() also resets the e-paper DC/RST/CS lines.
+        self._gpio.cleanup(ROW_PINS + COL_PINS)

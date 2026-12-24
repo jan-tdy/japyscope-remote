@@ -150,4 +150,4 @@ class EncoderInput(InputHAL):
     def close(self) -> None:
         self._stop.set()
         self._thread.join()
-        self._gpio.cleanup()
+        self._gpio.cleanup([ENC_CLK_PIN, ENC_DT_PIN, ENC_SW_PIN])

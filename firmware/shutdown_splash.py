@@ -33,6 +33,7 @@ def main() -> int:
 
             bitmap = render_shutdown(display.profile)
         display.draw_bitmap(bitmap)
+        display.sleep()
     except (ImportError, NotImplementedError, OSError, TimeoutError) as exc:
         logging.warning("Shutdown splash unavailable: %s", exc)
     return 0
