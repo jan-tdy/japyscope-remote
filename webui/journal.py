@@ -25,7 +25,14 @@ MAILTO_MAX_LENGTH = 1800
 LOG_BUNDLE_UNITS = ["japyscope-app", "japyscope-webui", "japyscope-wifi-ap", "japyscope-splash", "japyscope-update"]
 
 
-_SECRET_RE = re.compile(r"(?i)((?<![a-z])(?:password|passwd|passphrase|psk|secret\w*|token|access[_ -]?code)\s*[=:]\s*)\S+")
+_SECRET_RE = re.compile(
+    r"""(?ix)(
+        (?<![a-z])(?:password|passwd|passphrase|psk|secret\w*|token|access[_ -]?code)["']?\s*[=:]\s*   # key=value, "key": "value"
+      | --(?:password|passwd|passphrase|psk|secret\w*|token)(?:=|\s+)                                  # CLI flags
+      | (?<![a-z])access[_ -]?code\s+                                                                  # "access code 123456"
+      | \bbearer\s+
+    )("[^"]*"|'[^']*'|[^\s,}]+)"""
+)
 
 
 _JOURNAL_LINE_RE = re.compile(

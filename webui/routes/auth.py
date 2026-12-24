@@ -15,7 +15,7 @@ from shared.db import AccessCodeRepo, SettingsRepo, db_session
 from shared.netinfo import hotspot_active
 
 from webui.forms import WIFI_CREDENTIALS_MESSAGE, _json_payload, _text, _wifi_credentials_valid
-from webui.security import auth_required
+from webui.security import auth_required, end_session, session_authenticated, start_session
 from webui.sysinfo import request_access_code_wake
 
 logger = logging.getLogger(__name__)
@@ -66,7 +66,7 @@ def register(app: Flask, wifi_configurator) -> None:
     @app.route("/", methods=["GET", "POST"])
     def login():
         if request.method == "GET":
-            if not session.get("authenticated"):
+            if not session_authenticated():
                 with db_session(app.config["DATABASE"]) as conn:
                     request_access_code_wake(conn)
             return render_template("login.html")
@@ -76,16 +76,14 @@ def register(app: Flask, wifi_configurator) -> None:
         if not ok:
             flash(message, "error")
             return render_template("login.html"), status
-        session.clear()
-        session.permanent = True
-        session["authenticated"] = True
+        start_session()
         session["csrf_token"] = secrets.token_urlsafe(24)
         return redirect(url_for("status"))
 
     @app.route("/logout", methods=["POST"])
     @auth_required
     def logout():
-        session.clear()
+        end_session()
         return redirect(url_for("login"))
 
     @app.route("/setup", methods=["GET", "POST"])
@@ -127,7 +125,7 @@ def register(app: Flask, wifi_configurator) -> None:
 
     @app.route("/api/v1/session")
     def api_session():
-        authenticated = bool(session.get("authenticated"))
+        authenticated = session_authenticated()
         if not authenticated:
             with db_session(app.config["DATABASE"]) as conn:
                 request_access_code_wake(conn)
@@ -140,13 +138,11 @@ def register(app: Flask, wifi_configurator) -> None:
         ok, message, status = consume_access_code(code, request.remote_addr or "unknown")
         if not ok:
             return jsonify(error=message), status
-        session.clear()
-        session.permanent = True
-        session["authenticated"] = True
+        start_session()
         return jsonify(ok=True)
 
     @app.route("/api/v1/logout", methods=["POST"])
     @auth_required
     def api_logout():
-        session.clear()
+        end_session()
         return jsonify(ok=True)

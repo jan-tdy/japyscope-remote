@@ -6,7 +6,7 @@ from flask import Flask, Response, jsonify, render_template, request
 
 from shared.version import current_version
 
-from webui.journal import LOG_BUNDLE_UNITS, build_issue_url, build_log_bundle, build_mailto, collect_journal, parse_journal_entries
+from webui.journal import LOG_BUNDLE_UNITS, build_issue_url, build_log_bundle, build_mailto, collect_journal, parse_journal_entries, redact_secrets
 from webui.security import auth_required
 from webui.sysinfo import get_system_telemetry
 
@@ -32,6 +32,7 @@ def register(app: Flask) -> None:
         }
         active_units = unit_mapping.get(unit_arg, unit_mapping["all"])
         log_text, failure_detail = collect_journal(active_units, lines)
+        log_text = redact_secrets(log_text)
 
         if not log_text:
             header = f"-- No log entries found for {' + '.join(active_units)} (last {lines} lines) --"
@@ -91,6 +92,7 @@ def register(app: Flask) -> None:
         }
         active_units = unit_mapping.get(unit_arg, unit_mapping["all"])
         log_text, failure_detail = collect_journal(active_units, lines)
+        log_text = redact_secrets(log_text)
         if not log_text:
             header = f"-- No log entries found for {' + '.join(active_units)} (last {lines} lines) --"
             log_text = f"{header}\nLog retrieval failed: {failure_detail}" if failure_detail else \

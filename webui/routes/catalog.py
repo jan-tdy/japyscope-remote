@@ -9,7 +9,7 @@ from flask import Flask, Response, abort, flash, jsonify, redirect, render_templ
 
 from shared.db import CatalogRepo, db_session
 
-from webui.catalog_csv import _catalog_csv_rows, _catalog_lookup, _coordinate_error, _item_text_error, _parse_catalog_csv, _safe_download_filename
+from webui.catalog_csv import _catalog_csv_rows, _catalog_full_error, _catalog_lookup, _coordinate_error, _item_text_error, _parse_catalog_csv, _safe_download_filename
 from webui.forms import _json_payload, _text
 from webui.security import auth_required
 
@@ -70,6 +70,10 @@ def register(app: Flask) -> None:
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if repo.get_catalog(catalog_id) is None: abort(404)
+            full_error = _catalog_full_error(repo.count_items(catalog_id), 1)
+            if full_error:
+                flash(f"{name}: {full_error}. Nothing was saved.", "error")
+                return redirect(url_for("catalog"))
             repo.add_item(catalog_id, name, request.form.get("ra", "").strip(), request.form.get("dec", "").strip(), request.form.get("type", "").strip(), request.form.get("note", "").strip())
         return redirect(url_for("catalog"))
 
@@ -147,8 +151,11 @@ def register(app: Flask) -> None:
         with db_session(app.config["DATABASE"]) as conn:
             repo = CatalogRepo(conn)
             if repo.get_catalog(catalog_id) is None: abort(404)
+            full_error = _catalog_full_error(repo.count_items(catalog_id), len(items))
             if not items:
                 flash("Nothing imported: the CSV contains no objects.", "warning")
+            elif full_error:
+                abort(400, full_error)
             elif merge:
                 inserted, updated = repo.merge_items(catalog_id, items)
                 flash(f"Imported {inserted} new object(s), updated {updated} existing.", "ok")
@@ -221,6 +228,9 @@ def register(app: Flask) -> None:
             repo = CatalogRepo(conn)
             if repo.get_catalog(catalog_id) is None:
                 return jsonify(error="Catalog not found"), 404
+            full_error = _catalog_full_error(repo.count_items(catalog_id), 1)
+            if full_error:
+                return jsonify(error=full_error), 409
             item_id = repo.add_item(
                 catalog_id, name,
                 _text(payload.get("ra")).strip(), _text(payload.get("dec")).strip(),
@@ -286,6 +296,9 @@ def register(app: Flask) -> None:
             if not items:
                 counts = {"inserted": 0, "updated": 0} if merge else {"imported": 0}
                 return jsonify(ok=True, warning="Nothing imported: the CSV contains no objects.", **counts)
+            full_error = _catalog_full_error(repo.count_items(catalog_id), len(items))
+            if full_error:
+                return jsonify(error=full_error), 400
             if merge:
                 inserted, updated = repo.merge_items(catalog_id, items)
                 return jsonify(ok=True, inserted=inserted, updated=updated)
