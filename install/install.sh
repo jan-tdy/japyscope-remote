@@ -201,6 +201,15 @@ install -d -o japyscope -g japyscope -m 750 /var/lib/japyscope
 # otherwise always fall back to a timestamp.
 version=${JAPYSCOPE_VERSION_OVERRIDE:-$(git -C "$source_dir" describe --tags --always 2>/dev/null || date -u +%Y%m%d%H%M%S)}
 
+# Share update.py's lock so the OTA timer cannot prune the release directory
+# this script is still building (its _prune() deletes every unmarked release)
+# or race the `current` flip. Held until this script exits.
+exec 9>/opt/japyscope/.update.lock
+if ! flock -w 900 9; then
+  echo "Another JapyScope update is running (/opt/japyscope/.update.lock); try again in a few minutes." >&2
+  exit 1
+fi
+
 # Guard against silently reverting a newer release. install.sh and the OTA
 # updater (install/update.py) share the same /opt/japyscope/current symlink
 # and releases/ directory: if update.py has since advanced current to a
@@ -211,15 +220,23 @@ version=${JAPYSCOPE_VERSION_OVERRIDE:-$(git -C "$source_dir" describe --tags --a
 # skip it for a fresh install (no current symlink yet) and for
 # install-factory.sh's chroot runs (JAPYSCOPE_VERSION_OVERRIDE set), which
 # have no current symlink of their own to compare against.
+# Only an older (or equal-but-different) checkout is refused: after a
+# `git pull` the checkout is newer than the active release, which is exactly
+# the documented update path. update.py's version ordering decides; versions
+# it cannot parse (a bare hash, a timestamp) count as an update.
 if [[ $force -eq 0 && -z ${JAPYSCOPE_VERSION_OVERRIDE:-} && -L /opt/japyscope/current ]]; then
   active_version=$(basename "$(readlink -f /opt/japyscope/current)")
-  if [[ -n $active_version && $active_version != "$version" ]]; then
+  if [[ -n $active_version && $active_version != "$version" ]] && ! python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import update
+sys.exit(0 if update._is_update(sys.argv[2], sys.argv[3]) else 1)
+' "$script_dir" "$version" "$active_version"; then
     echo "Refusing to switch /opt/japyscope/current from '$active_version' to '$version'." >&2
-    echo "This checkout ($source_dir) resolves to a different version than what's currently" >&2
+    echo "This checkout ($source_dir) resolves to an OLDER version than what's currently" >&2
     echo "active on this device — often because an OTA update (japyscope-update.timer)" >&2
-    echo "already advanced it past this checkout, or because this checkout just needs a" >&2
-    echo "'git pull'. Update this checkout first, or re-run with --force if you really mean" >&2
-    echo "to switch this device to '$version'." >&2
+    echo "already advanced it past this checkout. Run 'git pull' (or fetch the newer tag)" >&2
+    echo "first, or re-run with --force if you really mean to switch this device to '$version'." >&2
     exit 1
   fi
 fi
@@ -261,8 +278,8 @@ else
   chown -R root:root "$release_dir"
   touch "$marker"
 fi
-ln -sfn "$release_dir" /opt/japyscope/.current.new
-mv -Tf /opt/japyscope/.current.new /opt/japyscope/current
+ln -sfn "$release_dir" /opt/japyscope/.current.install
+mv -Tf /opt/japyscope/.current.install /opt/japyscope/current
 
 if [[ ! -f /etc/japyscope/environment ]]; then
   secret=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
@@ -360,6 +377,15 @@ fi
 systemctl enable "${enable_units[@]}"
 if systemd_is_live; then
   if [[ $no_ap -eq 0 ]]; then systemctl restart japyscope-wifi-ap.service; fi
+  # Restarting the controller mid-slew would drop the jog/goto; wait for an
+  # idle mount first, the same as the OTA path (gives up after 10 minutes).
+  (
+    set -a
+    # shellcheck disable=SC1091
+    [[ -r /etc/japyscope/environment ]] && . /etc/japyscope/environment
+    set +a
+    python3 "$script_dir/update.py" wait-idle
+  ) || echo "Could not check whether the mount is idle; restarting anyway." >&2
   systemctl restart japyscope-app.service japyscope-webui.service
   # Not "restart": this unit only ever runs /bin/true and stays active
   # (RemainAfterExit) — its real work is ExecStop, which must fire when

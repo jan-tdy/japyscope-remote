@@ -1,3 +1,4 @@
+import subprocess
 import io
 import tarfile
 from pathlib import Path
@@ -533,7 +534,7 @@ def test_sync_system_files_runs_the_release_script(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(update_module.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)))
     Updater._sync_system_files(release)
-    assert calls == [(["bash", str(script)], {"check": True, "timeout": 30})]
+    assert calls == [(["bash", str(script)], {"check": True, "timeout": 120})]
 
 
 def test_sync_system_files_required_raises_when_script_missing(tmp_path):
@@ -764,6 +765,9 @@ def test_run_scoped_reports_failure_for_unexpected_exception_types(monkeypatch, 
     ("v1.2.3.4", "v1.2.3", True),
     ("nightly-2", "nightly-1", True),  # not versions: any different tag is an update
     ("v1.0.0", "nightly-1", True),
+    ("V0.48.0", "V0.47.0", True),   # release.yml accepts an uppercase V prefix
+    ("V0.47.0", "v0.48.0", False),
+    ("v0.48.0", "V0.47.0", True),
 ])
 def test_is_update_only_accepts_newer_versions(tag, current, expected):
     assert update_module._is_update(tag, current) is expected
@@ -959,3 +963,58 @@ def test_apply_syncs_system_files_only_after_the_release_is_live(tmp_path, monke
     monkeypatch.setattr(updater, "_sync_system_files", lambda *_a, **_k: calls.append(f"sync:{updater.current.resolve().name}"))
     updater.apply()
     assert calls == ["flip", "sync:new"]
+
+
+def test_wait_idle_action_returns_once_the_mount_is_idle(monkeypatch, capsys):
+    monkeypatch.setattr(update_module, "_mount_is_busy", lambda: False)
+    assert update_module.main(["wait-idle"]) == 0
+    assert "mount idle" in capsys.readouterr().out
+
+
+def _fail_pip(monkeypatch, calls):
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if "pip" in cmd:
+            raise subprocess.CalledProcessError(1, cmd)
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(update_module.subprocess, "run", run)
+
+
+def test_failure_before_the_flip_leaves_the_running_release_alone(tmp_path, monkeypatch):
+    # #402: a pip timeout must not mark the tag rolled back (which would skip
+    # the release until another tag appears) nor restart the controller.
+    calls = []
+    updater, target = _apply_with_fake_release(tmp_path, monkeypatch, lambda: None)
+    _fail_pip(monkeypatch, calls)
+    with pytest.raises(UpdateError, match="before going live"):
+        updater.apply()
+    assert not any(cmd[:2] == ["systemctl", "restart"] for cmd in calls)
+    assert not updater._rolled_back_marker.exists()
+    assert not target.exists()
+    assert updater.current.resolve().name == "old"
+    assert updater._is_new_release("new", "old")
+
+
+def test_rollback_still_restarts_and_records_failure_when_resync_times_out(tmp_path, monkeypatch):
+    # #401: TimeoutExpired from the rollback's sync-system-files.sh must not
+    # escape the handler before the status and the restart.
+    calls, statuses = [], []
+    def unhealthy():
+        raise UpdateError("not healthy")
+    updater, _target = _apply_with_fake_release(tmp_path, monkeypatch, unhealthy)
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[:1] == ["bash"] and "old" in cmd[1]:
+            raise subprocess.TimeoutExpired(cmd, 120)
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(update_module.subprocess, "run", run)
+    (updater.current.resolve() / "install").mkdir()
+    (updater.current.resolve() / "install" / "sync-system-files.sh").touch()
+    monkeypatch.setattr(update_module, "_write_update_status", lambda **fields: statuses.append(fields))
+    with pytest.raises(UpdateError, match="rolled back"):
+        updater.apply()
+    restart = ["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"]
+    assert calls.count(restart) == 2  # the new release's, then the rollback's
+    assert statuses[-1]["status"] == "failed" and statuses[-1]["phase"] == "rolled_back"
+    assert updater.current.resolve().name == "old"

@@ -86,7 +86,7 @@ def _write_update_status(**fields: str) -> None:
         logger.warning("could not write update status to shared.db: %s", exc)
 
 
-_VERSION_RE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:([-+.])(.+))?")
+_VERSION_RE = re.compile(r"[vV]?(\d+)\.(\d+)\.(\d+)(?:([-+.])(.+))?")
 _DESCRIBE_RE = re.compile(r"\d+-g[0-9a-f]+")  # `git describe`: N commits past the tag
 
 
@@ -622,8 +622,22 @@ class Updater:
                     logger.warning("could not mark %s as completely installed: %s", tag, exc)
             except (OSError, subprocess.SubprocessError, UpdateError) as exc:
                 logger.error("OTA-003 new release failed health check; rolling back: %s", exc)
+                if previous is not None and not self._is_live(target):
+                    # Failed while building (pip timeout, venv, compileall) or
+                    # during the flip itself: nothing live changed. Discard the
+                    # half-built release, but do not mark the tag as rolled
+                    # back (that would skip it until a different tag appears)
+                    # and do not restart the running controller for nothing.
+                    shutil.rmtree(target, ignore_errors=True)
+                    _write_update_status(status="failed", phase="failed", error=str(exc)[:160])
+                    raise UpdateError("OTA-003 update failed before going live; the running release was not changed") from exc
                 if previous is not None:
-                    self._flip(previous)
+                    # Every step is best effort: one failing (or timing out) must
+                    # neither skip the restart nor leave the status "success".
+                    try:
+                        self._flip(previous)
+                    except OSError as flip_exc:
+                        logger.error("could not flip back to %s: %s", previous.name, flip_exc)
                     try:
                         self._rolled_back_marker.write_text(tag)
                     except OSError:
@@ -633,10 +647,16 @@ class Updater:
                     # step existed has no such script, in which case the
                     # new release's sync (which already ran above) is left
                     # in place rather than erroring the rollback over it.
-                    self._sync_system_files(previous, required=False)
+                    try:
+                        self._sync_system_files(previous, required=False)
+                    except (OSError, subprocess.SubprocessError) as sync_exc:
+                        logger.warning("could not re-sync system files for %s: %s", previous.name, sync_exc)
                     _wait_for_mount_idle()
                     _write_update_status(status="failed", phase="rolled_back", error=str(exc)[:160])
-                    subprocess.run(["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"], check=False, timeout=30)
+                    try:
+                        subprocess.run(["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"], check=False, timeout=30)
+                    except (OSError, subprocess.SubprocessError) as restart_exc:
+                        logger.error("could not restart the services after rollback: %s", restart_exc)
                 else:
                     _write_update_status(status="failed", phase="failed", error=str(exc)[:160])
                 raise UpdateError("OTA-003 update failed and was rolled back") from exc
@@ -737,7 +757,16 @@ class Updater:
             if required:
                 raise UpdateError(f"release is missing install/sync-system-files.sh: {release}")
             return
-        subprocess.run(["bash", str(script)], check=required, timeout=30)
+        # 120 s: on a Pi Zero W the daemon-reload and `enable --now` of a unit
+        # the release adds (japyscope-wifi-ap polls for up to 20 s) can pass 30 s.
+        subprocess.run(["bash", str(script)], check=required, timeout=120)
+
+    def _is_live(self, release: Path) -> bool:
+        """Whether `current` already points at `release`."""
+        try:
+            return self.current.resolve() == release.resolve()
+        except OSError:
+            return False
 
     def _flip(self, target: Path) -> None:
         temporary = self.root / ".current.new"
@@ -841,7 +870,7 @@ def run_scoped(root: Path, repo: str, channel: str, api_url: Optional[str] = Non
 
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "apply", "system-upgrade", "run-scoped"))
+    parser.add_argument("action", choices=("check", "apply", "system-upgrade", "run-scoped", "wait-idle"))
     parser.add_argument("--root", type=Path, default=Path("/opt/japyscope"))
     parser.add_argument("--repo", default=None, help="owner/repo (default: read from shared.db, else %s" % DEFAULT_REPO)
     parser.add_argument("--channel", choices=("stable", "prerelease"), default=None, help="default: read from shared.db, else stable")
@@ -851,6 +880,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         if args.action == "system-upgrade":
             _apt_upgrade(); print("system packages upgraded")
+        elif args.action == "wait-idle":
+            _wait_for_mount_idle(); print("mount idle")
         elif args.action == "run-scoped":
             repo, channel = args.repo, args.channel
             if repo is None or channel is None:
