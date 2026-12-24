@@ -20,6 +20,16 @@ function serve() {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
+// The iframe's src is set when the simulator reports ready; its navigation commits a moment later.
+async function webUiFrame(page) {
+  for (let i = 0; i < 150; i++) {
+    const frame = page.frames().find((candidate) => candidate.url().includes("/app/"));
+    if (frame) return frame;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error("the Web UI iframe never loaded");
+}
+
 (async () => {
   const server = await serve();
   const browser = await chromium.launch();
@@ -46,8 +56,8 @@ function serve() {
       throw new Error("unexpected simulator state: " + JSON.stringify(result));
     }
     // The service worker must not push the Web UI iframe into quirks mode (#391).
-    const webui = page.frames().find((frame) => frame.url().includes("/app/"));
-    const mode = webui ? await webui.evaluate(() => document.compatMode) : "no iframe";
+    const webui = await webUiFrame(page);
+    const mode = await webui.evaluate(() => document.compatMode);
     if (mode !== "CSS1Compat") throw new Error("Web UI iframe is not in standards mode: " + mode);
     // A second simulator tab must not answer for the first tab's Web UI iframe (#390): the
     // first tab is signed in, the second one is not.
@@ -57,7 +67,7 @@ function serve() {
     await second.goto(url);
     await second.waitForSelector("#app:not([hidden])", { timeout: 240000 });
     await second.evaluate(() => window.japyscope.ready);
-    const secondFrame = second.frames().find((frame) => frame.url().includes("/app/"));
+    const secondFrame = await webUiFrame(second);
     const secondStatus = await secondFrame.evaluate(async () => (await (await fetch("status")).text()));
     if (secondStatus.includes("Mount Status")) throw new Error("second tab answered with the first tab's session");
     if (!(await statusInFirstTab()).includes("Mount Status")) throw new Error("first tab's Web UI was taken over by the second tab");
