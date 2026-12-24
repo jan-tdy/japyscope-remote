@@ -137,7 +137,16 @@ class DevToolsMixin:
         self.state.dev_message = list(lines)
         self._set("DEV_MESSAGE")
 
+    def _host_action_blocked(self) -> bool:
+        """True (after telling the user) in simulation mode, where host commands must not run."""
+        if not self.simulated:
+            return False
+        self._devtools_message(["Disabled in", "simulation mode"])
+        return True
+
     def _devtools_ssh(self) -> None:
+        if self._host_action_blocked():
+            return
         try:
             subprocess.run(["sudo", "/bin/systemctl", "enable", "--now", "ssh"], check=True, timeout=10)
             status = "SSH enabled"
@@ -161,6 +170,8 @@ class DevToolsMixin:
         self._set("WIFI_SWITCH_SELECT", index)
 
     def _devtools_wifi_switch(self, slot: str) -> None:
+        if self._host_action_blocked():
+            return
         # Only secondary needs a guard: it's the one slot JapyScope actually
         # creates, so nothing-saved-yet is a real "can't do this". Primary
         # is deliberately never gated on knowing its SSID — switching to it
@@ -185,6 +196,8 @@ class DevToolsMixin:
         as the other synchronous sudo'd Dev Tools actions, but longer
         (~8s) since it's a real radio scan; the message painted first is
         the only feedback until it's done."""
+        if self._host_action_blocked():
+            return
         self.state.dev_message = ["Scanning Bluetooth...", "(about 8 seconds)"]
         self._set("DEV_MESSAGE")
         try:
@@ -208,6 +221,8 @@ class DevToolsMixin:
         self._set("BT_SCAN_SELECT")
 
     def _devtools_bluetooth_pair(self, mac: str, name: str) -> None:
+        if self._host_action_blocked():
+            return
         try:
             subprocess.run(
                 ["sudo", "/usr/local/sbin/japyscope-bluetooth-mount", "pair", mac],
@@ -227,6 +242,8 @@ class DevToolsMixin:
         return scripts.list_custom_scripts()
 
     def _run_custom_script(self, name: str) -> None:
+        if self._host_action_blocked():
+            return
         path = scripts.custom_scripts_dir() / name
         try:
             subprocess.Popen(["/bin/sh", str(path)], cwd=str(path.parent))
@@ -245,6 +262,8 @@ class DevToolsMixin:
             return []
 
     def _run_official_script(self, name: str) -> None:
+        if self._host_action_blocked():
+            return
         # Fire-and-forget, same as _run_custom_script — the privileged
         # helper does its own download+checksum-verify+execute inline
         # before this returns, which can take a while (network fetch

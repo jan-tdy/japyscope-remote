@@ -7,8 +7,10 @@ so it binds to loopback by default and refuses cross-origin requests.
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import logging
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -26,16 +28,38 @@ _STATIC = {
     "/panel.css": ("panel.css", "text/css; charset=utf-8"),
     "/panel.js": ("panel.js", "text/javascript; charset=utf-8"),
 }
-_LOOPBACK_HOSTS = {"localhost", "127.0.0.1"}
 _MAX_BODY = 1024
+_REQUEST_TIMEOUT_S = 5.0  # a client that stops sending must not hold a handler thread forever
 
 
 def _hostname(netloc: str) -> str:
-    return netloc.rsplit(":", 1)[0]
+    """The host part of a Host/Origin netloc, without port or IPv6 brackets."""
+    try:
+        return (urlparse("//" + netloc).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _is_loopback_name(name: str) -> bool:
+    if name == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
+
+
+def _is_ip_literal(name: str) -> bool:
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
 
 
 class _Handler(BaseHTTPRequestHandler):
     server: "PanelServer"
+    timeout = _REQUEST_TIMEOUT_S
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         logger.debug("panel: " + format, *args)
@@ -55,8 +79,12 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _origin_allowed(self) -> bool:
         host = self.headers.get("Host", "")
-        if self.server.loopback_only and _hostname(host) not in _LOOPBACK_HOSTS:
-            return False
+        name = _hostname(host)
+        if self.server.loopback_only:
+            if not _is_loopback_name(name):
+                return False
+        elif not (_is_ip_literal(name) or _is_loopback_name(name) or name == socket.gethostname().lower()):
+            return False  # a DNS-rebinding page reaches the panel under its own hostname
         origin = self.headers.get("Origin")
         return origin is None or urlparse(origin).netloc == host
 
@@ -125,7 +153,9 @@ class PanelServer(ThreadingHTTPServer):
     def __init__(self, display: BrowserDisplay, input_hal: BrowserInput, host: str = "127.0.0.1", port: int = 8765):
         self.display = display
         self.input = input_hal
-        self.loopback_only = host in ("127.0.0.1", "localhost")
+        self.loopback_only = _is_loopback_name(host)
+        if ":" in host:  # an IPv6 literal such as ::1
+            self.address_family = socket.AF_INET6
         self._thread: Optional[threading.Thread] = None
         super().__init__((host, port), _Handler)
 

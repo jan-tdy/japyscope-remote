@@ -1305,6 +1305,7 @@ def test_wake_access_code_reuses_a_still_valid_existing_code():
         ui.state.screen = "IDLE"
         ui.state.access_code = "654321"
         ui.state.access_expires = now[0] + 500
+        ui.codes.issue("654321", 500)
         StateRepo(conn).set("wake_access_code", str(now[0]))
         ui.tick()
         assert ui.state.screen == "WIFI_ACCESS"

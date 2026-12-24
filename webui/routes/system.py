@@ -1,7 +1,6 @@
 """Routes: system."""
 from __future__ import annotations
 
-import ipaddress
 import logging
 import subprocess
 
@@ -20,7 +19,7 @@ from shared.db import SettingsRepo, StateRepo, db_session
 from shared.scripts import custom_scripts_dir, list_custom_scripts
 from shared.version import current_version
 
-from webui.forms import WIFI_CREDENTIALS_MESSAGE, _controls_state, _json_payload, _safe_list_official_scripts, _text, _wifi_credentials_valid
+from webui.forms import WIFI_CREDENTIALS_MESSAGE, _controls_state, _json_payload, _safe_list_official_scripts, _text, _wifi_credentials_valid, valid_mount_host
 from webui.security import auth_required
 from webui.sysinfo import SYSTEM_COMMANDS, UPDATE_SCOPES, _update_busy, _update_status
 
@@ -57,9 +56,7 @@ def register(app: Flask, wifi_configurator, action_runner) -> None:
                             )
                 elif action == "configure-mount-wifi":
                     host = request.form.get("mount_wifi_host", "").strip()
-                    try:
-                        ipaddress.ip_address(host)
-                    except ValueError:
+                    if not valid_mount_host(host):
                         flash("Enter a valid IPv4/IPv6 address (e.g. 192.168.4.1 for the mount's own hotspot, or its LAN IP in Station mode).", "error")
                     else:
                         repo.set("mount_wifi_host", host)
@@ -117,9 +114,7 @@ def register(app: Flask, wifi_configurator, action_runner) -> None:
                     return jsonify(ok=True, message=f"Secondary network saved as {ssid}.")
                 if action == "configure-mount-wifi":
                     host = _text(payload.get("mount_wifi_host")).strip()
-                    try:
-                        ipaddress.ip_address(host)
-                    except ValueError:
+                    if not valid_mount_host(host):
                         return jsonify(error="Enter a valid IPv4/IPv6 address."), 400
                     repo.set("mount_wifi_host", host)
                     return jsonify(ok=True, message=f"Mount WiFi IP saved as {host}.")

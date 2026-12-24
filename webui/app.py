@@ -13,7 +13,7 @@ from flask import Flask, jsonify, request, send_from_directory, session
 from shared.db import AccessCodeRepo, SettingsRepo, db_session
 from webui.forms import _RowIdConverter
 from webui.routes import auth, catalog, connectors, diagnostics, settings, status, system
-from webui.security import verify_csrf
+from webui.security import session_authenticated, verify_csrf
 from webui.alerts import _fatal_alert
 from webui.sysinfo import _default_action_runner, _default_wifi_configurator, get_system_telemetry
 
@@ -40,9 +40,11 @@ def create_app(
         SESSION_COOKIE_SAMESITE="Lax",
         # 14 days: long enough that a legitimate user (Android app or browser) isn't bounced back
         # to the access-code screen between visits, short enough to bound a stolen cookie's
-        # lifetime. A `japyscope-webui` service restart (new random SECRET_KEY, see below)
-        # invalidates every outstanding session regardless of this.
+        # lifetime; webui.security enforces it as an absolute limit from the signed `iat`
+        # stamp and records logged-out session ids server side (the cookie is stateless).
+        # JAPYSCOPE_SECRET_KEY is persistent (install.sh), so a restart does not end sessions.
         PERMANENT_SESSION_LIFETIME=timedelta(days=14),
+        SESSION_REFRESH_EACH_REQUEST=False,
         # release.yml packs the signed Android app into the release tree next to webui/.
         ANDROID_APP_DIR=os.environ.get(
             "JAPYSCOPE_ANDROID_APP_DIR",
@@ -57,6 +59,17 @@ def create_app(
             logging.getLogger().setLevel(logging.DEBUG)
     app.before_request(verify_csrf)
 
+    @app.after_request
+    def security_headers(response):
+        # SAMEORIGIN, not DENY: the browser simulator (simulator/) shows this UI in a same-origin iframe.
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'self'")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        if request.endpoint != "static":  # pages, logs and API replies must not sit in a shared browser cache
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
+
     @app.errorhandler(413)
     def payload_too_large(error):
         # The Android app (and any API client) expects JSON errors, not Werkzeug's HTML page.
@@ -68,7 +81,7 @@ def create_app(
     def common_template_values():
         token = session.setdefault("csrf_token", secrets.token_urlsafe(24))
         fatal_alert = None
-        if session.get("authenticated"):
+        if session_authenticated():
             with db_session(app.config["DATABASE"]) as conn:
                 fatal_alert = _fatal_alert(conn)
         return {

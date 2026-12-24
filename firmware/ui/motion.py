@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import math
 import subprocess
+from dataclasses import replace
 from typing import Optional
 
 from shared import astro
@@ -290,8 +291,9 @@ class MotionMixin:
         self._set("ALIGN_STAR_PICK" if s.align_points < 2 else "ALIGN_MORE")
 
     def _confirm_slew(self, obj: SearchResult, return_screen: str) -> None:
-        obj = self._with_live_alt(obj)
+        obj = self._with_live_alt(replace(obj, alt=None))  # list items carry the altitude from when the list opened
         self.state.selected = obj; self.state.return_screen = return_screen
+        self.state.return_index = self.state.index
         if not self._truth(self.runtime.get("aligned", "false")) or (obj.alt is not None and obj.alt < 0): self._set("WARN")
         else: self._begin_slew()
 

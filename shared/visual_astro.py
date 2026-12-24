@@ -93,6 +93,8 @@ class VisualAstroClient:
             if not response.ok:
                 return None
             data = response.json()
+            if not isinstance(data, dict):
+                return None
             pairing_id, code = data.get("pairing_id"), data.get("code")
             if not isinstance(pairing_id, str) or not isinstance(code, str):
                 return None
@@ -111,7 +113,14 @@ class VisualAstroClient:
             if not response.ok:
                 return PairFetchResult(status="expired" if response.status_code == 404 else "pending")
             data = response.json()
-            return PairFetchResult(status=data.get("status", "pending"), device_token=data.get("device_token"))
+            if not isinstance(data, dict):
+                return PairFetchResult(status="pending")
+            status, token = data.get("status", "pending"), data.get("device_token")
+            if not isinstance(status, str):
+                status = "pending"
+            if not isinstance(token, str) or not token:
+                token = None
+            return PairFetchResult(status=status, device_token=token)
         except (requests.RequestException, ValueError) as exc:
             logger.warning("Visual Astro pair-fetch failed: %s", exc)
             return PairFetchResult(status="pending")

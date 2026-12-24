@@ -32,6 +32,16 @@ def _safe_download_filename(name: str, extension: str) -> str:
 CATALOG_TEXT_MAX_LENGTH = 1000  # type and note; the CSV importer rejects longer fields
 
 
+MAX_CATALOG_ITEMS = 5000  # /catalog and /api/v1/catalog render every item; the Pi Zero W has 512 MB
+
+
+def _catalog_full_error(existing: int, adding: int) -> Optional[str]:
+    """Why `adding` more objects would not fit into a catalog holding `existing`."""
+    if existing + adding > MAX_CATALOG_ITEMS:
+        return f"A catalog holds at most {MAX_CATALOG_ITEMS} objects ({existing} already in this one)"
+    return None
+
+
 _CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 

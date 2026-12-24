@@ -252,7 +252,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 return 0
             ui = ControllerUI(
                 display, input_hal, indi, conn, backlight=backlight, indi_manager=manager,
-                power_control=None if args.simulate else _poweroff,
+                power_control=None if args.simulate else _poweroff, simulated=args.simulate,
             )
             # Started only now, not at the top of main() -- the db_session
             # above has already created the schema (or confirmed it exists)

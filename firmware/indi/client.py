@@ -107,8 +107,9 @@ def _format_ra(hours: float) -> str:
 
 
 def _format_dec(degrees: float) -> str:
-    sign = "+" if degrees >= 0 else "-"
-    d, rest = divmod(round(abs(degrees) * 36000), 36000)
+    tenths = round(abs(degrees) * 36000)
+    sign = "-" if degrees < 0 and tenths else "+"  # never "-00°00′00.0″"
+    d, rest = divmod(tenths, 36000)
     m, s = divmod(rest, 600)
     return f"{sign}{d:02d}°{m:02d}′{s / 10:04.1f}″"
 
@@ -293,10 +294,15 @@ class IndiClient:
             try:
                 latitude = float(self.settings.get("latitude", "0.0"))
                 longitude = float(self.settings.get("longitude", "0.0"))
-                now = self.clock()
-                ra_deg = ra_hours * 15.0
-                alt = astro.altitude_degrees(ra_deg, dec_deg, latitude, longitude, now)
-                az = astro.azimuth_degrees(ra_deg, dec_deg, latitude, longitude, now)
+                # The untouched 0/0 default or an out-of-range value is "no site":
+                # alt/az would be meaningless numbers, so they stay at the placeholder.
+                if (math.isfinite(latitude) and math.isfinite(longitude)
+                        and -90.0 <= latitude <= 90.0 and -180.0 <= longitude <= 180.0
+                        and (latitude, longitude) != (0.0, 0.0)):
+                    now = self.clock()
+                    ra_deg = ra_hours * 15.0
+                    alt = astro.altitude_degrees(ra_deg, dec_deg, latitude, longitude, now)
+                    az = astro.azimuth_degrees(ra_deg, dec_deg, latitude, longitude, now)
             except (TypeError, ValueError) as exc:
                 logger.debug("could not compute alt/az from INDI RA/Dec: %s", exc)
 

@@ -35,8 +35,7 @@ def register(app: Flask) -> None:
                         "settings.html", settings=values, hardware_components=HARDWARE_COMPONENTS,
                         menu_items=_menu_items(repo),
                     ), 400
-                for key, value in {**submitted, **toggles}.items():
-                    repo.set(key, value)
+                repo.set_many({**submitted, **toggles})
                 # Applies to this process immediately -- the controller is a
                 # separate process that picks up the same setting on its own
                 # slow poll (see ControllerUI._poll_debug_logging()).
@@ -95,8 +94,7 @@ def register(app: Flask) -> None:
                 # Only what the client sent is written: a partial update must
                 # not switch off the toggles it left out.
                 toggles = {key: values_in[key] for key in TOGGLE_FIELDS if key in values_in}
-                for key, value in {**submitted, **toggles}.items():
-                    repo.set(key, value)
+                repo.set_many({**submitted, **toggles})
                 if "debug_logging" in toggles:
                     _apply_debug_logging(toggles["debug_logging"] == "1")
             return jsonify(settings=_public_settings(repo), hardware_components=list(HARDWARE_COMPONENTS))

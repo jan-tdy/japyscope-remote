@@ -1,9 +1,11 @@
 """Request parsing and validation shared by the HTML pages and the JSON API."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import math
+import re
 import subprocess
 import unicodedata
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -176,6 +178,27 @@ def _controls_state(repo: SettingsRepo) -> dict:
     }
 
 
+_PLAIN_NUMBER_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
+_IPV6_SCOPE_RE = re.compile(r"[A-Za-z0-9_.-]{1,15}")
+MOUNT_HOST_MAX_LENGTH = 45
+
+
+def valid_mount_host(host: str) -> bool:
+    """An IPv4/IPv6 literal, optionally with a short interface scope ("fe80::1%wlan0").
+    The value ends up in an indi_setprop argument, so the scope is kept to plain
+    interface-name characters and the whole string to the length of the form field."""
+    if not host or len(host) > MOUNT_HOST_MAX_LENGTH:
+        return False
+    address, _, scope = host.partition("%")
+    if "%" in scope:
+        return False
+    try:
+        ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return not scope or (":" in address and _IPV6_SCOPE_RE.fullmatch(scope) is not None)
+
+
 def validate_settings_form(form) -> tuple[dict[str, str], list[str]]:
     """The submitted editable settings (fields left out of the form are not
     touched) and one error message per invalid field."""
@@ -184,11 +207,11 @@ def validate_settings_form(form) -> tuple[dict[str, str], list[str]]:
     for key, (label, low, high, high_exclusive) in SETTINGS_NUMBER_RANGES.items():
         if key not in values:
             continue
-        try:
-            number = float(values[key])
-        except ValueError:
+        # float() also accepts "1_0" and non-ASCII digits, which then read back as blank.
+        if _PLAIN_NUMBER_RE.fullmatch(values[key]) is None:
             errors.append(f"{label} must be a number.")
             continue
+        number = float(values[key])
         if not math.isfinite(number) or number < low or (number >= high if high_exclusive else number > high):
             upper = f"below {high:g}" if high_exclusive else f"at most {high:g}"
             errors.append(f"{label} must be at least {low:g} and {upper}.")

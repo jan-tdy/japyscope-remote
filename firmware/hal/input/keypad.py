@@ -112,7 +112,15 @@ class KeypadInput(InputHAL):
                 self._update_key(KEY_LAYOUT[row_idx][col_idx], pressed, now)
 
     def _scan_loop(self) -> None:
-        run_scan_loop(self._stop, self._scan_matrix, _SCAN_INTERVAL_S, "keypad")
+        run_scan_loop(self._stop, self._scan_matrix, _SCAN_INTERVAL_S, "keypad", self._release_all)
+
+    def _release_all(self) -> None:
+        """A failed scan means the real key state is unknown: a held jog key must not stay down."""
+        for key, down in self._active.items():
+            if down:
+                self._queue.put((time.time(), key_up(key)))
+                self._active[key] = False
+                self._raw_pressed[key] = False
 
     def poll(self, timeout: float = 0.1) -> Optional[str]:
         try:
