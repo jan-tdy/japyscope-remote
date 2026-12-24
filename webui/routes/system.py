@@ -247,4 +247,7 @@ def register(app: Flask, wifi_configurator, action_runner) -> None:
                         return jsonify(error=f"Script failed: {name}. Check Diagnostics."), 502
                 else:
                     return jsonify(error="Unknown action"), 400
-            return jsonify(_controls_state(repo))
+            return jsonify(_controls_state(
+                repo,
+                include_official_scripts=request.method == "GET" and request.args.get("scripts") == "official",
+            ))

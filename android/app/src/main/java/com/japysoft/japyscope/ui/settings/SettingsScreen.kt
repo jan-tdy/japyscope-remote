@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +37,7 @@ import com.japysoft.japyscope.data.api.ApiResult
 import com.japysoft.japyscope.data.api.AppSettings
 import com.japysoft.japyscope.data.api.JapyRepository
 import com.japysoft.japyscope.data.api.SettingsNumberField
+import com.japysoft.japyscope.ui.LoadingOrError
 import com.japysoft.japyscope.ui.NumberSettingField
 import kotlinx.coroutines.launch
 
@@ -51,31 +51,35 @@ private val SETTINGS_TAB_FIELDS = listOf<Pair<SettingsNumberField, (AppSettings)
 
 /** Settings tab: values saved together with one Save button (park
  * configuration, the Visual Astro integration threshold, joystick/hardware
- * bring-up). Location and System (Wi-Fi, service restarts, updates, power)
- * moved to the Controls tab -- a menu of one-off actions, not settings
- * saved as a batch. */
+ * bring-up). Location, Wi-Fi and updates live on the Controls tab, and service
+ * restarts and power under More > Power & services -- one-off actions, not
+ * settings saved as a batch. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
     var settings by remember { mutableStateOf<AppSettings?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     suspend fun refresh() {
         when (val result = repository.fetchSettings()) {
-            is ApiResult.Success -> settings = result.value
-            is ApiResult.Failure -> scope.launch { snackbar.showSnackbar(result.message) }
+            is ApiResult.Success -> { settings = result.value; loadError = null }
+            // Before the first success the screen shows the error and a Retry button;
+            // afterwards the data on screen stays and the failure is a snackbar.
+            is ApiResult.Failure -> if (settings == null) loadError = result.message else scope.launch { snackbar.showSnackbar(result.message) }
         }
     }
 
-    LaunchedEffect(Unit) { refresh() }
+    LaunchedEffect(attempt) { refresh() }
 
     val currentSettings = settings
 
     Scaffold(modifier = modifier, topBar = { TopAppBar(title = { Text("Settings") }) }, snackbarHost = { SnackbarHost(snackbar) }) { padding ->
         if (currentSettings == null) {
-            Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { CircularProgressIndicator() }
+            LoadingOrError(loadError, onRetry = { loadError = null; attempt++ }, modifier = Modifier.padding(padding))
             return@Scaffold
         }
 
@@ -130,7 +134,7 @@ fun SettingsScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Text(
-                            "Simulate a component instead of using real hardware. Restart the controller (Controls -> System) after changing these.",
+                            "Simulate a component instead of using real hardware. Restart the controller (More > Power & services) after changing these.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -158,9 +162,15 @@ fun SettingsScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
                 Button(
                     onClick = {
                         saving = true
+                        val sent = draft
                         scope.launch {
-                            val message = when (val result = repository.saveSettings(draft, currentSettings)) {
-                                is ApiResult.Success -> "Settings saved."
+                            val message = when (val result = repository.saveSettings(sent, currentSettings)) {
+                                is ApiResult.Success -> {
+                                    // New baseline even if the refresh below fails, so a field edited
+                                    // back to its old value is still sent next time.
+                                    settings = sent
+                                    "Settings saved."
+                                }
                                 is ApiResult.Failure -> result.message
                             }
                             refresh()

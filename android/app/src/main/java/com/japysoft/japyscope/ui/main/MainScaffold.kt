@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -59,8 +60,8 @@ private enum class MainTab(val label: String) {
     More("More"),
 }
 
-/** The app's main shell once a device is connected and logged in: a 4-tab bottom navigation
- * bar (Home/Catalog/Settings/More), each tab holding its own screen state. */
+/** The app's main shell once a device is connected and logged in: a five-tab bottom navigation
+ * bar (Home/Catalog/Settings/Controls/More). */
 @Composable
 fun MainScaffold(
     device: JapyDevice,
@@ -166,6 +167,10 @@ fun MainScaffold(
                 onLoggedOut = onLoggedOut,
             )
         }
+        // Composed after the tab content so a sub-screen's own BackHandler (which
+        // is enabled only while it is open) takes priority; at a tab's root, Back
+        // goes to Home and only then leaves the app.
+        BackHandler(enabled = tab != MainTab.Home) { tab = MainTab.Home }
         }
         }
     }

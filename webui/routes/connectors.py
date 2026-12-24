@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from urllib.parse import urlsplit
 
 from flask import Flask, flash, jsonify, redirect, render_template, url_for
 
@@ -21,6 +22,17 @@ VISUAL_ASTRO_PAIRING_TTL_SECONDS = 600
 VISUAL_ASTRO_WEB_URL = "https://visastro-dev.bombol.space"
 
 
+def _visual_astro_web_url(settings: SettingsRepo) -> str:
+    """The web app that matches this device's backend: a device pointed at another Visual Astro
+    project (visual_astro_project_url) sets visual_astro_web_url as well. Anything that is not a
+    plain https URL falls back to the default."""
+    configured = (settings.get("visual_astro_web_url", "") or "").strip()
+    parts = urlsplit(configured)
+    if parts.scheme == "https" and parts.hostname and "@" not in parts.netloc:
+        return configured.rstrip("/")
+    return VISUAL_ASTRO_WEB_URL
+
+
 def _visual_astro_client(settings: SettingsRepo) -> VisualAstroClient:
     return VisualAstroClient(
         project_url=settings.get("visual_astro_project_url", "") or VisualAstroClient().project_url,
@@ -38,6 +50,7 @@ def register(app: Flask) -> None:
             auth_failed = linked and settings.get(VISUAL_ASTRO_AUTH_FAILED_SETTING) == "1"
             pairing = TelescopePairingRepo(conn).current()
             queued = TelescopeEventOutboxRepo(conn).count()
+            web_url = _visual_astro_web_url(settings)
         remaining = max(0, int(pairing["expires_at"] - time.time())) if pairing is not None else 0
         return render_template(
             "connectors.html",
@@ -46,7 +59,7 @@ def register(app: Flask) -> None:
             visual_astro_queued=queued,
             visual_astro_code=(pairing["code"] if pairing is not None else None),
             visual_astro_remaining=remaining,
-            visual_astro_web_url=VISUAL_ASTRO_WEB_URL,
+            visual_astro_web_url=web_url,
             device_ip=_local_ip(),
         )
 
@@ -119,6 +132,7 @@ def register(app: Flask) -> None:
                 {"object": row["object_name"], "started_at": row["started_at"], "ended_at": row["ended_at"]}
                 for row in outbox.list_batch(25)
             ]
+            web_url = _visual_astro_web_url(settings)
         remaining = max(0, int(pairing["expires_at"] - time.time())) if pairing is not None else 0
         return jsonify(
             visual_astro={
@@ -128,6 +142,7 @@ def register(app: Flask) -> None:
                 "queued_events": queued_events,
                 "code": pairing["code"] if pairing is not None else None,
                 "remaining": remaining,
+                "web_url": web_url,
             },
             device_ip=_local_ip(),
         )
