@@ -1,5 +1,6 @@
 package com.japysoft.japyscope.ui.more
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,6 +58,8 @@ fun MoreScreen(
     onLoggedOut: () -> Unit,
 ) {
     var destination by remember { mutableStateOf<MoreDestination>(MoreDestination.Menu) }
+    // System Back leaves a sub-screen instead of the whole app.
+    BackHandler(enabled = destination != MoreDestination.Menu) { destination = MoreDestination.Menu }
 
     when (destination) {
         MoreDestination.Connectors -> ConnectorsScreen(

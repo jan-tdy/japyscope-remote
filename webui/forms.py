@@ -145,13 +145,18 @@ def _safe_list_official_scripts() -> list[str]:
         return []
 
 
-def _controls_state(repo: SettingsRepo) -> dict:
+def _controls_state(repo: SettingsRepo, *, include_official_scripts: bool = False) -> dict:
     """The Android app's Controls tab -- physical-controller-only settings
     (display language/theme, sudo password, maintenance scripts) that have
     no other HTTP exposure. Excludes backlight and mount
     interface/Bluetooth pairing: those live entirely in the controller
     process's own runtime state (hardware HAL, live INDI connection), which
-    this Flask process has no handle on."""
+    this Flask process has no handle on.
+
+    The official script list is fetched over the network (up to 15 s on a Pi
+    without internet), so it is only included when asked for
+    (``GET /api/v1/controls?scripts=official``); every other call, and every
+    POST, answers immediately with ``official_scripts: []``."""
     return {
         "language": repo.get("language", DEFAULT_LANGUAGE),
         "languages": [{"code": code, "label": label} for label, code in LANGUAGES],
@@ -174,7 +179,8 @@ def _controls_state(repo: SettingsRepo) -> dict:
         "max_custom_layouts": MAX_CUSTOM_LAYOUTS,
         "sudo_password_is_default": repo.get("sudo_password_is_default") == "1",
         "custom_scripts": list_custom_scripts(),
-        "official_scripts": _safe_list_official_scripts(),
+        "official_scripts": _safe_list_official_scripts() if include_official_scripts else [],
+        "official_scripts_included": include_official_scripts,
     }
 
 

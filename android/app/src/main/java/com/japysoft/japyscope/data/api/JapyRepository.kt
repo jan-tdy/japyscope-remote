@@ -65,11 +65,17 @@ class JapyRepository(private val api: ApiClient) {
     suspend fun lookupObject(name: String): ApiResult<LookupResult> =
         api.get("/api/v1/catalog/lookup?name=" + URLEncoder.encode(name, "UTF-8")).map(LookupResult::fromJson)
 
-    suspend fun importCsv(catalogId: Int, fileName: String, bytes: ByteArray, merge: Boolean = false): ApiResult<Int> =
+    suspend fun importCsv(catalogId: Int, fileName: String, bytes: ByteArray, merge: Boolean = false): ApiResult<CsvImportResult> =
         api.postMultipartFile(
             "/api/v1/catalog/$catalogId/import", "file", fileName, bytes,
             extraFields = if (merge) mapOf("merge" to "1") else emptyMap(),
-        ).map { if (merge) it.optInt("inserted", 0) + it.optInt("updated", 0) else it.optInt("imported", 0) }
+        ).map {
+            CsvImportResult(
+                count = if (merge) it.optInt("inserted", 0) + it.optInt("updated", 0) else it.optInt("imported", 0),
+                // e.g. "Nothing imported: the CSV contains no objects." -- the call still succeeds.
+                warning = it.optString("warning", "").ifBlank { null },
+            )
+        }
 
     suspend fun fetchConnectors(): ApiResult<VisualAstroState> =
         api.get("/api/v1/connectors").map(VisualAstroState::fromJson)
@@ -115,7 +121,11 @@ class JapyRepository(private val api: ApiClient) {
     suspend fun fetchDiagnostics(unit: String, lines: Int): ApiResult<Diagnostics> =
         api.get("/api/v1/diagnostics?unit=$unit&lines=$lines").map(Diagnostics::fromJson)
 
-    suspend fun fetchControls(): ApiResult<ControlsState> = api.get("/api/v1/controls").map(ControlsState::fromJson)
+    /** [includeOfficialScripts] makes the device list the official scripts over the network
+     * (slow offline), so only the Official scripts screen asks for it. */
+    suspend fun fetchControls(includeOfficialScripts: Boolean = false): ApiResult<ControlsState> =
+        if (includeOfficialScripts) api.get("/api/v1/controls?scripts=official", slow = true).map(ControlsState::fromJson)
+        else api.get("/api/v1/controls").map(ControlsState::fromJson)
 
     suspend fun runControlsAction(action: String, params: Map<String, String> = emptyMap()): ApiResult<ControlsState> {
         val payload = JSONObject().put("action", action)
@@ -123,3 +133,6 @@ class JapyRepository(private val api: ApiClient) {
         return api.postJson("/api/v1/controls", payload).map(ControlsState::fromJson)
     }
 }
+
+/** Outcome of a catalog CSV import: objects written, plus the server's warning when it has one. */
+data class CsvImportResult(val count: Int, val warning: String?)

@@ -83,6 +83,8 @@ data class MountStatus(
 
 data class QueuedEvent(val objectName: String, val endedAt: Double)
 
+const val DEFAULT_VISUAL_ASTRO_WEB_URL = "https://visastro-dev.bombol.space"
+
 data class VisualAstroState(
     val linked: Boolean,
     val authFailed: Boolean,
@@ -91,6 +93,9 @@ data class VisualAstroState(
     val code: String?,
     val remainingSeconds: Int,
     val deviceIp: String,
+    /** Visual Astro's web app for this device's backend; [DEFAULT_VISUAL_ASTRO_WEB_URL] when the
+     * device (an older firmware, say) does not say. */
+    val webUrl: String = DEFAULT_VISUAL_ASTRO_WEB_URL,
 ) {
     companion object {
         fun fromJson(json: JSONObject): VisualAstroState {
@@ -110,6 +115,7 @@ data class VisualAstroState(
                 code = va.optString("code", "").takeIf { it.isNotBlank() && it != "null" },
                 remainingSeconds = va.optInt("remaining", 0),
                 deviceIp = json.optString("device_ip", "unknown"),
+                webUrl = va.optString("web_url", "").takeIf { it.startsWith("https://") } ?: DEFAULT_VISUAL_ASTRO_WEB_URL,
             )
         }
     }

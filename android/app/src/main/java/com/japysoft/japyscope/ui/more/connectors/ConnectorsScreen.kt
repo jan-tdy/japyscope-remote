@@ -56,14 +56,15 @@ import androidx.compose.ui.window.DialogProperties
 import com.japysoft.japyscope.ui.rememberIsStarted
 import com.japysoft.japyscope.data.api.ApiResult
 import com.japysoft.japyscope.data.api.JapyRepository
+import com.japysoft.japyscope.data.api.DEFAULT_VISUAL_ASTRO_WEB_URL
 import com.japysoft.japyscope.data.api.VisualAstroState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Visual Astro's own web app -- loaded in an embedded WebView (see [EmbeddedWebView]) rather
+/* Visual Astro's own web app is loaded in an embedded WebView (see [EmbeddedWebView]) rather
  * than handed to an external browser, so pairing doesn't background this app into a second,
- * heavier process that Android can kill for memory under pressure. */
-private const val VISUAL_ASTRO_WEB_URL = "https://visastro-dev.bombol.space"
+ * heavier process that Android can kill for memory under pressure. Its address comes from the
+ * device ([VisualAstroState.webUrl]), because the device decides which backend it pairs with. */
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -131,7 +132,7 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
                         Text("Visual Astro  ·  code ${pairingCode ?: ""}", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp))
                         TextButton(onClick = { showEmbeddedVisualAstro = false }) { Text("Close") }
                     }
-                    EmbeddedWebView(url = VISUAL_ASTRO_WEB_URL, modifier = Modifier.fillMaxSize())
+                    EmbeddedWebView(url = state?.webUrl ?: DEFAULT_VISUAL_ASTRO_WEB_URL, modifier = Modifier.fillMaxSize())
                 }
             }
         }
@@ -332,7 +333,7 @@ private fun ConnectorCard(badge: String, badgeColor: Color, content: @Composable
 }
 
 /** Visual Astro's web app, embedded in-app (never handed to an external browser -- see
- * [VISUAL_ASTRO_WEB_URL]). Keeps all navigation inside this same WebView instead of letting
+ * [VisualAstroState.webUrl]). Keeps all navigation inside this same WebView instead of letting
  * the system open a separate browser for it. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable

@@ -25,7 +25,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden|uiMode|screenLayout|smallestScreenSize|locale|layoutDirection"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode|screenLayout|smallestScreenSize|locale|layoutDirection|fontScale|density|colorMode|fontWeightAdjustment|keyboard|navigation"
             android:theme="@style/Theme.JapyScopeRemote.Splash">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

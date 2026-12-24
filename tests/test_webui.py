@@ -1819,7 +1819,7 @@ def test_api_controls_reports_languages_themes_and_scripts(tmp_path, monkeypatch
     monkeypatch.setattr(webui_app, "list_official_scripts", lambda: ["cleanup-old-rollbacks.sh"])
 
     client, _ = _controls_client(tmp_path, [])
-    data = client.get("/api/v1/controls").get_json()
+    data = client.get("/api/v1/controls?scripts=official").get_json()
     assert data["language"] == "en" and {"code": "sk", "label": "Slovenčina"} in data["languages"]
     assert data["theme"] == "arrow" and any(t["key"] == "invert" for t in data["themes"])
     assert data["sudo_password_is_default"] is True, "a fresh install starts with a random default password"
@@ -1835,7 +1835,23 @@ def test_api_controls_official_scripts_unavailable_reports_empty(tmp_path, monke
 
     monkeypatch.setattr(webui_app, "list_official_scripts", fail)
     client, _ = _controls_client(tmp_path, [])
-    assert client.get("/api/v1/controls").get_json()["official_scripts"] == []
+    assert client.get("/api/v1/controls?scripts=official").get_json()["official_scripts"] == []
+
+
+def test_api_controls_does_not_list_official_scripts_unless_asked(tmp_path, monkeypatch):
+    # Listing them runs curl against github.com (up to 15 s offline); the Android app's default
+    # GET/POST must not wait for that.
+    import webui.forms as webui_app
+
+    def boom():
+        raise AssertionError("official scripts must not be listed for a plain controls request")
+
+    monkeypatch.setattr(webui_app, "list_official_scripts", boom)
+    client, _ = _controls_client(tmp_path, [])
+    data = client.get("/api/v1/controls").get_json()
+    assert data["official_scripts"] == [] and data["official_scripts_included"] is False
+    posted = client.post("/api/v1/controls", json={"action": "set-language", "language": "sk"}, headers=API_HEADERS)
+    assert posted.status_code == 200 and posted.get_json()["language"] == "sk"
 
 
 def test_api_controls_sets_language_and_theme(tmp_path):

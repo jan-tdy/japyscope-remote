@@ -165,8 +165,13 @@ class ApiClient(context: Context, private val host: String, port: Int) {
             is ApiResult.Failure -> null
         }
 
-    suspend fun get(path: String): ApiResult<JSONObject> = execute(
+    /** For the few calls where the device itself waits on the network (e.g. listing the official
+     * scripts, up to 15 s on its side), the app must wait longer than the device does. */
+    private val slowClient = client.newBuilder().readTimeout(40, TimeUnit.SECONDS).build()
+
+    suspend fun get(path: String, slow: Boolean = false): ApiResult<JSONObject> = execute(
         Request.Builder().url(baseUrl + path).header(APP_HEADER_NAME, APP_HEADER_VALUE).get(),
+        if (slow) slowClient else client,
     )
 
     suspend fun postJson(path: String, body: JSONObject): ApiResult<JSONObject> = execute(
@@ -198,11 +203,11 @@ class ApiClient(context: Context, private val host: String, port: Int) {
         )
     }
 
-    private suspend fun execute(request: Request.Builder): ApiResult<JSONObject> =
+    private suspend fun execute(request: Request.Builder, http: OkHttpClient = client): ApiResult<JSONObject> =
         withContext(Dispatchers.IO) {
             val built = request.build()
             val response: Response = try {
-                client.newCall(built).execute()
+                http.newCall(built).execute()
             } catch (e: IOException) {
                 return@withContext ApiResult.Failure(e.message ?: "Network error")
             }

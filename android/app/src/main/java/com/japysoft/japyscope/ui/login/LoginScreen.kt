@@ -83,7 +83,7 @@ fun LoginScreen(
             Spacer(Modifier.height(24.dp))
             OutlinedTextField(
                 value = code,
-                onValueChange = { code = it.filter(Char::isDigit).take(6); error = null },
+                onValueChange = { code = it.filter { c -> c in '0'..'9' }.take(6); error = null },
                 singleLine = true,
                 enabled = !submitting,
                 isError = error != null,
