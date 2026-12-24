@@ -63,9 +63,13 @@ class _RecordingDisplay:
 
     def __init__(self):
         self.lines = None
+        self.slept = False
 
     def draw_lines(self, lines, invert_row=None, partial=False):
         self.lines = lines
+
+    def sleep(self):
+        self.slept = True
 
 
 class _ControllerUIThatRaises:
@@ -343,3 +347,12 @@ def test_a_failing_shutdown_step_does_not_skip_the_remaining_cleanup(monkeypatch
 
     assert main_module.main(["--simulate", "--db", str(tmp_path / "test.db")]) == 0
     assert closed == ["indi"]
+
+
+def test_display_is_put_to_sleep_on_exit(monkeypatch, tmp_path):
+    display = _RecordingDisplay()
+    monkeypatch.setattr(main_module, "make_display", lambda simulate: display)
+    monkeypatch.setattr(main_module, "ControllerUI", _ControllerUIThatNeedsTheDbToStop)
+
+    assert main_module.main(["--simulate", "--db", str(tmp_path / "test.db")]) == 0
+    assert display.slept

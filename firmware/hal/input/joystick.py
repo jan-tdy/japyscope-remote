@@ -37,8 +37,14 @@ JOY_Y_CHANNEL = 1  # ADS1115 single-ended input wired to VRy (up/down)
 _SCAN_INTERVAL_S = 0.02
 _DEBOUNCE_S = 0.05
 _REPEAT_INTERVAL_S = 0.25
-_CENTER = 32768  # mid-scale of the ADS1115's 16-bit conversion register
-_DEAD_ZONE = 6000  # +/- around center treated as "centered" (rest-position noise margin)
+# Single-ended ADS1115 readings are 0..32767 (the 16-bit register is two's
+# complement and the sign bit only goes negative from noise near 0 V). At
+# +-4.096 V full scale a KY-023 pot on 3V3 spans 0..~26400 and rests near
+# half of that, not at 32768.
+_DEFAULT_CENTER = 13200
+_CENTER_MIN, _CENTER_MAX = 8000, 18400  # plausible rest range; outside = stick held at startup
+_CALIBRATION_SAMPLES = 8
+_DEAD_ZONE = 4000  # +/- around the centre treated as "centered" (~30% of the ~13200 half-range)
 
 # ADS1115 config register bit fields (see datasheet Table 8) — cross-check
 # against the real chip before trusting these once hardware exists.
@@ -75,7 +81,8 @@ class _Ads1115:
         self._bus.write_i2c_block_data(self._address, _ADS1115_CONFIG_REG, [config >> 8, config & 0xFF])
         time.sleep(0.001)  # give the single-shot conversion (~7.8ms at 128SPS) a head start
         high, low = self._bus.read_i2c_block_data(self._address, _ADS1115_CONVERSION_REG, 2)
-        return (high << 8) | low
+        value = (high << 8) | low
+        return value - 0x10000 if value & 0x8000 else value  # signed int16
 
 
 def _direction_from_axes(dx: int, dy: int) -> Optional[str]:
@@ -113,6 +120,7 @@ class JoystickInput(InputHAL):
 
         self._bus = smbus2.SMBus(JOY_I2C_BUS)
         self._adc = _Ads1115(self._bus)
+        self._center_x, self._center_y = self._calibrate_center()
 
         self._queue: "queue.Queue[str]" = queue.Queue()
         self._stop = threading.Event()
@@ -126,10 +134,26 @@ class JoystickInput(InputHAL):
         self._thread = threading.Thread(target=self._scan_loop, daemon=True)
         self._thread.start()
 
+    def _calibrate_center(self) -> tuple[int, int]:
+        """Average a few readings at startup as the rest position of each
+        axis (the stick is assumed untouched while the firmware boots). A
+        failed read or an implausible average, e.g. the stick held to one
+        side, falls back to the nominal centre."""
+        centers = []
+        for channel in (JOY_X_CHANNEL, JOY_Y_CHANNEL):
+            try:
+                samples = [self._adc.read_channel(channel) for _ in range(_CALIBRATION_SAMPLES)]
+            except OSError:
+                centers.append(_DEFAULT_CENTER)
+                continue
+            average = sum(samples) // len(samples)
+            centers.append(average if _CENTER_MIN <= average <= _CENTER_MAX else _DEFAULT_CENTER)
+        return centers[0], centers[1]
+
     def _scan_axes(self) -> None:
         x = self._adc.read_channel(JOY_X_CHANNEL)
         y = self._adc.read_channel(JOY_Y_CHANNEL)
-        direction = _direction_from_axes(x - _CENTER, y - _CENTER)
+        direction = _direction_from_axes(x - self._center_x, y - self._center_y)
         now = time.monotonic()
         if direction != self._direction_candidate:
             self._direction_candidate = direction
@@ -188,5 +212,5 @@ class JoystickInput(InputHAL):
     def close(self) -> None:
         self._stop.set()
         self._thread.join()
-        self._gpio.cleanup()
+        self._gpio.cleanup([JOY_SW_PIN])
         self._bus.close()
