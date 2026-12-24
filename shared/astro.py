@@ -121,7 +121,8 @@ def angular_separation_degrees(ra1_deg: float, dec1_deg: float, ra2_deg: float, 
     """Great-circle separation between two RA/Dec points, in degrees
     (spherical law of cosines). Both points must already be in the same
     equinox -- this does no precession of its own; see
-    `precess_j2000_to_date` for that."""
+    `precess_j2000_to_date` for that. Raises `ValueError` on non-finite inputs."""
+    _require_finite(ra1_deg, dec1_deg, ra2_deg, dec2_deg)
     ra1, dec1, ra2, dec2 = (math.radians(v) for v in (ra1_deg, dec1_deg, ra2_deg, dec2_deg))
     cos_sep = math.sin(dec1) * math.sin(dec2) + math.cos(dec1) * math.cos(dec2) * math.cos(ra1 - ra2)
     return math.degrees(math.acos(max(-1.0, min(1.0, cos_sep))))
@@ -136,6 +137,19 @@ def _julian_date(when_utc: datetime) -> float:
     b = 2 - a + a // 4
     day = when_utc.day + (when_utc.hour + when_utc.minute / 60 + when_utc.second / 3600) / 24
     return int(365.25 * (y + 4716)) + int(30.6001 * (mo + 1)) + day + b - 1524.5
+
+
+def _utc(when_epoch: float) -> datetime:
+    """`when_epoch` as a UTC datetime; an epoch outside what datetime can hold is a ValueError."""
+    try:
+        return datetime.fromtimestamp(when_epoch, tz=timezone.utc)
+    except (OSError, OverflowError) as exc:
+        raise ValueError("Timestamp out of range") from exc
+
+
+def _require_finite(*values: float) -> None:
+    if not all(map(math.isfinite, values)):
+        raise ValueError("Coordinates and timestamp must be finite")
 
 
 def _gmst_degrees(when_utc: datetime) -> float:
@@ -157,7 +171,7 @@ def _wrap_360(angle_deg: float) -> float:
 
 
 def _hour_angle_radians(ra_deg: float, longitude_deg: float, when_epoch: float) -> float:
-    when_utc = datetime.fromtimestamp(when_epoch, tz=timezone.utc)
+    when_utc = _utc(when_epoch)
     lst = (_gmst_degrees(when_utc) + longitude_deg) % 360.0
     return math.radians((lst - ra_deg + 540) % 360 - 180)
 
@@ -192,7 +206,8 @@ def azimuth_degrees(
     """Topocentric azimuth, in degrees (0 = North, 90 = East), of
     (`ra_deg`, `dec_deg`) for the same observer/time as
     `altitude_degrees` -- same standard hour-angle-based spherical
-    astronomy conversion."""
+    astronomy conversion. Raises `ValueError` on non-finite inputs."""
+    _require_finite(ra_deg, dec_deg, latitude_deg, longitude_deg, when_epoch)
     hour_angle = _hour_angle_radians(ra_deg, longitude_deg, when_epoch)
     lat = math.radians(latitude_deg)
     dec = math.radians(dec_deg)
@@ -221,7 +236,9 @@ def hours_until_rise(
     that from `altitude_degrees()` before calling this.
 
     Low-precision, same spirit/limits as `altitude_degrees()` above: a
-    rough on-screen estimate, not a rise-time table."""
+    rough on-screen estimate, not a rise-time table. Raises `ValueError`
+    on non-finite inputs."""
+    _require_finite(ra_deg, dec_deg, latitude_deg, longitude_deg, when_epoch)
     lat = math.radians(latitude_deg)
     dec = math.radians(dec_deg)
     cos_h_rise = -math.tan(lat) * math.tan(dec)
@@ -275,7 +292,7 @@ def ra_dec_from_alt_az(
         cos_h = (math.sin(alt) - math.sin(lat) * math.sin(dec)) / (cos_lat * cos_dec)
         hour_angle = math.atan2(sin_h, cos_h)
 
-    when_utc = datetime.fromtimestamp(when_epoch, tz=timezone.utc)
+    when_utc = _utc(when_epoch)
     lst_deg = _gmst_degrees(when_utc) + longitude_deg
     ra_deg_result = _wrap_360(lst_deg - math.degrees(hour_angle))
     return ra_deg_result, math.degrees(dec)
@@ -298,7 +315,7 @@ def precess_j2000_to_date(ra_deg: float, dec_deg: float, when_epoch: float) -> t
     Raises `ValueError` on non-finite inputs."""
     if not all(map(math.isfinite, (ra_deg, dec_deg, when_epoch))):
         raise ValueError("Coordinates and timestamp must be finite")
-    when_utc = datetime.fromtimestamp(when_epoch, tz=timezone.utc)
+    when_utc = _utc(when_epoch)
     jd = _julian_date(when_utc)
     t = (jd - 2451545.0) / 36525.0  # Julian centuries since J2000.0
 

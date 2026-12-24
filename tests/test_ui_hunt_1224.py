@@ -153,3 +153,25 @@ def test_japyscope_event_times_out_on_monotonic_time():
         assert ui._active_japyscope_event is None
     finally:
         _cleanup(conn, path)
+
+
+def test_online_search_gives_up_after_its_overall_deadline():
+    # #384: DNS and a trickling server are not covered by requests' own timeout.
+    import threading
+    import time
+
+    from firmware.ui import SmartSearch
+
+    release = threading.Event()
+
+    class Hanging:
+        def get(self, url, timeout=None):
+            release.wait(10)
+
+    started = time.monotonic()
+    try:
+        results, online = SmartSearch(timeout=0.2, session=Hanging()).search("vega", [SearchResult("Vega")])
+    finally:
+        release.set()
+    assert time.monotonic() - started < 2
+    assert [r.name for r in results] == ["Vega"] and online is False

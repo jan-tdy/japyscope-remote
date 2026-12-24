@@ -107,7 +107,11 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
         backlight: Optional[BacklightHAL] = None,
         indi_manager=None,
         power_control: Optional[Callable[[], None]] = None,
+        simulated: bool = False,
     ):
+        # --simulate (and the browser simulator): Dev Tools actions that would run sudo or
+        # start host processes only show a notice, since the panel has no login.
+        self.simulated = simulated
         self.display = display
         self.input = input_hal
         self.indi = indi_client

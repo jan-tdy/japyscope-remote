@@ -63,7 +63,7 @@ class Simulator:
         init_db(self.conn)
         self.display = BrowserDisplay()
         self.input = BrowserInput()
-        self.ui = ControllerUI(self.display, self.input, SimulatedIndiClient(), self.conn)
+        self.ui = ControllerUI(self.display, self.input, SimulatedIndiClient(), self.conn, simulated=True)
         self.ui.start()
         self._seen_seq = -1
         self.client = create_app(DB_PATH).test_client()
