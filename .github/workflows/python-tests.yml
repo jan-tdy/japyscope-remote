@@ -27,10 +27,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      # RPi.GPIO and spidev only build on a Pi; the suite fakes the hardware.
+      # RPi.GPIO and spidev are hardware-only: the suite fakes the hardware. Everything
+      # else resolves to the exact versions in requirements.lock, i.e. what devices run.
       - name: Install dependencies
         run: |
           grep -vE '^(RPi\.GPIO|spidev)==' requirements.txt > /tmp/requirements-ci.txt
-          pip install -r /tmp/requirements-ci.txt "$(grep -E '^pytest==' requirements-dev.txt)"
+          sed -nE 's/^([A-Za-z0-9_.-]+==[^ ]+).*/\1/p' requirements.lock | grep -vE '^(RPi\.GPIO|spidev)==' > /tmp/constraints-ci.txt
+          pip install -c /tmp/constraints-ci.txt -r /tmp/requirements-ci.txt "$(grep -E '^pytest==' requirements-dev.txt)"
       - name: Run the test suite
         run: python -m pytest tests -q

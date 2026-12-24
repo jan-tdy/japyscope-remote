@@ -1,3 +1,9 @@
+---
+layout: default
+title: Simulator
+permalink: /simulator-docs/
+---
+
 # Simulator
 
 The simulator runs the real controller UI and Web UI against a simulated mount (no INDI, GPIO or SPI). It comes in two forms, and both can be driven by scripts and AI agents.

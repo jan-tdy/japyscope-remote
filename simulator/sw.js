@@ -44,7 +44,13 @@ async function answer(request) {
     let payload = reply.body;
     if (/^text\/html/.test(headers.get("Content-Type") || "")) {
       // The Web UI registers its own service worker; inside the simulator this one already covers the scope.
-      payload = new Blob([NO_NESTED_WORKER, payload], { type: headers.get("Content-Type") });
+      // Inserted after <head>, never ahead of the doctype (that would put the page into quirks mode).
+      const html = new TextDecoder().decode(payload);
+      const injected = /<head[^>]*>/i.test(html)
+        ? html.replace(/<head[^>]*>/i, (tag) => tag + NO_NESTED_WORKER)
+        : html.replace(/^(\s*<!doctype[^>]*>)?/i, (doctype) => doctype + NO_NESTED_WORKER);
+      payload = new TextEncoder().encode(injected);
+      headers.delete("Content-Length");
     }
     return new Response(request.method === "HEAD" ? null : payload, { status: reply.status, headers });
   } catch (error) {

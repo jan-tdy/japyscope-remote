@@ -42,6 +42,10 @@ function serve() {
     if (result.first[0] !== "In park position?" || result.signIn !== 302 || result.status !== 200 || !result.mount) {
       throw new Error("unexpected simulator state: " + JSON.stringify(result));
     }
+    // The service worker must not push the Web UI iframe into quirks mode (#391).
+    const webui = page.frames().find((frame) => frame.url().includes("/app/"));
+    const mode = webui ? await webui.evaluate(() => document.compatMode) : "no iframe";
+    if (mode !== "CSS1Compat") throw new Error("Web UI iframe is not in standards mode: " + mode);
     console.log("simulator smoke test passed");
   } finally {
     await browser.close();
