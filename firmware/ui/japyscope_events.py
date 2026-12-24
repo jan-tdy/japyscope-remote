@@ -32,6 +32,7 @@ class JapyScopeEventMixin:
             return
         self._active_japyscope_event = _ActiveJapyScopeEvent(
             object_name=obj.name, started_at=self.clock(), ra=obj.ra, dec=obj.dec,
+            started_mono=self._mono(),
         )
 
     def _find_catalog_match_by_position(self, ra_deg: float, dec_deg: float) -> Optional[str]:
@@ -75,6 +76,8 @@ class JapyScopeEventMixin:
         `_poll_japyscope_event_timeout()`'s inactivity timeout."""
         if self.state.screen == "ALIGN_JOG" or self._active_japyscope_event is not None:
             return
+        if self._truth(self.runtime.get("parked", "false")):
+            return  # the driver rejects jogs while parked: nothing was observed
         ra = self.runtime.get("ra", "")
         dec = self.runtime.get("dec", "")
         ra_deg = astro.ra_to_degrees(ra) if ra else None
@@ -82,7 +85,7 @@ class JapyScopeEventMixin:
         name = self._find_catalog_match_by_position(ra_deg, dec_deg) if ra_deg is not None and dec_deg is not None else None
         self._active_japyscope_event = _ActiveJapyScopeEvent(
             object_name=name or _describe_unmatched_position(ra, dec),
-            started_at=self.clock(), ra=ra, dec=dec,
+            started_at=self.clock(), ra=ra, dec=dec, started_mono=self._mono(),
         )
 
     def _close_japyscope_event(self) -> None:
@@ -95,8 +98,8 @@ class JapyScopeEventMixin:
         if event is None:
             return
         self._active_japyscope_event = None
-        ended_at = self.clock()
-        duration = ended_at - event.started_at
+        duration = max(0.0, self._mono() - event.started_mono)
+        ended_at = event.started_at + duration  # not the wall clock, which NTP may have stepped
         try:
             threshold = float(self.settings.get("japyscope_min_duration_seconds", "85"))
         except (TypeError, ValueError):
@@ -120,5 +123,5 @@ class JapyScopeEventMixin:
         event = self._active_japyscope_event
         if event is None:
             return
-        if self.clock() - event.started_at >= JAPYSCOPE_EVENT_INACTIVITY_SECONDS:
+        if self._mono() - event.started_mono >= JAPYSCOPE_EVENT_INACTIVITY_SECONDS:
             self._close_japyscope_event()

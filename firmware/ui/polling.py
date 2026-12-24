@@ -235,9 +235,15 @@ class PollingMixin:
                 # triggers -- e.g. already up to date, or a failure
                 # before anything was actually touched -- so this screen
                 # has nothing left to watch.
+                s.update_dismissed = False
+                if status == "failed":
+                    # Keep the keys: the Web UI reports update_error too.
+                    s.return_screen = "IDLE"
+                    detail = (self.runtime.get("update_error", "") or "see Diagnostics")[:24]
+                    self._devtools_message(["Update failed", detail, "see Diagnostics"])
+                    return
                 for key in ("update_status", "update_phase", "update_tag", "update_error"):
                     self.runtime.delete(key)
-                s.update_dismissed = False
                 self._set("IDLE")
 
     def _poll_wake_access_code(self) -> None:

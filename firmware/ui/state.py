@@ -95,6 +95,9 @@ class _ActiveJapyScopeEvent:
     started_at: float
     ra: str = ""
     dec: str = ""
+    # Durations and the inactivity timeout use this: the Pi has no RTC, so the
+    # first NTP sync steps the wall clock (`started_at`) by hours.
+    started_mono: float = 0.0
 
 
 def _describe_unmatched_position(ra: str, dec: str) -> str:
@@ -195,6 +198,7 @@ class UIState:
     screen: str = "BOOT"
     index: int = 0
     return_screen: str = "IDLE"
+    return_index: int = 0  # where WARN returns to inside a LIST/RESULTS screen
     speed: int = 1
     text: str = ""
     t9_key: Optional[str] = None
