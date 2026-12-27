@@ -1,10 +1,13 @@
 """Request parsing and validation shared by the HTML pages and the JSON API."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import math
+import re
 import subprocess
+import unicodedata
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import request
@@ -50,12 +53,52 @@ def _menu_items(repo: SettingsRepo) -> list[tuple[str, str]]:
     return [(key, translate(key, "en")) for key in menu_order(repo.get(MENU_ORDER_SETTING, ""))]
 
 
-WIFI_CREDENTIALS_MESSAGE = "Enter an SSID (up to 32 bytes) and a password of 8 to 63 characters."
+WIFI_CREDENTIALS_MESSAGE = (
+    "Enter an SSID (up to 32 bytes, no control characters) and a password of "
+    "8 to 63 characters (printable ASCII only)."
+)
+
+
+def _text(value) -> str:
+    """A JSON field as text: strings as-is, numbers via str(), and anything
+    else (null, booleans, lists, objects) as "" -- str(None) would otherwise
+    be stored as the literal name "None"."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    return ""
+
+
+def _toggle_value(value) -> bool | None:
+    """A JSON toggle as a bool, or None when it isn't recognisably one
+    (so the API can answer 400 instead of silently switching it off)."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("1", "true", "on", "yes"):
+            return True
+        if text in ("0", "false", "off", "no"):
+            return False
+    return None
 
 
 def _wifi_credentials_valid(ssid: str, password: str) -> bool:
-    """The limits install/wifi-config.sh enforces (WPA passphrase: 8-63)."""
-    return bool(ssid) and len(ssid.encode("utf-8")) <= 32 and 8 <= len(password) <= 63
+    """The limits install/wifi-config.sh enforces (WPA passphrase: 8-63).
+
+    A WPA passphrase is 8-63 printable ASCII characters (0x20-0x7e); anything
+    else (newlines, other control characters, non-ASCII) is rejected here
+    instead of reaching nmcli, where a newline would be silently truncated or
+    mangled. SSIDs may be any UTF-8 up to 32 bytes, but no control characters
+    or line/paragraph separators."""
+    if not ssid or len(ssid.encode("utf-8")) > 32:
+        return False
+    if any(unicodedata.category(ch)[0] == "C" or unicodedata.category(ch) in ("Zl", "Zp") for ch in ssid):
+        return False
+    return 8 <= len(password) <= 63 and all(0x20 <= ord(ch) <= 0x7E for ch in password)
 
 
 class _RowIdConverter(IntegerConverter):
@@ -102,13 +145,18 @@ def _safe_list_official_scripts() -> list[str]:
         return []
 
 
-def _controls_state(repo: SettingsRepo) -> dict:
+def _controls_state(repo: SettingsRepo, *, include_official_scripts: bool = False) -> dict:
     """The Android app's Controls tab -- physical-controller-only settings
     (display language/theme, sudo password, maintenance scripts) that have
     no other HTTP exposure. Excludes backlight and mount
     interface/Bluetooth pairing: those live entirely in the controller
     process's own runtime state (hardware HAL, live INDI connection), which
-    this Flask process has no handle on."""
+    this Flask process has no handle on.
+
+    The official script list is fetched over the network (up to 15 s on a Pi
+    without internet), so it is only included when asked for
+    (``GET /api/v1/controls?scripts=official``); every other call, and every
+    POST, answers immediately with ``official_scripts: []``."""
     return {
         "language": repo.get("language", DEFAULT_LANGUAGE),
         "languages": [{"code": code, "label": label} for label, code in LANGUAGES],
@@ -131,8 +179,30 @@ def _controls_state(repo: SettingsRepo) -> dict:
         "max_custom_layouts": MAX_CUSTOM_LAYOUTS,
         "sudo_password_is_default": repo.get("sudo_password_is_default") == "1",
         "custom_scripts": list_custom_scripts(),
-        "official_scripts": _safe_list_official_scripts(),
+        "official_scripts": _safe_list_official_scripts() if include_official_scripts else [],
+        "official_scripts_included": include_official_scripts,
     }
+
+
+_PLAIN_NUMBER_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
+_IPV6_SCOPE_RE = re.compile(r"[A-Za-z0-9_.-]{1,15}")
+MOUNT_HOST_MAX_LENGTH = 45
+
+
+def valid_mount_host(host: str) -> bool:
+    """An IPv4/IPv6 literal, optionally with a short interface scope ("fe80::1%wlan0").
+    The value ends up in an indi_setprop argument, so the scope is kept to plain
+    interface-name characters and the whole string to the length of the form field."""
+    if not host or len(host) > MOUNT_HOST_MAX_LENGTH:
+        return False
+    address, _, scope = host.partition("%")
+    if "%" in scope:
+        return False
+    try:
+        ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return not scope or (":" in address and _IPV6_SCOPE_RE.fullmatch(scope) is not None)
 
 
 def validate_settings_form(form) -> tuple[dict[str, str], list[str]]:
@@ -143,11 +213,11 @@ def validate_settings_form(form) -> tuple[dict[str, str], list[str]]:
     for key, (label, low, high, high_exclusive) in SETTINGS_NUMBER_RANGES.items():
         if key not in values:
             continue
-        try:
-            number = float(values[key])
-        except ValueError:
+        # float() also accepts "1_0" and non-ASCII digits, which then read back as blank.
+        if _PLAIN_NUMBER_RE.fullmatch(values[key]) is None:
             errors.append(f"{label} must be a number.")
             continue
+        number = float(values[key])
         if not math.isfinite(number) or number < low or (number >= high if high_exclusive else number > high):
             upper = f"below {high:g}" if high_exclusive else f"at most {high:g}"
             errors.append(f"{label} must be at least {low:g} and {upper}.")

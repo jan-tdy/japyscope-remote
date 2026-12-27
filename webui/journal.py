@@ -25,7 +25,14 @@ MAILTO_MAX_LENGTH = 1800
 LOG_BUNDLE_UNITS = ["japyscope-app", "japyscope-webui", "japyscope-wifi-ap", "japyscope-splash", "japyscope-update"]
 
 
-_SECRET_RE = re.compile(r"(?i)((?<![a-z])(?:password|passwd|passphrase|psk|secret\w*|token|access[_ -]?code)\s*[=:]\s*)\S+")
+_SECRET_RE = re.compile(
+    r"""(?ix)(
+        (?<![a-z])(?:password|passwd|passphrase|psk|secret\w*|token|access[_ -]?code)["']?\s*[=:]\s*   # key=value, "key": "value"
+      | --(?:password|passwd|passphrase|psk|secret\w*|token)(?:=|\s+)                                  # CLI flags
+      | (?<![a-z])access[_ -]?code\s+                                                                  # "access code 123456"
+      | \bbearer\s+
+    )("[^"]*"|'[^']*'|[^\s,}]+)"""
+)
 
 
 _JOURNAL_LINE_RE = re.compile(
@@ -68,7 +75,9 @@ def parse_journal_entries(log_text: str) -> list[dict[str, str]]:
             priority_match = _PRIORITY_RE.match(message)
             if level_match:
                 level = _LEVEL_NAMES[(level_match.group("bracket") or level_match.group("plain") or level_match.group("embedded")).lower()]
-                if level_match.start() == 0:
+                # Only an explicit "[level]" / "level:" prefix is a marker to strip;
+                # a bare leading word ("Error handling failed") is message text.
+                if level_match.start() == 0 and (level_match.group("bracket") or level_match.group("plain")):
                     message = message[level_match.end():].lstrip()
             elif priority_match:
                 level = _PRIORITY_LEVELS[priority_match.group(1)]

@@ -2,6 +2,7 @@ package com.japysoft.japyscope.ui.controls
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -37,7 +38,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -76,6 +76,7 @@ import com.japysoft.japyscope.data.api.SettingsNumberField
 import com.japysoft.japyscope.data.api.formatCoordinate
 import com.japysoft.japyscope.data.api.SystemState
 import com.japysoft.japyscope.data.requestCurrentLocation
+import com.japysoft.japyscope.ui.LoadingOrError
 import com.japysoft.japyscope.ui.NumberSettingField
 import com.japysoft.japyscope.ui.update.UpdateController
 import com.japysoft.japyscope.ui.update.UpdateStep
@@ -94,6 +95,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun ControlsScreen(modifier: Modifier = Modifier, repository: JapyRepository, updateController: UpdateController) {
     var destination by remember { mutableStateOf<ControlsDestination>(ControlsDestination.Menu) }
+    // System Back leaves a sub-screen instead of the whole app.
+    BackHandler(enabled = destination != ControlsDestination.Menu) { destination = ControlsDestination.Menu }
 
     when (destination) {
         ControlsDestination.Menu -> ControlsMenu(modifier = modifier, repository = repository, onNavigate = { destination = it })
@@ -199,41 +202,51 @@ private fun SubScaffold(
 @Composable
 private fun LocationScreen(modifier: Modifier, repository: JapyRepository, onBack: () -> Unit) {
     var settings by remember { mutableStateOf<AppSettings?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(attempt) {
+        loadError = null
         when (val result = repository.fetchSettings()) {
             is ApiResult.Success -> settings = result.value
-            is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+            is ApiResult.Failure -> loadError = result.message
         }
     }
 
     SubScaffold(title = "Location", onBack = onBack, modifier = modifier, snackbar = snackbar) { padding ->
         val current = settings
         if (current == null) {
-            Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { CircularProgressIndicator() }
+            LoadingOrError(loadError, onRetry = { attempt++ }, modifier = Modifier.padding(padding))
             return@SubScaffold
         }
         var draft by remember(current) { mutableStateOf(current) }
 
         Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState())) {
-            LocationFields(draft = draft, onDraftChange = { draft = it })
+            LocationFields(draft = draft, onDraftChange = { change -> draft = change(draft) })
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = {
                     saving = true
+                    val sent = draft
                     scope.launch {
-                        // Sends every settings field, not just location -- same as the
-                        // Settings tab's own Save button -- but since `draft` started
-                        // from the last-fetched values, anything else goes back
-                        // unchanged; only the location fields here were edited.
-                        when (val result = repository.saveSettings(draft)) {
-                            is ApiResult.Success -> snackbar.showSnackbar("Location saved.")
-                            is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+                        // Only the fields edited here are sent, so settings changed elsewhere
+                        // since this screen loaded are left alone.
+                        val message = when (val result = repository.saveSettings(sent, current)) {
+                            is ApiResult.Success -> {
+                                // The saved values are the new baseline: otherwise editing a field
+                                // back to its original value would be treated as "unchanged" and
+                                // never sent, while the server keeps the intermediate one.
+                                settings = sent
+                                "Location saved."
+                            }
+                            is ApiResult.Failure -> result.message
                         }
                         saving = false
+                        // showSnackbar() suspends until it times out; don't hold the button behind it.
+                        scope.launch { snackbar.showSnackbar(message) }
                     }
                 },
                 enabled = !saving && listOf(
@@ -248,7 +261,7 @@ private fun LocationScreen(modifier: Modifier, repository: JapyRepository, onBac
 }
 
 @Composable
-private fun LocationFields(draft: AppSettings, onDraftChange: (AppSettings) -> Unit) {
+private fun LocationFields(draft: AppSettings, onDraftChange: ((AppSettings) -> AppSettings) -> Unit) {
     val context = LocalContext.current
     var locationError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -260,51 +273,58 @@ private fun LocationFields(draft: AppSettings, onDraftChange: (AppSettings) -> U
                 locationError = "Couldn't get location. Make sure Location is turned on."
             } else {
                 locationError = null
-                onDraftChange(
-                    draft.copy(
+                // Applied to the draft as it is now: the fix can take a while and the user may have
+                // edited other fields meanwhile.
+                onDraftChange { latest ->
+                    latest.copy(
                         latitude = formatCoordinate(location.latitude),
                         longitude = formatCoordinate(location.longitude),
-                        elevationM = if (location.hasAltitude()) location.altitude.toInt().toString() else draft.elevationM,
-                    ),
-                )
+                        elevationM = if (location.hasAltitude()) location.altitude.toInt().toString() else latest.elevationM,
+                    )
+                }
             }
         }
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) fetchLocation() else locationError = "Location permission denied."
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        if (results.values.any { it }) fetchLocation() else locationError = "Location permission denied."
     }
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             NumberSettingField(
                 field = SettingsNumberField.LATITUDE,
-                value = draft.latitude, onValueChange = { onDraftChange(draft.copy(latitude = it)) },
+                value = draft.latitude, onValueChange = { onDraftChange { d -> d.copy(latitude = it) } },
                 label = "Latitude", modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
             NumberSettingField(
                 field = SettingsNumberField.LONGITUDE,
-                value = draft.longitude, onValueChange = { onDraftChange(draft.copy(longitude = it)) },
+                value = draft.longitude, onValueChange = { onDraftChange { d -> d.copy(longitude = it) } },
                 label = "Longitude", modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
             NumberSettingField(
                 field = SettingsNumberField.ELEVATION_M,
-                value = draft.elevationM, onValueChange = { onDraftChange(draft.copy(elevationM = it)) },
+                value = draft.elevationM, onValueChange = { onDraftChange { d -> d.copy(elevationM = it) } },
                 label = "Elevation (m)", modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
-                value = draft.timezone, onValueChange = { onDraftChange(draft.copy(timezone = it)) },
+                value = draft.timezone, onValueChange = { onDraftChange { d -> d.copy(timezone = it) } },
                 label = { Text("Timezone (e.g. Europe/Madrid)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = {
-                val granted = ContextCompat.checkSelfPermission(
-                    context, Manifest.permission.ACCESS_FINE_LOCATION,
-                ) == PackageManager.PERMISSION_GRANTED
-                if (granted) fetchLocation() else permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                val granted = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                    .any { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+                if (granted) {
+                    fetchLocation()
+                } else {
+                    permissionLauncher.launch(
+                        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                    )
+                }
             }) { Text("📍 Use this device's location") }
             if (locationError != null) {
                 Spacer(Modifier.height(4.dp))
@@ -314,16 +334,27 @@ private fun LocationFields(draft: AppSettings, onDraftChange: (AppSettings) -> U
     }
 }
 
+/** The fetched controls payload plus what a screen needs to recover from a failed first fetch. */
+private data class ControlsLoad(
+    val controls: ControlsState?,
+    val set: (ControlsState) -> Unit,
+    val error: String?,
+    val retry: () -> Unit,
+)
+
 @Composable
-private fun rememberControlsState(repository: JapyRepository, snackbar: SnackbarHostState): Pair<ControlsState?, (ControlsState) -> Unit> {
+private fun rememberControlsState(repository: JapyRepository, includeOfficialScripts: Boolean = false): ControlsLoad {
     var controls by remember { mutableStateOf<ControlsState?>(null) }
-    LaunchedEffect(Unit) {
-        when (val result = repository.fetchControls()) {
+    var error by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableStateOf(0) }
+    LaunchedEffect(attempt) {
+        error = null
+        when (val result = repository.fetchControls(includeOfficialScripts)) {
             is ApiResult.Success -> controls = result.value
-            is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+            is ApiResult.Failure -> error = result.message
         }
     }
-    return controls to { controls = it }
+    return ControlsLoad(controls, { controls = it }, error, { attempt++ })
 }
 
 @Composable
@@ -331,12 +362,12 @@ private fun LanguageScreen(modifier: Modifier, repository: JapyRepository, onBac
     var busy by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val (controls, setControls) = rememberControlsState(repository, snackbar)
+    val (controls, setControls, controlsError, retryControls) = rememberControlsState(repository)
 
     SubScaffold(title = "Display language", onBack = onBack, modifier = modifier, snackbar = snackbar) { padding ->
         val current = controls
         if (current == null) {
-            Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { CircularProgressIndicator() }
+            LoadingOrError(controlsError, onRetry = retryControls, modifier = Modifier.padding(padding))
             return@SubScaffold
         }
         Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
@@ -377,12 +408,12 @@ private fun ThemeScreen(modifier: Modifier, repository: JapyRepository, onBack: 
     var busy by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val (controls, setControls) = rememberControlsState(repository, snackbar)
+    val (controls, setControls, controlsError, retryControls) = rememberControlsState(repository)
 
     SubScaffold(title = "Interface theme", onBack = onBack, modifier = modifier, snackbar = snackbar) { padding ->
         val current = controls
         if (current == null) {
-            Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { CircularProgressIndicator() }
+            LoadingOrError(controlsError, onRetry = retryControls, modifier = Modifier.padding(padding))
             return@SubScaffold
         }
         Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
@@ -417,12 +448,12 @@ private fun ScriptsScreen(modifier: Modifier, repository: JapyRepository, offici
     var busy by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val (controls, _) = rememberControlsState(repository, snackbar)
+    val (controls, _, controlsError, retryControls) = rememberControlsState(repository, includeOfficialScripts = official)
 
     SubScaffold(title = if (official) "Official scripts" else "Custom scripts", onBack = onBack, modifier = modifier, snackbar = snackbar) { padding ->
         val current = controls
         if (current == null) {
-            Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { CircularProgressIndicator() }
+            LoadingOrError(controlsError, onRetry = retryControls, modifier = Modifier.padding(padding))
             return@SubScaffold
         }
         val scripts = if (official) current.officialScripts else current.customScripts
@@ -449,11 +480,12 @@ private fun ScriptsScreen(modifier: Modifier, repository: JapyRepository, offici
                                 busy = true
                                 val action = if (official) "run-official-script" else "run-custom-script"
                                 scope.launch {
-                                    when (val result = repository.runControlsAction(action, mapOf("name" to name))) {
-                                        is ApiResult.Success -> snackbar.showSnackbar("Running $name…")
-                                        is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+                                    val message = when (val result = repository.runControlsAction(action, mapOf("name" to name))) {
+                                        is ApiResult.Success -> "Running $name…"
+                                        is ApiResult.Failure -> result.message
                                     }
                                     busy = false
+                                    scope.launch { snackbar.showSnackbar(message) }
                                 }
                             },
                         )
@@ -492,21 +524,25 @@ private fun EmptyScriptsHint(text: String) {
 @Composable
 private fun NetworkScreen(modifier: Modifier, repository: JapyRepository, onBack: () -> Unit) {
     var system by remember { mutableStateOf<SystemState?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableStateOf(0) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     suspend fun refresh() {
         when (val result = repository.fetchSystem()) {
-            is ApiResult.Success -> system = result.value
-            is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+            is ApiResult.Success -> { system = result.value; loadError = null }
+            // Before the first success the screen itself shows the error and a Retry button;
+            // afterwards the data on screen stays and the failure is a snackbar.
+            is ApiResult.Failure -> if (system == null) loadError = result.message else snackbar.showSnackbar(result.message)
         }
     }
-    LaunchedEffect(Unit) { refresh() }
+    LaunchedEffect(attempt) { refresh() }
 
     SubScaffold(title = "Network", onBack = onBack, modifier = modifier, snackbar = snackbar) { padding ->
         val current = system
         if (current == null) {
-            Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { CircularProgressIndicator() }
+            LoadingOrError(loadError, onRetry = { loadError = null; attempt++ }, modifier = Modifier.padding(padding))
             return@SubScaffold
         }
         var secondarySsid by remember(current) { mutableStateOf(current.secondarySsid) }
@@ -516,8 +552,8 @@ private fun NetworkScreen(modifier: Modifier, repository: JapyRepository, onBack
         fun run(action: String, params: Map<String, String>) {
             scope.launch {
                 when (val result = repository.runSystemAction(action, params)) {
-                    is ApiResult.Success -> { snackbar.showSnackbar(result.value); refresh() }
-                    is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+                    is ApiResult.Success -> { scope.launch { snackbar.showSnackbar(result.value) }; refresh() }
+                    is ApiResult.Failure -> scope.launch { snackbar.showSnackbar(result.message) }
                 }
             }
         }

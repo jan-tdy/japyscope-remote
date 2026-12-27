@@ -32,8 +32,15 @@ sealed interface ApiResult<out T> {
     data class Failure(val message: String, val httpStatus: Int? = null) : ApiResult<Nothing>
 }
 
+/** Maps a success value; a body that doesn't have the expected shape becomes a Failure instead of a crash. */
 inline fun <T, R> ApiResult<T>.map(transform: (T) -> R): ApiResult<R> = when (this) {
-    is ApiResult.Success -> ApiResult.Success(transform(value))
+    is ApiResult.Success -> try {
+        ApiResult.Success(transform(value))
+    } catch (e: org.json.JSONException) {
+        ApiResult.Failure("Unexpected response")
+    } catch (e: NullPointerException) {
+        ApiResult.Failure("Unexpected response")
+    }
     is ApiResult.Failure -> this
 }
 
@@ -45,7 +52,9 @@ private const val PREFS_NAME = "japyscope_session"
  * plain [android.content.SharedPreferences], not [com.japysoft.japyscope.data.DeviceStore]'s
  * DataStore, since [CookieJar]'s callbacks are synchronous and DataStore's are not. Only cleared
  * by an explicit [clear] call (real logout, or a 401 from the device) -- never by this jar itself. */
-private class PersistentCookieJar(context: Context, private val host: String) : CookieJar {
+private class PersistentCookieJar(context: Context, rawHost: String) : CookieJar {
+    // OkHttp's HttpUrl.host has no brackets around an IPv6 literal, but a typed host may have them.
+    private val host = unbracket(rawHost)
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val prefsKey = "cookies_$host"
     private val store = mutableMapOf<String, List<Cookie>>()
@@ -68,7 +77,7 @@ private class PersistentCookieJar(context: Context, private val host: String) : 
 
     @Synchronized
     fun cookieHeader(forHost: String): String? =
-        store[forHost]?.takeIf { it.isNotEmpty() }?.joinToString("; ") { "${it.name}=${it.value}" }
+        store[unbracket(forHost)]?.takeIf { it.isNotEmpty() }?.joinToString("; ") { "${it.name}=${it.value}" }
 
     @Synchronized
     fun clear() {
@@ -93,6 +102,8 @@ private class PersistentCookieJar(context: Context, private val host: String) : 
         emptyList()
     }
 }
+
+private fun unbracket(host: String): String = host.removePrefix("[").removeSuffix("]")
 
 private fun cookieToJson(cookie: Cookie): JSONObject = JSONObject()
     .put("name", cookie.name)
@@ -146,14 +157,21 @@ class ApiClient(context: Context, private val host: String, port: Int) {
     suspend fun logout(): ApiResult<Unit> =
         postJson("/api/v1/logout", JSONObject()).map { }.also { cookieJar.clear() }
 
-    suspend fun isAuthenticated(): Boolean =
+    /** True/false when the device answered; null when it could not be reached (timeout, 5xx),
+     * which says nothing about whether the session is still valid. */
+    suspend fun isAuthenticated(): Boolean? =
         when (val result = get("/api/v1/session")) {
             is ApiResult.Success -> result.value.optBoolean("authenticated", false)
-            is ApiResult.Failure -> false
+            is ApiResult.Failure -> null
         }
 
-    suspend fun get(path: String): ApiResult<JSONObject> = execute(
+    /** For the few calls where the device itself waits on the network (e.g. listing the official
+     * scripts, up to 15 s on its side), the app must wait longer than the device does. */
+    private val slowClient = client.newBuilder().readTimeout(40, TimeUnit.SECONDS).build()
+
+    suspend fun get(path: String, slow: Boolean = false): ApiResult<JSONObject> = execute(
         Request.Builder().url(baseUrl + path).header(APP_HEADER_NAME, APP_HEADER_VALUE).get(),
+        if (slow) slowClient else client,
     )
 
     suspend fun postJson(path: String, body: JSONObject): ApiResult<JSONObject> = execute(
@@ -185,16 +203,20 @@ class ApiClient(context: Context, private val host: String, port: Int) {
         )
     }
 
-    private suspend fun execute(request: Request.Builder): ApiResult<JSONObject> =
+    private suspend fun execute(request: Request.Builder, http: OkHttpClient = client): ApiResult<JSONObject> =
         withContext(Dispatchers.IO) {
             val built = request.build()
             val response: Response = try {
-                client.newCall(built).execute()
+                http.newCall(built).execute()
             } catch (e: IOException) {
                 return@withContext ApiResult.Failure(e.message ?: "Network error")
             }
             response.use {
-                val text = it.body?.string().orEmpty()
+                val text = try {
+                    it.body?.string().orEmpty()
+                } catch (e: IOException) {
+                    return@withContext ApiResult.Failure(e.message ?: "Network error")
+                }
                 val json = try {
                     if (text.isBlank()) JSONObject() else JSONObject(text)
                 } catch (e: Exception) {

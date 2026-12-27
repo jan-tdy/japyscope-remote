@@ -8,3 +8,5 @@ venv/
 *.db-journal
 /instance/
 .DS_Store
+_site/
+_simulator/

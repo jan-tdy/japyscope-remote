@@ -32,6 +32,16 @@ def _safe_download_filename(name: str, extension: str) -> str:
 CATALOG_TEXT_MAX_LENGTH = 1000  # type and note; the CSV importer rejects longer fields
 
 
+MAX_CATALOG_ITEMS = 5000  # /catalog and /api/v1/catalog render every item; the Pi Zero W has 512 MB
+
+
+def _catalog_full_error(existing: int, adding: int) -> Optional[str]:
+    """Why `adding` more objects would not fit into a catalog holding `existing`."""
+    if existing + adding > MAX_CATALOG_ITEMS:
+        return f"A catalog holds at most {MAX_CATALOG_ITEMS} objects ({existing} already in this one)"
+    return None
+
+
 _CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -99,7 +109,7 @@ def _parse_catalog_csv(upload) -> list[tuple[str, str, str, str, str]]:
         raise ValueError("The upload must be valid UTF-8 CSV")
     items: list[tuple[str, str, str, str, str]] = []
     for number, row in enumerate(rows, start=1):
-        if number == 1 and row and row[0].strip().casefold() == "name":
+        if number == 1 and [cell.strip().casefold() for cell in row[:2]] == ["name", "ra"]:
             continue
         if not row or all(not value.strip() for value in row):
             continue

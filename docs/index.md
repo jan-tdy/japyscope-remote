@@ -14,4 +14,5 @@ title: Start here
   <a class="choice" href="{{ '/about/' | relative_url }}"><div><h2>What is it?</h2><p>Learn what JapyScope replaces, how it connects, and what is currently ready.</p></div><span class="arrow">Read the overview →</span></a>
   <a class="choice" href="{{ '/JapyScope_Remote_User_Manual.pdf' | relative_url }}"><div><h2>PDF manual</h2><p>The full printable user manual for the controller and companion app.</p></div><span class="arrow">Download the PDF →</span></a>
   <a class="choice" href="{{ '/mockup.html' | relative_url }}"><div><h2>Open the mockup</h2><p>Try the interactive controller and companion Web UI in your browser.</p></div><span class="arrow">Launch mockup →</span></a>
+  <a class="choice" href="{{ '/simulator/' | relative_url }}"><div><h2>Run the simulator</h2><p>The real controller and Web UI code running in your browser against a simulated mount.</p></div><span class="arrow">Launch simulator →</span></a>
 </section>

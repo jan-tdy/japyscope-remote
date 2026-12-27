@@ -1,5 +1,6 @@
 package com.japysoft.japyscope.ui.catalog
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -58,7 +59,12 @@ import com.japysoft.japyscope.data.api.Catalog
 import com.japysoft.japyscope.data.api.CatalogItem
 import com.japysoft.japyscope.data.api.JapyRepository
 import com.japysoft.japyscope.data.enqueueAuthenticatedDownload
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** The server rejects CSV uploads over this size. */
+private const val MAX_CSV_BYTES = 1_000_000
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,6 +86,8 @@ fun CatalogScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
     LaunchedEffect(Unit) { refresh() }
 
     val selected = catalogs.find { it.id == selectedId }
+    // System Back returns from a catalog's detail view to the catalog list.
+    BackHandler(enabled = selected != null) { selectedId = null }
     if (selected != null) {
         CatalogDetailScreen(
             modifier = modifier,
@@ -115,8 +123,9 @@ fun CatalogScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
                         onRename = { renameTarget = catalog },
                         onDelete = {
                             scope.launch {
-                                repository.deleteCatalog(catalog.id)
+                                val result = repository.deleteCatalog(catalog.id)
                                 refresh()
+                                if (result is ApiResult.Failure) scope.launch { snackbar.showSnackbar(result.message) }
                             }
                         },
                     )
@@ -132,11 +141,9 @@ fun CatalogScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
             initialValue = "",
             onDismiss = { showCreateDialog = false },
             onConfirm = { name ->
-                scope.launch {
-                    when (val result = repository.createCatalog(name)) {
-                        is ApiResult.Success -> { showCreateDialog = false; refresh() }
-                        is ApiResult.Failure -> snackbar.showSnackbar(result.message)
-                    }
+                when (val result = repository.createCatalog(name)) {
+                    is ApiResult.Success -> { showCreateDialog = false; scope.launch { refresh() }; null }
+                    is ApiResult.Failure -> result.message
                 }
             },
         )
@@ -148,11 +155,9 @@ fun CatalogScreen(modifier: Modifier = Modifier, repository: JapyRepository) {
             initialValue = catalog.name,
             onDismiss = { renameTarget = null },
             onConfirm = { name ->
-                scope.launch {
-                    when (val result = repository.renameCatalog(catalog.id, name)) {
-                        is ApiResult.Success -> { renameTarget = null; refresh() }
-                        is ApiResult.Failure -> snackbar.showSnackbar(result.message)
-                    }
+                when (val result = repository.renameCatalog(catalog.id, name)) {
+                    is ApiResult.Success -> { renameTarget = null; scope.launch { refresh() }; null }
+                    is ApiResult.Failure -> result.message
                 }
             },
         )
@@ -193,19 +198,42 @@ private fun CatalogRow(catalog: Catalog, onClick: () -> Unit, onRename: () -> Un
 }
 
 @Composable
-private fun NameDialog(title: String, initialValue: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+private fun NameDialog(
+    title: String,
+    initialValue: String,
+    onDismiss: () -> Unit,
+    /** Returns the error to show inside the dialog, or null once the change was applied. */
+    onConfirm: suspend (String) -> String?,
+) {
     var value by remember { mutableStateOf(initialValue) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
+            // The dialog window covers the screen's snackbar host, so the error is shown here.
             OutlinedTextField(
-                value = value, onValueChange = { if (it.length <= 80) value = it },
+                value = value, onValueChange = { if (it.length <= 80) { value = it; error = null } },
                 singleLine = true, label = { Text("Name") },
+                isError = error != null,
+                supportingText = error?.let { { Text(it) } },
             )
         },
         confirmButton = {
-            TextButton(onClick = { if (value.isNotBlank()) onConfirm(value.trim()) }, enabled = value.isNotBlank()) {
+            TextButton(
+                onClick = {
+                    if (value.isNotBlank() && !saving) {
+                        saving = true
+                        scope.launch {
+                            error = onConfirm(value.trim())
+                            saving = false
+                        }
+                    }
+                },
+                enabled = value.isNotBlank() && !saving,
+            ) {
                 Text("Save")
             }
         },
@@ -237,23 +265,42 @@ private fun CatalogDetailScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         importing = true
         scope.launch {
-            val bytes = try {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            } catch (e: Exception) {
-                null
+            // Read off the main thread, and never more than the server accepts (1 MB).
+            val bytes = withContext(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val buffer = java.io.ByteArrayOutputStream()
+                        val chunk = ByteArray(8192)
+                        while (buffer.size() <= MAX_CSV_BYTES) {
+                            val n = input.read(chunk)
+                            if (n < 0) break
+                            buffer.write(chunk, 0, n)
+                        }
+                        buffer.toByteArray()
+                    }
+                } catch (e: Exception) {
+                    null
+                }
             }
-            if (bytes == null) {
-                snackbar.showSnackbar("Could not read the selected file")
+            val message = if (bytes == null) {
+                "Could not read the selected file"
+            } else if (bytes.size > MAX_CSV_BYTES) {
+                "The file is too large (max 1 MB)"
             } else {
                 when (val result = repository.importCsv(catalog.id, "import.csv", bytes, merge = mergeOnImport)) {
                     is ApiResult.Success -> {
-                        snackbar.showSnackbar(if (mergeOnImport) "Imported/updated ${result.value} object(s)" else "Imported ${result.value} object(s)")
                         onChanged()
+                        val imported = result.value
+                        if (imported.warning != null) imported.warning
+                        else if (mergeOnImport) "Imported/updated ${imported.count} object(s)"
+                        else "Imported ${imported.count} object(s)"
                     }
-                    is ApiResult.Failure -> snackbar.showSnackbar(result.message)
+                    is ApiResult.Failure -> result.message
                 }
             }
             importing = false
+            // showSnackbar() suspends until the snackbar times out; don't hold the UI state behind it.
+            scope.launch { snackbar.showSnackbar(message) }
         }
     }
 
@@ -308,7 +355,13 @@ private fun CatalogDetailScreen(
                         ItemRow(
                             item = item,
                             onEdit = { editTarget = item },
-                            onDelete = { scope.launch { repository.deleteItem(item.id); onChanged() } },
+                            onDelete = {
+                                scope.launch {
+                                    val result = repository.deleteItem(item.id)
+                                    onChanged()
+                                    if (result is ApiResult.Failure) scope.launch { snackbar.showSnackbar(result.message) }
+                                }
+                            },
                         )
                         Spacer(Modifier.height(8.dp))
                     }
@@ -325,11 +378,9 @@ private fun CatalogDetailScreen(
             snackbar = snackbar,
             onDismiss = { showAddDialog = false },
             onConfirm = { name, ra, dec, type, note ->
-                scope.launch {
-                    when (val result = repository.addItem(catalog.id, name, ra, dec, type, note)) {
-                        is ApiResult.Success -> { showAddDialog = false; onChanged() }
-                        is ApiResult.Failure -> snackbar.showSnackbar(result.message)
-                    }
+                when (val result = repository.addItem(catalog.id, name, ra, dec, type, note)) {
+                    is ApiResult.Success -> { showAddDialog = false; onChanged(); null }
+                    is ApiResult.Failure -> result.message
                 }
             },
         )
@@ -343,11 +394,9 @@ private fun CatalogDetailScreen(
             snackbar = snackbar,
             onDismiss = { editTarget = null },
             onConfirm = { name, ra, dec, type, note ->
-                scope.launch {
-                    when (val result = repository.editItem(item.id, name, ra, dec, type, note)) {
-                        is ApiResult.Success -> { editTarget = null; onChanged() }
-                        is ApiResult.Failure -> snackbar.showSnackbar(result.message)
-                    }
+                when (val result = repository.editItem(item.id, name, ra, dec, type, note)) {
+                    is ApiResult.Success -> { editTarget = null; onChanged(); null }
+                    is ApiResult.Failure -> result.message
                 }
             },
         )
@@ -393,7 +442,8 @@ private fun ItemDialog(
     repository: JapyRepository,
     snackbar: SnackbarHostState,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, ra: String, dec: String, type: String, note: String) -> Unit,
+    /** Returns the error to show inside the dialog, or null once the change was applied. */
+    onConfirm: suspend (name: String, ra: String, dec: String, type: String, note: String) -> String?,
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var ra by remember { mutableStateOf(initial?.ra ?: "") }
@@ -401,6 +451,8 @@ private fun ItemDialog(
     var type by remember { mutableStateOf(initial?.type ?: "") }
     var note by remember { mutableStateOf(initial?.note ?: "") }
     var lookingUp by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     AlertDialog(
@@ -436,13 +488,28 @@ private fun ItemDialog(
                 OutlinedTextField(type, { type = it }, label = { Text("Type (Galaxy, Nebula...)") }, singleLine = true)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(note, { note = it }, label = { Text("Note") }, singleLine = true)
+                // The dialog window covers the screen's snackbar host (and the keyboard the
+                // bottom of the screen), so the server's validation message is shown here.
+                if (error != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { if (name.isNotBlank()) onConfirm(name.trim(), ra.trim(), dec.trim(), type.trim(), note.trim()) },
-                enabled = name.isNotBlank(),
-            ) { Text("Save") }
+                onClick = {
+                    if (name.isNotBlank() && !saving) {
+                        saving = true
+                        error = null
+                        scope.launch {
+                            error = onConfirm(name.trim(), ra.trim(), dec.trim(), type.trim(), note.trim())
+                            saving = false
+                        }
+                    }
+                },
+                enabled = name.isNotBlank() && !saving,
+            ) { Text(if (saving) "Saving…" else "Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

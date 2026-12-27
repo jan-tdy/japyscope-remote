@@ -69,3 +69,85 @@ def test_read_channel_uses_a_different_mux_per_channel():
     config_x = (bus.writes[0][2][0] << 8) | bus.writes[0][2][1]
     config_y = (bus.writes[1][2][0] << 8) | bus.writes[1][2][1]
     assert config_x & 0x7000 != config_y & 0x7000
+
+
+def test_read_channel_is_signed_so_full_left_cannot_wrap_to_right():
+    # -2 in two's complement is 0xFFFE: read unsigned it was 65534 (far "right").
+    adc = _Ads1115(FakeBus(conversion=(0xFF, 0xFE)))
+    assert adc.read_channel(JOY_X_CHANNEL) == -2
+
+
+class _Gpio:
+    def __init__(self):
+        self.cleaned = None
+
+    def cleanup(self, pins=None):
+        self.cleaned = pins
+
+
+class _ClosableBus(FakeBus):
+    def close(self):
+        pass
+
+
+def _joystick_with_adc(adc):
+    from firmware.hal.input.joystick import JoystickInput
+
+    joystick = JoystickInput.__new__(JoystickInput)
+    joystick._adc = adc
+    return joystick
+
+
+class _FixedAdc:
+    def __init__(self, x, y):
+        self.values = {JOY_X_CHANNEL: x, JOY_Y_CHANNEL: y}
+
+    def read_channel(self, channel):
+        return self.values[channel]
+
+
+def test_real_wiring_rest_and_extremes_map_to_directions():
+    # Idealised ADS1115 (+-4.096 V single-ended) with a KY-023 on 3V3 (issue #231):
+    # rests near 13200, ends at 0 and ~26400.
+    from firmware.hal.input import joystick as module
+
+    center = module._DEFAULT_CENTER
+    assert _direction_from_axes(13200 - center, 13200 - center) is None
+    assert _direction_from_axes(26400 - center, 13200 - center) == JOY_RIGHT
+    assert _direction_from_axes(0 - center, 13200 - center) == JOY_LEFT
+    assert _direction_from_axes(13200 - center, 0 - center) == ENC_UP
+    assert _direction_from_axes(13200 - center, 26400 - center) == ENC_DOWN
+
+
+def test_calibration_uses_the_measured_rest_position():
+    joystick = _joystick_with_adc(_FixedAdc(12800, 13900))
+    assert joystick._calibrate_center() == (12800, 13900)
+
+
+def test_calibration_falls_back_when_stick_is_held_or_adc_fails():
+    from firmware.hal.input import joystick as module
+
+    held = _joystick_with_adc(_FixedAdc(26400, 0))
+    assert held._calibrate_center() == (module._DEFAULT_CENTER, module._DEFAULT_CENTER)
+
+    class _Broken:
+        def read_channel(self, channel):
+            raise OSError("i2c")
+
+    broken = _joystick_with_adc(_Broken())
+    assert broken._calibrate_center() == (module._DEFAULT_CENTER, module._DEFAULT_CENTER)
+
+
+def test_close_only_cleans_up_its_own_pin():
+    import threading
+
+    from firmware.hal.input.joystick import JOY_SW_PIN, JoystickInput
+
+    joystick = JoystickInput.__new__(JoystickInput)
+    joystick._stop = threading.Event()
+    joystick._thread = threading.Thread(target=lambda: None)
+    joystick._thread.start()
+    joystick._gpio = _Gpio()
+    joystick._bus = _ClosableBus()
+    joystick.close()
+    assert joystick._gpio.cleaned == [JOY_SW_PIN]

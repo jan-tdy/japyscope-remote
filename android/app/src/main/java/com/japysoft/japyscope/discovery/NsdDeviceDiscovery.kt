@@ -56,8 +56,13 @@ class NsdDeviceDiscovery(context: Context) {
     private var multicastLock: WifiManager.MulticastLock? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
 
+    // NsdManager calls back on its own thread while start/stop come from the main thread, so the
+    // resolve queue and everything tied to the current scan is guarded by [lock].
+    private val lock = Any()
     private val resolveQueue = ArrayDeque<NsdServiceInfo>()
     private var resolveInFlight = false
+    /** Bumped on every start/stop so a callback from an earlier scan can tell it is stale. */
+    private var scanId = 0
 
     private val _devices = MutableStateFlow<List<JapyDevice>>(emptyList())
     val devices: StateFlow<List<JapyDevice>> = _devices.asStateFlow()
@@ -65,9 +70,10 @@ class NsdDeviceDiscovery(context: Context) {
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
 
-    fun startDiscovery() {
-        if (discoveryListener != null) return
+    fun startDiscovery(): Unit = synchronized(lock) {
+        if (discoveryListener != null) return@synchronized
 
+        scanId++
         _devices.value = emptyList()
         resolveQueue.clear()
         resolveInFlight = false
@@ -78,40 +84,48 @@ class NsdDeviceDiscovery(context: Context) {
         multicastLock = lock
 
         val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(serviceType: String) {
-                _isScanning.value = true
+            // stopServiceDiscovery() is asynchronous: an old listener's late callbacks must not touch
+            // the state of a scan that was started after it.
+            private fun current() = discoveryListener === this
+
+            override fun onDiscoveryStarted(serviceType: String): Unit = synchronized(lock) {
+                if (current()) _isScanning.value = true
             }
 
-            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                if (serviceInfo.serviceType.startsWith("_japyscope")) {
+            override fun onServiceFound(serviceInfo: NsdServiceInfo): Unit = synchronized(lock) {
+                if (current() && serviceInfo.serviceType.startsWith("_japyscope")) {
                     enqueueResolve(serviceInfo)
                 }
             }
 
-            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                _devices.value = _devices.value.filterNot { it.name == serviceInfo.serviceName }
+            override fun onServiceLost(serviceInfo: NsdServiceInfo): Unit = synchronized(lock) {
+                if (current()) _devices.value = _devices.value.filterNot { it.name == serviceInfo.serviceName }
             }
 
-            override fun onDiscoveryStopped(serviceType: String) {
-                _isScanning.value = false
+            override fun onDiscoveryStopped(serviceType: String): Unit = synchronized(lock) {
+                if (current()) _isScanning.value = false
             }
 
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int): Unit = synchronized(lock) {
+                if (!current()) return@synchronized
                 Log.w(TAG, "Start discovery failed: $errorCode")
                 _isScanning.value = false
                 discoveryListener = null
+                multicastLock?.let { if (it.isHeld) it.release() }
+                multicastLock = null
             }
 
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int): Unit = synchronized(lock) {
                 Log.w(TAG, "Stop discovery failed: $errorCode")
-                _isScanning.value = false
+                if (current()) _isScanning.value = false
             }
         }
         discoveryListener = listener
         nsdManager.discoverServices(JAPYSCOPE_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
     }
 
-    fun stopDiscovery() {
+    fun stopDiscovery(): Unit = synchronized(lock) {
+        scanId++
         discoveryListener?.let {
             try {
                 nsdManager.stopServiceDiscovery(it)
@@ -135,19 +149,22 @@ class NsdDeviceDiscovery(context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    private fun resolveNext() {
+    private fun resolveNext() { // call with [lock] held
         if (resolveInFlight) return
         val next = resolveQueue.removeFirstOrNull() ?: return
         resolveInFlight = true
+        val forScan = scanId
 
         nsdManager.resolveService(next, object : NsdManager.ResolveListener {
-            override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+            override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int): Unit = synchronized(lock) {
                 Log.w(TAG, "Resolve failed for ${serviceInfo.serviceName}: $errorCode")
+                if (forScan != scanId) return@synchronized
                 resolveInFlight = false
                 resolveNext()
             }
 
-            override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+            override fun onServiceResolved(serviceInfo: NsdServiceInfo): Unit = synchronized(lock) {
+                if (forScan != scanId) return@synchronized
                 val addresses = if (Build.VERSION.SDK_INT >= 34) {
                     serviceInfo.hostAddresses
                 } else {

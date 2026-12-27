@@ -11,7 +11,7 @@ from firmware.hal.input import scanloop
 from firmware.hal.input.base import key_up
 from firmware.hal.input.encoder import EncoderInput
 from firmware.hal.input.joystick import JoystickInput
-from firmware.hal.input.keys import JOY_LEFT
+from firmware.hal.input.keys import ENC_PUSH, JOY_LEFT
 from firmware.hal.input.keypad import KeypadInput
 from firmware.hal.input.scanloop import run_scan_loop
 
@@ -95,6 +95,8 @@ def test_joystick_releases_a_held_direction_when_a_read_fails():
 def test_encoder_and_keypad_scan_threads_survive_a_read_error(backend, scan_attr):
     instance = object.__new__(backend)
     instance._stop = threading.Event()
+    instance._queue = queue.Queue()
+    instance._active, instance._raw_pressed, instance._sw_pressed = {}, {}, False
     calls = {"n": 0}
 
     def scan():
@@ -106,3 +108,44 @@ def test_encoder_and_keypad_scan_threads_survive_a_read_error(backend, scan_attr
     setattr(instance, scan_attr, scan)
     instance._scan_loop()
     assert calls["n"] == 2
+
+
+def test_keypad_releases_held_keys_when_a_scan_fails():
+    # #388: a held jog key must not stay down while the matrix cannot be read.
+    keypad = object.__new__(KeypadInput)
+    keypad._stop = threading.Event()
+    keypad._queue = queue.Queue()
+    keypad._active = {"2": True, "5": False}
+    keypad._raw_pressed = {"2": True, "5": False}
+    calls = {"n": 0}
+
+    def scan():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError(121, "Remote I/O error")
+        keypad._stop.set()
+
+    keypad._scan_matrix = scan
+    keypad._scan_loop()
+    assert keypad._queue.get_nowait()[1] == key_up("2")
+    assert keypad._queue.empty()
+    assert keypad._active == {"2": False, "5": False}
+
+
+def test_encoder_releases_the_push_button_when_a_scan_fails():
+    encoder = object.__new__(EncoderInput)
+    encoder._stop = threading.Event()
+    encoder._queue = queue.Queue()
+    encoder._sw_pressed = True
+    calls = {"n": 0}
+
+    def scan():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError(121, "Remote I/O error")
+        encoder._stop.set()
+
+    encoder._scan_once = scan
+    encoder._scan_loop()
+    assert encoder._queue.get_nowait() == key_up(ENC_PUSH)
+    assert encoder._sw_pressed is False

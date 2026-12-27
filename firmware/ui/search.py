@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from dataclasses import dataclass
 from typing import Iterable, Optional
 from urllib.parse import quote
@@ -66,10 +67,29 @@ class SmartSearch:
             local.append(online)
         return local, True
 
+    def _get_with_deadline(self, url: str) -> requests.Response:
+        """`requests`' timeout covers connect and each read, not the whole request and not
+        DNS, so a dead nameserver or a trickling server could stall the UI thread for
+        many seconds. Run the request in a worker and give up after `timeout` overall."""
+        outcome: dict = {}
+
+        def fetch() -> None:
+            try:
+                outcome["response"] = self.session.get(url, timeout=self.timeout)
+            except BaseException as exc:  # noqa: BLE001 -- handed to the caller's thread
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=fetch, daemon=True)
+        worker.start()
+        worker.join(self.timeout)
+        if worker.is_alive():
+            raise requests.Timeout(f"online lookup did not finish within {self.timeout:g} s")
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome["response"]
+
     def resolve_online(self, query: str) -> Optional[SearchResult]:
-        response = self.session.get(
-            SESAME_URL.format(query=quote(query.strip(), safe="")), timeout=self.timeout
-        )
+        response = self._get_with_deadline(SESAME_URL.format(query=quote(query.strip(), safe="")))
         response.raise_for_status()
         root = ElementTree.fromstring(response.text)
         resolver = root.find(".//Resolver")

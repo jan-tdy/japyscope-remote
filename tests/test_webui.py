@@ -300,6 +300,22 @@ def test_parse_journal_entries_keeps_raw_multiline_text_and_levels():
     assert "\n".join(entry["raw"] for entry in entries) == sample
 
 
+def test_parse_journal_entries_keeps_a_leading_level_word_that_is_message_text():
+    from webui.journal import parse_journal_entries
+
+    sample = (
+        "Sep 20 12:00:01 pi japyscope-app[42]: Error handling request failed\n"
+        "Sep 20 12:00:02 pi japyscope-app[42]: Warning level reached 90%\n"
+        "Sep 20 12:00:03 pi japyscope-app[42]: [warning] disk almost full"
+    )
+    entries = parse_journal_entries(sample)
+
+    assert [entry["message"] for entry in entries] == [
+        "Error handling request failed", "Warning level reached 90%", "disk almost full",
+    ]
+    assert [entry["level"] for entry in entries] == ["error", "warning", "warning"]
+
+
 def test_diagnostics_page_renders_logs_or_fallback(tmp_path, monkeypatch):
     client, _ = authenticated_client(tmp_path)
     response = client.get("/diagnostics?unit=app&lines=50")
@@ -716,6 +732,110 @@ def test_setup_rejects_a_wifi_password_longer_than_63_characters(tmp_path):
     client.get("/setup")
     response = client.post("/setup", data={"csrf_token": csrf(client), "ssid": "Home", "password": "p" * 64})
     assert "8 to 63 characters" in response.get_data(as_text=True)
+    assert configured == []
+
+
+def test_api_upload_over_the_limit_answers_json_413(tmp_path):
+    client, _ = authenticated_client(tmp_path)
+    created = client.post("/api/v1/catalog", json={"name": "Big"}, headers=API_HEADERS).get_json()
+    catalog_id = created["id"] if "id" in created else created["catalog"]["id"]
+    big = b"Name,RA,Dec\n" + b"x" * 1_100_000
+    response = client.post(
+        f"/api/v1/catalog/{catalog_id}/import",
+        data={"file": (io.BytesIO(big), "big.csv")},
+        headers=API_HEADERS, content_type="multipart/form-data",
+    )
+    assert response.status_code == 413
+    assert response.is_json and "too large" in response.get_json()["error"].lower()
+
+
+def test_api_settings_accepts_truthy_strings_and_rejects_unknown_toggle_values(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    assert client.post("/api/v1/settings", json={"debug_logging": "true"}, headers=API_HEADERS).status_code == 200
+    with db_session(db_path) as conn: assert SettingsRepo(conn).get("debug_logging") == "1"
+    assert client.post("/api/v1/settings", json={"debug_logging": "off"}, headers=API_HEADERS).status_code == 200
+    with db_session(db_path) as conn: assert SettingsRepo(conn).get("debug_logging") == "0"
+    client.post("/api/v1/settings", json={"debug_logging": True}, headers=API_HEADERS)
+    response = client.post("/api/v1/settings", json={"debug_logging": "banana"}, headers=API_HEADERS)
+    assert response.status_code == 400
+    assert "debug_logging" in response.get_json()["errors"][0]
+    with db_session(db_path) as conn: assert SettingsRepo(conn).get("debug_logging") == "1"  # untouched
+
+
+def test_api_does_not_store_json_null_or_containers_as_text(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    for bad in (None, ["a"], {"a": 1}, True):
+        response = client.post("/api/v1/catalog", json={"name": bad}, headers=API_HEADERS)
+        assert response.status_code == 400, bad
+    created = client.post("/api/v1/catalog", json={"name": "Mine"}, headers=API_HEADERS)
+    assert created.status_code == 200
+    catalog_id = created.get_json()["id"] if "id" in created.get_json() else created.get_json()["catalog"]["id"]
+    item = client.post(
+        f"/api/v1/catalog/{catalog_id}/items",
+        json={"name": "X", "ra": "1h", "dec": "+1d", "type": None, "note": None},
+        headers=API_HEADERS,
+    )
+    assert item.status_code == 200
+    with db_session(db_path) as conn:
+        rows = [dict(r) for r in CatalogRepo(conn).list_items(catalog_id)]
+    assert rows and rows[0]["type"] != "None" and rows[0]["note"] != "None"
+
+
+def test_setup_requires_the_hotspot_to_be_active_not_just_the_subnet(tmp_path, monkeypatch):
+    app = create_app(str(tmp_path / "gate.db"), wifi_configurator=lambda ssid, password: None)
+    client = app.test_client()
+    lan = {"REMOTE_ADDR": "192.168.4.77"}
+
+    monkeypatch.setattr("webui.routes.auth.hotspot_active", lambda: False)
+    assert client.get("/setup", environ_overrides=lan).status_code == 403
+
+    monkeypatch.setattr("webui.routes.auth.hotspot_active", lambda: True)
+    assert client.get("/setup", environ_overrides=lan).status_code == 200
+    assert client.get("/setup", environ_overrides={"REMOTE_ADDR": "10.0.0.5"}).status_code == 403
+
+
+def test_hotspot_active_needs_the_hotspot_address_on_this_host(monkeypatch):
+    import subprocess as sp
+    from shared import netinfo
+
+    def fake(output):
+        return lambda *a, **k: sp.CompletedProcess(a, 0, stdout=output)
+
+    monkeypatch.setattr(netinfo.subprocess, "run", fake("192.168.4.1 \n"))
+    assert netinfo.hotspot_active()
+    monkeypatch.setattr(netinfo.subprocess, "run", fake("192.168.4.12 10.0.0.4\n"))
+    assert not netinfo.hotspot_active()
+
+    def boom(*a, **k):
+        raise OSError("no hostname")
+
+    monkeypatch.setattr(netinfo.subprocess, "run", boom)
+    assert not netinfo.hotspot_active()
+
+
+def test_wifi_credentials_reject_control_characters_and_non_ascii_passwords():
+    from webui.forms import _wifi_credentials_valid
+
+    assert _wifi_credentials_valid("Home", "password1")
+    assert _wifi_credentials_valid("Caf\u00e9 WiFi", "pass word with spaces!")
+    assert not _wifi_credentials_valid('x"\n}\nnetwork={', "password1")
+    assert not _wifi_credentials_valid("Home\u2029Net", "password1")
+    assert not _wifi_credentials_valid("Home", "abcdefgh\nXXXX")
+    assert not _wifi_credentials_valid("Home", "abcdefgh\x00")
+    assert not _wifi_credentials_valid("Home", "\u017e" * 10)
+
+
+def test_system_api_rejects_a_wifi_password_with_a_newline(tmp_path):
+    configured = []
+    app = create_app(
+        str(tmp_path / "nl.db"),
+        wifi_configurator=lambda ssid, password, slot="primary": configured.append((ssid, password, slot)),
+    )
+    app.config.update(TESTING=True)
+    client = app.test_client()
+    client.get("/setup")
+    response = client.post("/setup", data={"csrf_token": csrf(client), "ssid": "Home", "password": "abcdefgh\nXXXX"})
+    assert "printable ASCII" in response.get_data(as_text=True)
     assert configured == []
 
 
@@ -1699,7 +1819,7 @@ def test_api_controls_reports_languages_themes_and_scripts(tmp_path, monkeypatch
     monkeypatch.setattr(webui_app, "list_official_scripts", lambda: ["cleanup-old-rollbacks.sh"])
 
     client, _ = _controls_client(tmp_path, [])
-    data = client.get("/api/v1/controls").get_json()
+    data = client.get("/api/v1/controls?scripts=official").get_json()
     assert data["language"] == "en" and {"code": "sk", "label": "Slovenčina"} in data["languages"]
     assert data["theme"] == "arrow" and any(t["key"] == "invert" for t in data["themes"])
     assert data["sudo_password_is_default"] is True, "a fresh install starts with a random default password"
@@ -1715,7 +1835,23 @@ def test_api_controls_official_scripts_unavailable_reports_empty(tmp_path, monke
 
     monkeypatch.setattr(webui_app, "list_official_scripts", fail)
     client, _ = _controls_client(tmp_path, [])
-    assert client.get("/api/v1/controls").get_json()["official_scripts"] == []
+    assert client.get("/api/v1/controls?scripts=official").get_json()["official_scripts"] == []
+
+
+def test_api_controls_does_not_list_official_scripts_unless_asked(tmp_path, monkeypatch):
+    # Listing them runs curl against github.com (up to 15 s offline); the Android app's default
+    # GET/POST must not wait for that.
+    import webui.forms as webui_app
+
+    def boom():
+        raise AssertionError("official scripts must not be listed for a plain controls request")
+
+    monkeypatch.setattr(webui_app, "list_official_scripts", boom)
+    client, _ = _controls_client(tmp_path, [])
+    data = client.get("/api/v1/controls").get_json()
+    assert data["official_scripts"] == [] and data["official_scripts_included"] is False
+    posted = client.post("/api/v1/controls", json={"action": "set-language", "language": "sk"}, headers=API_HEADERS)
+    assert posted.status_code == 200 and posted.get_json()["language"] == "sk"
 
 
 def test_api_controls_sets_language_and_theme(tmp_path):
@@ -1850,6 +1986,35 @@ def test_catalog_csv_import_accepts_semicolon_and_tab_delimited_files(delimiter)
         ("M31", "00:42:44", "+41:16:09", "Galaxy", "Andromeda, the big one"),
         ("M42", "05:35:17", "-05:23:28", "Nebula", ""),
     ]
+
+
+def test_catalog_csv_import_preserves_object_named_name():
+    from webui.catalog_csv import _parse_catalog_csv
+    expected = [("Name", "10", "20", "", "")]
+    for header in (b"", b" Name , RA , Dec\n"):
+        assert _parse_catalog_csv(io.BytesIO(header + b"Name,10,20\n")) == expected
+
+
+def test_catalog_csv_import_warns_on_header_only(tmp_path):
+    client, db_path = authenticated_client(tmp_path)
+    with db_session(db_path) as conn:
+        catalog_id = CatalogRepo(conn).create_catalog("Import")
+    url = f"/catalog/{catalog_id}/import"
+    header = b"name,ra,dec\n"
+    response = client.post(
+        url, data={"csrf_token": csrf(client), "file": (io.BytesIO(header), "objects.csv")},
+        follow_redirects=True,
+    )
+    assert b"Nothing imported" in response.data
+    for merge, counts in [("0", {"imported": 0}), ("1", {"inserted": 0, "updated": 0})]:
+        response = client.post(
+            "/api/v1" + url, headers=API_HEADERS,
+            data={"merge": merge, "file": (io.BytesIO(header), "objects.csv")},
+        )
+        assert response.status_code == 200
+        result = response.get_json()
+        assert "Nothing imported" in result.pop("warning")
+        assert result == {"ok": True, **counts}
 
 
 def test_catalog_csv_import_keeps_commas_inside_quoted_names():

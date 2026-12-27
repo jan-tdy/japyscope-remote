@@ -52,6 +52,11 @@ class DisplayHAL(ABC):
         """Forget hardware state after a failed draw so the next one starts from a
         full re-initialisation. Backends without hardware state need nothing."""
 
+    def sleep(self) -> None:
+        """Put the panel into its low-power state when the process is done with
+        it (shutdown, end of a splash script). Backends with nothing to power
+        down need nothing; the next draw re-initialises on its own."""
+
     def draw_bitmap(self, bitmap: bytes, partial: bool = False) -> None:
         """Replace the whole screen with a raw 1bpp bitmap already in this
         profile's logical width x height, row-major MSB-first layout (see

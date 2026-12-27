@@ -53,16 +53,18 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.japysoft.japyscope.ui.rememberIsStarted
 import com.japysoft.japyscope.data.api.ApiResult
 import com.japysoft.japyscope.data.api.JapyRepository
+import com.japysoft.japyscope.data.api.DEFAULT_VISUAL_ASTRO_WEB_URL
 import com.japysoft.japyscope.data.api.VisualAstroState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Visual Astro's own web app -- loaded in an embedded WebView (see [EmbeddedWebView]) rather
+/* Visual Astro's own web app is loaded in an embedded WebView (see [EmbeddedWebView]) rather
  * than handed to an external browser, so pairing doesn't background this app into a second,
- * heavier process that Android can kill for memory under pressure. */
-private const val VISUAL_ASTRO_WEB_URL = "https://visastro-dev.bombol.space"
+ * heavier process that Android can kill for memory under pressure. Its address comes from the
+ * device ([VisualAstroState.webUrl]), because the device decides which backend it pairs with. */
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,6 +82,7 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
         when (val result = repository.fetchConnectors()) {
             is ApiResult.Success -> {
                 state = result.value
+                error = null
                 if (result.value.code != null) { pairingCode = result.value.code; remaining = result.value.remainingSeconds }
             }
             is ApiResult.Failure -> error = result.message
@@ -90,9 +93,10 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
 
     LaunchedEffect(pairingCode) { if (pairingCode == null) showEmbeddedVisualAstro = false }
 
-    DisposableEffect(pairingCode) {
+    val started = rememberIsStarted()
+    DisposableEffect(pairingCode, started) {
         val job = scope.launch {
-            while (pairingCode != null) {
+            while (pairingCode != null && started) {
                 delay(3000)
                 when (val result = repository.pollVisualAstroPairing()) {
                     is ApiResult.Success -> if (result.value != "pending") {
@@ -128,7 +132,7 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
                         Text("Visual Astro  ·  code ${pairingCode ?: ""}", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp))
                         TextButton(onClick = { showEmbeddedVisualAstro = false }) { Text("Close") }
                     }
-                    EmbeddedWebView(url = VISUAL_ASTRO_WEB_URL, modifier = Modifier.fillMaxSize())
+                    EmbeddedWebView(url = state?.webUrl ?: DEFAULT_VISUAL_ASTRO_WEB_URL, modifier = Modifier.fillMaxSize())
                 }
             }
         }
@@ -185,9 +189,10 @@ fun ConnectorsScreen(modifier: Modifier = Modifier, repository: JapyRepository, 
                         if (current.linked) {
                             OutlinedButton(onClick = {
                                 scope.launch {
-                                    repository.disconnectVisualAstro()
-                                    pairingCode = null
+                                    val result = repository.disconnectVisualAstro()
+                                    if (result is ApiResult.Success) pairingCode = null
                                     refresh()
+                                    if (result is ApiResult.Failure) error = result.message
                                 }
                             }) { Text("Disconnect") }
                         } else if (pairingCode == null) {
@@ -328,7 +333,7 @@ private fun ConnectorCard(badge: String, badgeColor: Color, content: @Composable
 }
 
 /** Visual Astro's web app, embedded in-app (never handed to an external browser -- see
- * [VISUAL_ASTRO_WEB_URL]). Keeps all navigation inside this same WebView instead of letting
+ * [VisualAstroState.webUrl]). Keeps all navigation inside this same WebView instead of letting
  * the system open a separate browser for it. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable

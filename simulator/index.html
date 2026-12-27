@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JapyScope Remote simulator</title>
+<link rel="stylesheet" href="simulator.css">
+</head>
+<body>
+<header>
+  <h1>JapyScope Remote simulator</h1>
+  <p>The real controller and Web UI code running in your browser against a simulated mount. Nothing is sent anywhere; reloading resets everything.</p>
+</header>
+<div id="loading" role="status">Starting…</div>
+<main id="app" hidden>
+  <section class="device" aria-label="Controller">
+    <h2>Controller</h2>
+    <canvas id="screen" width="250" height="122" aria-label="Controller display"></canvas>
+    <pre id="screen-text" aria-label="Display text" aria-live="polite"></pre>
+    <p id="powered-off" hidden>The controller has shut down. <button type="button" id="restart">Restart</button></p>
+    <div class="controls">
+      <div class="keypad" id="keypad"></div>
+      <div class="encoder" id="encoder"></div>
+    </div>
+    <p class="hint">Keyboard: 0–9, Enter = push, ↑/↓ = encoder, ←/→ = joystick, Backspace, F = FN2</p>
+  </section>
+  <section class="web" aria-label="Web UI">
+    <h2>Web UI</h2>
+    <p class="hint">To sign in, generate a code on the controller: Menu → Wi-Fi / Web Access.</p>
+    <iframe id="webui" title="JapyScope Remote Web UI"></iframe>
+  </section>
+</main>
+<script src="main.js"></script>
+</body>
+</html>

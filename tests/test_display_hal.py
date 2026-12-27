@@ -86,3 +86,34 @@ def test_simulator_display_preserves_non_sensitive_lookalikes(line):
     display = SimulatorDisplay(profile=PROFILE_2_13)
 
     assert display._sanitize_line(line) == line
+
+
+def test_base_display_sleep_is_a_noop_for_backends_without_hardware():
+    from firmware.hal.display.simulator import SimulatorDisplay
+
+    SimulatorDisplay().sleep()
+
+
+def test_splash_scripts_sleep_the_display_after_drawing(monkeypatch):
+    from firmware import shutdown_splash, splash
+
+    calls = []
+
+    class _Display:
+        class profile:  # noqa: N801
+            name = "x"
+            width = 8
+            height = 1
+
+        def draw_bitmap(self, bitmap):
+            calls.append("draw")
+
+        def sleep(self):
+            calls.append("sleep")
+
+    for module in (splash, shutdown_splash):
+        calls.clear()
+        monkeypatch.setattr(module, "make_display", lambda simulate: _Display())
+        monkeypatch.setattr(module, "_cached_bitmap", lambda profile, variant="boot": b"\x00")
+        assert module.main() == 0
+        assert calls == ["draw", "sleep"]

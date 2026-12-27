@@ -139,7 +139,13 @@ class EncoderInput(InputHAL):
         self._scan_switch()
 
     def _scan_loop(self) -> None:
-        run_scan_loop(self._stop, self._scan_once, _SCAN_INTERVAL_S, "encoder")
+        run_scan_loop(self._stop, self._scan_once, _SCAN_INTERVAL_S, "encoder", self._release_switch)
+
+    def _release_switch(self) -> None:
+        """A failed scan leaves the push button state unknown: do not keep it held."""
+        if self._sw_pressed:
+            self._queue.put(key_up(ENC_PUSH))
+            self._sw_pressed = False
 
     def poll(self, timeout: float = 0.1) -> Optional[str]:
         try:
@@ -150,4 +156,4 @@ class EncoderInput(InputHAL):
     def close(self) -> None:
         self._stop.set()
         self._thread.join()
-        self._gpio.cleanup()
+        self._gpio.cleanup([ENC_CLK_PIN, ENC_DT_PIN, ENC_SW_PIN])

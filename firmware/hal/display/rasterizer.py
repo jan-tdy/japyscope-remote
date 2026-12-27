@@ -193,9 +193,10 @@ def _draw_scrollbar(
 
 
 def _printable(text: str) -> str:
-    """Control characters (a newline in a catalog name, say) make Pillow's
-    raqm layout raise, and a single-line label has no use for them."""
-    return "".join(" " if unicodedata.category(ch) == "Cc" else ch for ch in text)
+    """Control characters (a newline in a catalog name, say) and line/paragraph
+    separators (U+2028/U+2029, category Zl/Zp) make Pillow's raqm layout
+    raise, and a single-line label has no use for them."""
+    return "".join(" " if unicodedata.category(ch) in ("Cc", "Zl", "Zp") else ch for ch in text)
 
 
 def text_size(text: str, font_px: int) -> tuple[int, int]:

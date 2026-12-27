@@ -248,15 +248,21 @@ private fun ManualEntrySection(
                         error = "Enter a valid port"
                         return@Button
                     }
+                    // Keyboards often append a space; people also paste "http://...".
+                    val cleanHost = host.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+                    if (cleanHost.isEmpty()) {
+                        error = "Enter a host or IP address"
+                        return@Button
+                    }
                     checking = true
                     error = null
                     scope.launch {
-                        val reachable = isDeviceReachable(host, portNum)
+                        val reachable = isDeviceReachable(cleanHost, portNum)
                         checking = false
                         if (reachable) {
-                            onConnect(JapyDevice(name = host, host = host, port = portNum))
+                            onConnect(JapyDevice(name = cleanHost, host = cleanHost, port = portNum))
                         } else {
-                            error = "Couldn't reach $host:$portNum"
+                            error = "Couldn't reach $cleanHost:$portNum"
                         }
                     }
                 },

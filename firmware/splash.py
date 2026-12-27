@@ -36,6 +36,7 @@ def main() -> int:
 
             bitmap = render_boot_logo(display.profile)
         display.draw_bitmap(bitmap)
+        display.sleep()
     except (ImportError, NotImplementedError, OSError, TimeoutError) as exc:
         logging.warning("Display splash unavailable until panel setup is finalized: %s", exc)
     return 0

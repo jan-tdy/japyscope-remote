@@ -131,6 +131,23 @@ def test_watchdog_keeps_retrying_after_a_failed_respawn(monkeypatch):
         mgr.stop()
 
 
+def test_concurrent_restarts_do_not_hang(monkeypatch):
+    monkeypatch.setattr(manager_module, "HEALTH_CHECK_INTERVAL_S", 0.05)
+    monkeypatch.setattr(manager_module, "RESTART_BACKOFF_S", 0.05)
+    mgr = IndiServerManager(command=_FAKE_LONG_RUNNING)
+    mgr.start()
+    try:
+        os.kill(mgr._process.pid, signal.SIGKILL)  # the watchdog is about to respawn it
+        time.sleep(0.02)
+        mgr.start()
+        threads = [threading.Thread(target=mgr.restart, daemon=True) for _ in range(5)]
+        for thread in threads: thread.start()
+        for thread in threads: thread.join(15)
+        assert not any(thread.is_alive() for thread in threads), "concurrent restart() calls deadlocked"
+    finally:
+        mgr.stop()
+
+
 def test_start_replaces_a_dead_watchdog_thread():
     mgr = IndiServerManager(command=_FAKE_LONG_RUNNING)
     mgr.start()

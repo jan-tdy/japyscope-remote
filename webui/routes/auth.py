@@ -12,9 +12,10 @@ from typing import Optional
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, session, url_for
 
 from shared.db import AccessCodeRepo, SettingsRepo, db_session
+from shared.netinfo import hotspot_active
 
-from webui.forms import WIFI_CREDENTIALS_MESSAGE, _json_payload, _wifi_credentials_valid
-from webui.security import auth_required
+from webui.forms import WIFI_CREDENTIALS_MESSAGE, _json_payload, _text, _wifi_credentials_valid
+from webui.security import auth_required, end_session, session_authenticated, start_session
 from webui.sysinfo import request_access_code_wake
 
 logger = logging.getLogger(__name__)
@@ -65,7 +66,7 @@ def register(app: Flask, wifi_configurator) -> None:
     @app.route("/", methods=["GET", "POST"])
     def login():
         if request.method == "GET":
-            if not session.get("authenticated"):
+            if not session_authenticated():
                 with db_session(app.config["DATABASE"]) as conn:
                     request_access_code_wake(conn)
             return render_template("login.html")
@@ -75,16 +76,14 @@ def register(app: Flask, wifi_configurator) -> None:
         if not ok:
             flash(message, "error")
             return render_template("login.html"), status
-        session.clear()
-        session.permanent = True
-        session["authenticated"] = True
+        start_session()
         session["csrf_token"] = secrets.token_urlsafe(24)
         return redirect(url_for("status"))
 
     @app.route("/logout", methods=["POST"])
     @auth_required
     def logout():
-        session.clear()
+        end_session()
         return redirect(url_for("login"))
 
     @app.route("/setup", methods=["GET", "POST"])
@@ -93,7 +92,11 @@ def register(app: Flask, wifi_configurator) -> None:
             client_ip = ipaddress.ip_address(request.remote_addr or "")
         except ValueError:
             abort(403)
-        if client_ip not in ipaddress.ip_network("192.168.4.0/24") and not app.testing:
+        # Unauthenticated page that can re-point the device's Wi-Fi: only
+        # reachable from the hotspot subnet *and* only while this device is
+        # actually the hotspot (it holds 192.168.4.1), not on any LAN that
+        # happens to use 192.168.4.0/24.
+        if not app.testing and (client_ip not in ipaddress.ip_network("192.168.4.0/24") or not hotspot_active()):
             abort(403)
         if request.method == "POST":
             ssid = request.form.get("ssid", "").strip()
@@ -122,7 +125,7 @@ def register(app: Flask, wifi_configurator) -> None:
 
     @app.route("/api/v1/session")
     def api_session():
-        authenticated = bool(session.get("authenticated"))
+        authenticated = session_authenticated()
         if not authenticated:
             with db_session(app.config["DATABASE"]) as conn:
                 request_access_code_wake(conn)
@@ -131,17 +134,15 @@ def register(app: Flask, wifi_configurator) -> None:
     @app.route("/api/v1/login", methods=["POST"])
     def api_login():
         payload = _json_payload()
-        code = str(payload.get("code", "")).strip()
+        code = _text(payload.get("code")).strip()
         ok, message, status = consume_access_code(code, request.remote_addr or "unknown")
         if not ok:
             return jsonify(error=message), status
-        session.clear()
-        session.permanent = True
-        session["authenticated"] = True
+        start_session()
         return jsonify(ok=True)
 
     @app.route("/api/v1/logout", methods=["POST"])
     @auth_required
     def api_logout():
-        session.clear()
+        end_session()
         return jsonify(ok=True)

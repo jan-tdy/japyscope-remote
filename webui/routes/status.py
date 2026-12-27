@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from flask import Flask, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, abort, jsonify, redirect, render_template, request, session, url_for
 
 from shared.db import SettingsRepo, StateRepo, db_session
 
-from webui.forms import _json_payload, _public_state
+from webui.forms import _json_payload, _public_state, _text
 from webui.security import auth_required
 from webui.alerts import FATAL_ALERT_ACK_SETTING, _fatal_alert
 from webui.sysinfo import get_system_telemetry, indi_process_status
@@ -57,8 +57,11 @@ def register(app: Flask) -> None:
     @app.route("/alerts/dismiss", methods=["POST"])
     @auth_required
     def dismiss_fatal_alert():
+        alert_id = request.form.get("id", "").strip()
+        if not alert_id or len(alert_id) > 200:
+            abort(400, "Missing alert id")  # an empty id would overwrite the acknowledgement
         with db_session(app.config["DATABASE"]) as conn:
-            SettingsRepo(conn).set(FATAL_ALERT_ACK_SETTING, request.form.get("id", ""))
+            SettingsRepo(conn).set(FATAL_ALERT_ACK_SETTING, alert_id)
         return redirect(url_for("status"))
 
     @app.route("/api/v1/alerts")
@@ -70,7 +73,9 @@ def register(app: Flask) -> None:
     @app.route("/api/v1/alerts/dismiss", methods=["POST"])
     @auth_required
     def api_dismiss_fatal_alert():
-        payload = _json_payload()
+        alert_id = _text(_json_payload().get("id")).strip()
+        if not alert_id or len(alert_id) > 200:
+            return jsonify(error="Missing alert id"), 400
         with db_session(app.config["DATABASE"]) as conn:
-            SettingsRepo(conn).set(FATAL_ALERT_ACK_SETTING, str(payload.get("id", "")))
+            SettingsRepo(conn).set(FATAL_ALERT_ACK_SETTING, alert_id)
         return jsonify(ok=True)

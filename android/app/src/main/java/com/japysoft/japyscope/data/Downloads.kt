@@ -22,6 +22,11 @@ fun enqueueAuthenticatedDownload(context: Context, repository: JapyRepository, p
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
         } else {
+            // DownloadManager fails with ERROR_FILE_ALREADY_EXISTS for an explicit destination
+            // that exists, so a second export of the same name would silently never arrive.
+            context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.let { dir ->
+                java.io.File(dir, fileName).takeIf { it.exists() }?.delete()
+            }
             setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
         }
     }

@@ -8,7 +8,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from firmware.ui.menu import MENU_KEYS, MENU_ORDER_SETTING, menu_order, serialize_menu_order
 from shared.db import HARDWARE_COMPONENTS, SettingsRepo, db_session
 
-from webui.forms import SETTINGS_FIELDS, TOGGLE_FIELDS, _json_payload, _menu_items, _public_settings, validate_settings_form
+from webui.forms import SETTINGS_FIELDS, TOGGLE_FIELDS, _json_payload, _menu_items, _public_settings, _toggle_value, validate_settings_form
 from webui.security import auth_required
 
 
@@ -35,8 +35,7 @@ def register(app: Flask) -> None:
                         "settings.html", settings=values, hardware_components=HARDWARE_COMPONENTS,
                         menu_items=_menu_items(repo),
                     ), 400
-                for key, value in {**submitted, **toggles}.items():
-                    repo.set(key, value)
+                repo.set_many({**submitted, **toggles})
                 # Applies to this process immediately -- the controller is a
                 # separate process that picks up the same setting on its own
                 # slow poll (see ControllerUI._poll_debug_logging()).
@@ -79,17 +78,23 @@ def register(app: Flask) -> None:
                 for key in SETTINGS_FIELDS:
                     if key in payload:
                         values_in[key] = str(payload[key])
+                toggle_errors: list[str] = []
                 for key in TOGGLE_FIELDS:
                     if key in payload:
-                        values_in[key] = "1" if payload[key] in (True, "1", 1) else "0"
+                        flag = _toggle_value(payload[key])
+                        if flag is None:
+                            toggle_errors.append(f"{key} must be true or false.")
+                        else:
+                            values_in[key] = "1" if flag else "0"
+                if toggle_errors:
+                    return jsonify(errors=toggle_errors), 400
                 submitted, errors = validate_settings_form(values_in)
                 if errors:
                     return jsonify(errors=errors), 400
                 # Only what the client sent is written: a partial update must
                 # not switch off the toggles it left out.
                 toggles = {key: values_in[key] for key in TOGGLE_FIELDS if key in values_in}
-                for key, value in {**submitted, **toggles}.items():
-                    repo.set(key, value)
+                repo.set_many({**submitted, **toggles})
                 if "debug_logging" in toggles:
                     _apply_debug_logging(toggles["debug_logging"] == "1")
             return jsonify(settings=_public_settings(repo), hardware_components=list(HARDWARE_COMPONENTS))

@@ -17,8 +17,11 @@ Unsigned source archives without either checksum are rejected.
 The archive must contain `firmware/main.py`, `webui/app.py`, and the generated
 `requirements.lock`. Dependencies, including PyIndi, are installed only from
 that fully pinned SHA-256 hash lock. The updater rejects absolute paths, traversal, links, and
-device nodes before extraction, creates a fresh virtual environment in a new
-versioned release directory, then atomically flips `/opt/japyscope/current`.
+device nodes before extraction, then prepares a virtual environment in a new
+versioned release directory (copied from the previous release when both
+`.lock` files are byte-identical, otherwise a prebuilt CI venv for the device's
+OS and architecture, otherwise built on the device) and atomically flips
+`/opt/japyscope/current`.
 
 ## Commands
 
@@ -63,7 +66,9 @@ as `SYS-001` but never blocks or gets rolled back with an app update.
 ## Rollback behavior
 
 The previous symlink target is retained. If dependency installation,
-byte-compilation, service restart, or the 30-second systemd health check fails,
+byte-compilation, service restart, or the systemd health check (both services
+must become ready within 30 s of the restart and then stay healthy for a
+20 s window) fails,
 the updater restores the previous symlink and restarts both application
 services. The failed version is left in `releases/` for diagnosis and will not
 be overwritten automatically: its tag is recorded in `/opt/japyscope/.rolled-back-tag`

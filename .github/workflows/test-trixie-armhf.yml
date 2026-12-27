@@ -4,13 +4,13 @@ on:
   pull_request:
     paths:
       - 'install/**'
-      - 'requirements*.txt'
+      - 'requirements*'
       - '.github/workflows/test-trixie-armhf.yml'
   push:
     branches: [main]
     paths:
       - 'install/**'
-      - 'requirements*.txt'
+      - 'requirements*'
       - '.github/workflows/test-trixie-armhf.yml'
   workflow_dispatch:
 

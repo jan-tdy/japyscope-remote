@@ -60,8 +60,8 @@ def test_encoder_button_emits_key_up_after_existing_debounce(monkeypatch):
 
 class FakeADC:
     def __init__(self):
-        self.x = 32768
-        self.y = 32768
+        self.x = 13200
+        self.y = 13200
 
     def read_channel(self, channel):
         return self.x if channel == 0 else self.y
@@ -72,6 +72,7 @@ def test_joystick_axis_emits_press_and_release_after_stability_debounce(monkeypa
 
     joystick = JoystickInput.__new__(JoystickInput)
     joystick._adc = FakeADC()
+    joystick._center_x = joystick._center_y = 13200
     joystick._queue = queue.Queue()
     joystick._active_direction = None
     joystick._direction_candidate = None
@@ -85,7 +86,7 @@ def test_joystick_axis_emits_press_and_release_after_stability_debounce(monkeypa
     joystick._scan_axes()
     assert joystick._queue.get_nowait() == JOY_RIGHT
 
-    joystick._adc.x = 32768
+    joystick._adc.x = 13200
     now[0] += 0.01
     joystick._scan_axes()
     now[0] += module._DEBOUNCE_S + 0.01
@@ -260,3 +261,27 @@ def test_keypad_poll_reports_when_the_press_happened_not_when_it_was_dequeued():
     keypad._queue.put((100.0, "2"))
     assert keypad.poll(0) == "2"
     assert keypad.last_event_at == 100.0
+
+
+def test_keypad_and_encoder_close_clean_up_only_their_own_pins():
+    import threading
+
+    from firmware.hal.input import encoder, keypad
+
+    class Gpio:
+        cleaned = "unset"
+
+        def cleanup(self, pins=None):
+            self.cleaned = pins
+
+    for cls, pins in (
+        (keypad.KeypadInput, keypad.ROW_PINS + keypad.COL_PINS),
+        (encoder.EncoderInput, [encoder.ENC_CLK_PIN, encoder.ENC_DT_PIN, encoder.ENC_SW_PIN]),
+    ):
+        inp = cls.__new__(cls)
+        inp._stop = threading.Event()
+        inp._thread = threading.Thread(target=lambda: None)
+        inp._thread.start()
+        inp._gpio = Gpio()
+        inp.close()
+        assert inp._gpio.cleaned == pins

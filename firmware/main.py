@@ -102,6 +102,22 @@ def resolve_simulation_flags(simulate_all: bool, settings: SettingsRepo) -> dict
     return {name: settings.get(f"hw_sim_{name}", "0") == "1" for name in HARDWARE_COMPONENTS}
 
 
+def start_browser_panel(host: str, port: int):
+    """Display, input and the HTTP server connecting them to the browser front panel."""
+    from firmware.hal.display.browser import BrowserDisplay
+    from firmware.hal.input.browser import BrowserInput
+    from firmware.hal.panel_server import PanelServer
+
+    display, input_hal = BrowserDisplay(), BrowserInput()
+    try:
+        panel = PanelServer(display, input_hal, host, port)
+    except OSError as exc:
+        raise SystemExit(f"Cannot start the browser front panel on {host}:{port}: {exc}") from exc
+    panel.start()
+    logging.getLogger(__name__).info("Browser front panel: http://%s:%d/", host, panel.port)
+    return display, input_hal, panel
+
+
 class SimulatedIndiClient:
     """No-motion INDI stand-in used only by ``--simulate``."""
 
@@ -135,6 +151,15 @@ class SimulatedIndiClient:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="JapyScope Remote hand controller")
     parser.add_argument("--simulate", action="store_true", help="use terminal display/input and no real INDI process")
+    parser.add_argument(
+        "--panel-port", type=int, metavar="PORT",
+        help="with --simulate: show the display and take key input in a browser front panel on this port "
+        "instead of the terminal (0 picks a free port)",
+    )
+    parser.add_argument(
+        "--panel-host", default="127.0.0.1",
+        help="address the browser front panel listens on (default: loopback only; it has no login)",
+    )
     parser.add_argument("--db", help=f"SQLite path (default: {DEFAULT_DB_PATH})")
     parser.add_argument("--driver", default=DEFAULT_DRIVER_BINARY, help="INDI mount driver executable")
     parser.add_argument(
@@ -180,12 +205,17 @@ def connect_indi(client: IndiClient, timeout: float = 15.0) -> None:
 def main(argv: Optional[list[str]] = None) -> int:
     global _stop_requested
     _stop_requested = False
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.panel_port is not None and not args.simulate:
+        parser.error("--panel-port requires --simulate")
+    if args.panel_port is not None and not 0 <= args.panel_port <= 65535:
+        parser.error("--panel-port must be 0-65535")
     logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     db_path = args.db or (str(Path.cwd() / "japyscope-sim.db") if args.simulate else DEFAULT_DB_PATH)
     ui = None
     display = None
-    input_hal = indi = manager = None
+    input_hal = indi = manager = panel = None
     flush_stop_event = threading.Event()
     flush_thread: Optional[threading.Thread] = None
 
@@ -201,10 +231,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         with db_session(db_path) as conn:
             settings = SettingsRepo(conn)
             flags = resolve_simulation_flags(args.simulate, settings)
-            display = make_display(flags["display"])
-            joystick_enabled = args.simulate or settings.get("joystick_enabled", "0") == "1"
-            joystick_simulated = flags["joystick"] if joystick_enabled else None
-            input_hal = make_input(flags["keypad"], flags["encoder"], joystick_simulated)
+            if args.panel_port is None:
+                display = make_display(flags["display"])
+                joystick_enabled = args.simulate or settings.get("joystick_enabled", "0") == "1"
+                joystick_simulated = flags["joystick"] if joystick_enabled else None
+                input_hal = make_input(flags["keypad"], flags["encoder"], joystick_simulated)
+            else:
+                display, input_hal, panel = start_browser_panel(args.panel_host, args.panel_port)
             backlight = make_backlight(flags["backlight"])
             manager = None if flags["mount"] else IndiServerManager(driver_binary=args.driver)
             indi = SimulatedIndiClient() if flags["mount"] else IndiClient(settings=settings)
@@ -219,7 +252,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 return 0
             ui = ControllerUI(
                 display, input_hal, indi, conn, backlight=backlight, indi_manager=manager,
-                power_control=None if args.simulate else _poweroff,
+                power_control=None if args.simulate else _poweroff, simulated=args.simulate,
             )
             # Started only now, not at the top of main() -- the db_session
             # above has already created the schema (or confirmed it exists)
@@ -233,7 +266,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             )
             flush_thread.start()
             try:
-                ui.run()
+                # A SIGTERM/SIGINT that landed while the UI was being built
+                # found `ui` still None and could not stop it.
+                if not _stop_requested:
+                    ui.run()
             finally:
                 # Before the db_session closes: stopping a held jog writes mount_busy.
                 _best_effort("stop mount motion", lambda: getattr(ui, "stop_motion", lambda: None)())
@@ -273,6 +309,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 1
     finally:
         flush_stop_event.set()
+        if panel is not None:
+            _best_effort("stop browser panel", panel.stop)
+        if display is not None:
+            _best_effort("sleep display", display.sleep)
         if input_hal is not None:
             _best_effort("close input", input_hal.close)
         if indi is not None:

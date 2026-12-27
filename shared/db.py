@@ -375,6 +375,11 @@ class CatalogRepo:
             "SELECT * FROM catalog_items WHERE id = ?", (item_id,)
         ).fetchone()
 
+    def count_items(self, catalog_id: int) -> int:
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM catalog_items WHERE catalog_id = ?", (catalog_id,)
+        ).fetchone()[0]
+
     def add_item(
         self,
         catalog_id: int,
@@ -495,6 +500,17 @@ class SettingsRepo:
             (key, value),
         )
         self.conn.commit()
+
+    def set_many(self, values: dict[str, str]) -> None:
+        """Write several settings in one transaction: a crash or power loss
+        leaves either all of them or none, never a mix of old and new."""
+        with self.conn:
+            for key, value in values.items():
+                self.conn.execute(
+                    "INSERT INTO settings(key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (key, value),
+                )
 
     def set_password(self, key: str, password: str) -> None:
         self.set(key, hash_password(password))

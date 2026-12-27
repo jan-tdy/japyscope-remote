@@ -107,7 +107,11 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
         backlight: Optional[BacklightHAL] = None,
         indi_manager=None,
         power_control: Optional[Callable[[], None]] = None,
+        simulated: bool = False,
     ):
+        # --simulate (and the browser simulator): Dev Tools actions that would run sudo or
+        # start host processes only show a notice, since the panel has no login.
+        self.simulated = simulated
         self.display = display
         self.input = input_hal
         self.indi = indi_client
@@ -154,12 +158,15 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
         self._status_read_failures = 0
         # Site last accepted by the driver -- see _poll_site_change().
         self._sent_site: Optional[tuple[float, float, float]] = None
+        self._site_retry_at = 0.0  # monotonic time before which a rejected set_location isn't retried
         # Settings -> Debug logging raises this to DEBUG and restores it to
         # whatever level the process actually started at (JAPYSCOPE_LOG_LEVEL,
         # not necessarily INFO) when turned back off -- see _poll_debug_logging().
         self._base_log_level = logging.getLogger().level
 
     def start(self) -> None:
+        # A previous process may have died while "moving"; this one starts idle.
+        self.runtime.set("mount_busy", "false")
         self.render()
         if self.indi_manager is not None:
             # Baseline before sending, so a restart during setup still triggers a replay.
@@ -217,6 +224,13 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
             if self._active_japyscope_event is not open_event:
                 self._active_japyscope_event = None  # opened by this very stop: nothing was observed
             self._close_japyscope_event()
+            # Nothing moves under this process any more; don't leave the
+            # flag install/update.py waits on stuck at "true" (e.g. after an
+            # aborted SLEW/PARKING, where the screen is never left again).
+            try:
+                self.runtime.set("mount_busy", "false")
+            except Exception as exc:
+                logger.error("could not clear mount_busy at teardown: %s", exc)
 
     def _mono(self) -> float:
         """Time base for intervals and deadlines. The wall clock (`self.clock`)
@@ -239,7 +253,10 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
             if axis_state.direction and mono - axis_state.started_at >= JOG_HOLD_TIMEOUT_SECONDS:
                 axis_state.blocked_key = axis_state.key
                 self._stop_jog_axis(axis, "jog hold timeout")
-        if self._poll_due(s.last_status_at, mono, 2):
+        # INDI polls are blocking subprocess calls (seconds on a Pi Zero); while a jog key
+        # is held the key release would queue behind them and the mount keep slewing.
+        jogging = bool(s.jog_ns.direction or s.jog_we.direction)
+        if not jogging and self._poll_due(s.last_status_at, mono, 2):
             self._refresh_status()
             # From when the read finished, so slow (timing-out) reads can't run back-to-back.
             s.last_status_at = self._mono()
@@ -249,7 +266,7 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
                 # whole slew, only updating once something else (a keypress,
                 # the eventual TRACK transition) forced a render anyway.
                 self.render(coalesce=True)
-        if self._poll_due(s.last_diagnostics_at, mono, DIAGNOSTICS_POLL_SECONDS):
+        if not jogging and self._poll_due(s.last_diagnostics_at, mono, DIAGNOSTICS_POLL_SECONDS):
             self._refresh_diagnostics()
             s.last_diagnostics_at = self._mono()
         if self._poll_due(s.last_debug_logging_at, mono, DEBUG_LOGGING_POLL_SECONDS):
@@ -271,8 +288,9 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
         self._poll_wake_access_code()
         self._poll_parking()
         self._poll_slew()
-        self._poll_indi_restart()
-        self._poll_mount_connection()
+        if not jogging:
+            self._poll_indi_restart()
+            self._poll_mount_connection()
         self._poll_japyscope_event_timeout()
 
     def _set(self, screen: str, index: int = 0) -> None:
@@ -771,7 +789,7 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
             return
         if s.screen == "WARN":
             if key == ENC_PUSH: self._begin_slew()
-            elif key == "9": self._set(s.return_screen)
+            elif key == "9": self._set(s.return_screen, s.return_index if s.return_screen in ("LIST", "RESULTS") else 0)
             return
         if s.screen == "SLEW":
             if key == "7": self._abort_slew(); self._set("SLEW_ABORTED")
@@ -1049,8 +1067,8 @@ class ControllerUI(PollingMixin, JapyScopeEventMixin, MotionMixin, MountLinkMixi
         itself, which calls `_issue_access_code()` directly and revokes the
         old code."""
         s = self.state
-        if not s.access_code or self.clock() >= s.access_expires:
-            self._issue_access_code()
+        if not s.access_code or self.clock() >= s.access_expires or not self.codes.is_valid(s.access_code):
+            self._issue_access_code()  # the web login consumes a code, so the shown one may be dead
         s.access_last_remaining = -1
 
     def _select_menu(self) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import math
 import subprocess
+from dataclasses import replace
 from typing import Optional
 
 from shared import astro
@@ -102,9 +103,17 @@ class MotionMixin:
         teardown, a screen change, the bare `handle()` release path's
         key-without-a-matching-axis case. Prefer `_stop_jog_axis()`
         directly when the axis is already known."""
-        stopped_ns = self._stop_jog_axis("ns", reason)
-        stopped_we = self._stop_jog_axis("we", reason)
-        return stopped_ns and stopped_we
+        # Every held axis gets its stop even if the first one's bookkeeping
+        # raises (e.g. a locked or read-only DB in _refresh_mount_busy): a
+        # diagonal jog must never be left half-stopped.
+        stopped = True
+        for axis in ("ns", "we"):
+            try:
+                stopped = self._stop_jog_axis(axis, reason) and stopped
+            except Exception as exc:
+                logger.error("INDI-004 jog stop bookkeeping failed on %s (%s): %s", axis, reason, exc)
+                stopped = False
+        return stopped
 
     def _park_alt_az(self) -> tuple[float, float]:
         """The configured park position (Settings page's "Park
@@ -221,6 +230,11 @@ class MotionMixin:
         unparked"). Returns whether the driver took it; on failure the flow
         stops here with a message instead of running where nothing works."""
         if self._unpark():
+            # The jogs that follow center alignment stars, not the target the
+            # open JapyScope event was recorded for: end that observation now
+            # instead of letting it run on (and be journaled) against the
+            # wrong object.
+            self._close_japyscope_event()
             return True
         s = self.state
         s.return_screen = return_screen
@@ -277,8 +291,9 @@ class MotionMixin:
         self._set("ALIGN_STAR_PICK" if s.align_points < 2 else "ALIGN_MORE")
 
     def _confirm_slew(self, obj: SearchResult, return_screen: str) -> None:
-        obj = self._with_live_alt(obj)
+        obj = self._with_live_alt(replace(obj, alt=None))  # list items carry the altitude from when the list opened
         self.state.selected = obj; self.state.return_screen = return_screen
+        self.state.return_index = self.state.index
         if not self._truth(self.runtime.get("aligned", "false")) or (obj.alt is not None and obj.alt < 0): self._set("WARN")
         else: self._begin_slew()
 

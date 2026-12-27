@@ -26,6 +26,25 @@ def test_ra_dec_return_none_for_garbage():
     assert astro.dec_to_degrees("") is None
 
 
+@pytest.mark.parametrize("bad_value", [math.nan, math.inf, -math.inf])
+@pytest.mark.parametrize("transform, args", [
+    (astro.altitude_degrees, (15.0, 20.0, 45.0, 10.0, 1_700_000_000.0)),
+    (astro.ra_dec_from_alt_az, (15.0, 20.0, 45.0, 10.0, 1_700_000_000.0)),
+    (astro.precess_j2000_to_date, (15.0, 20.0, 1_700_000_000.0)),
+])
+def test_transforms_reject_nonfinite_input(transform, args, bad_value):
+    for index in range(len(args)):
+        with pytest.raises(ValueError, match="finite"):
+            transform(*args[:index], bad_value, *args[index + 1:])
+
+
+def test_coordinate_parsers_reject_overflow():
+    oversized = "9" * 400
+    assert astro.ra_to_degrees(oversized) is None
+    assert astro.dec_to_degrees(oversized) is None
+    assert astro.ra_to_degrees("1" + "0" * 308 + "h") is None
+
+
 def test_altitude_is_90_at_zenith():
     when_epoch = 1_700_000_000.0
     when_utc = datetime.datetime.fromtimestamp(when_epoch, tz=datetime.timezone.utc)
@@ -200,6 +219,13 @@ def test_hours_until_rise_predicts_when_altitude_crosses_back_above_zero():
 @pytest.mark.parametrize("ra", ["", "16h41m41s", "16:41:41", "00 42 44.3", "10.68470833", "23:59:59.9", "16h41.7m"])
 def test_ra_error_accepts_usable_right_ascensions(ra):
     assert astro.ra_error(ra) is None
+
+
+@pytest.mark.parametrize("ra", ["\u0663h", "1\u0662:00:00", "\u0661\u0662h30m"])  # Arabic-Indic digits
+def test_ra_and_dec_reject_non_ascii_digits(ra):
+    assert astro.ra_error(ra)  # the validator the Web UI and catalog import use
+    assert astro.ra_to_degrees("\u0663h") is None  # nothing parseable at all
+    assert astro.dec_to_degrees("\u0663d") is None
 
 
 @pytest.mark.parametrize("ra", ["99:00:00", "25h", "24:00:00", "12:70:00", "abc", "12abc", "360", "-1:00:00", "1:2:3:4", "12+30", "12h30h", "12h30m30m", "12m", "12h30s", "12:30:"])

@@ -243,6 +243,20 @@ def test_get_status_returns_none_on_read_failure(monkeypatch):
     assert make_client().get_status() is None
 
 
+@pytest.mark.parametrize("bad", ["nan", "inf", "-inf"])
+def test_get_status_returns_none_on_non_finite_coordinates(monkeypatch, bad):
+    responses = {
+        "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.RA": bad,
+        "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.DEC": "10.0",
+        "Skywatcher Alt-Az.CONNECTION.CONNECT": "On",
+        "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD._STATE": "Ok",
+        "Skywatcher Alt-Az.TELESCOPE_PARK.PARK": "Off",
+        "Skywatcher Alt-Az.TELESCOPE_PARK._STATE": "Idle",
+    }
+    monkeypatch.setattr(client_module.subprocess, "run", fake_indi(responses))
+    assert make_client().get_status() is None
+
+
 def test_get_status_without_settings_reports_zero_alt_az(monkeypatch):
     responses = {
         "Skywatcher Alt-Az.EQUATORIAL_EOD_COORD.RA": "12.0",

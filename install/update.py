@@ -86,16 +86,26 @@ def _write_update_status(**fields: str) -> None:
         logger.warning("could not write update status to shared.db: %s", exc)
 
 
-_VERSION_RE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:[-+.](.+))?")
+_VERSION_RE = re.compile(r"[vV]?(\d+)\.(\d+)\.(\d+)(?:([-+.])(.+))?")
+_DESCRIBE_RE = re.compile(r"\d+-g[0-9a-f]+")  # `git describe`: N commits past the tag
+
+
+def _natural(text: str) -> tuple:
+    """rc10 > rc9: digit runs compare as numbers, words as lowercase text."""
+    return tuple((0, int(part)) if part.isdigit() else (1, part.lower()) for part in re.findall(r"\d+|[A-Za-z]+", text))
 
 
 def _version_key(tag: str) -> Optional[tuple]:
     match = _VERSION_RE.fullmatch(tag)
     if match is None:
         return None
-    major, minor, patch, suffix = match.groups()
-    # A release sorts after its own pre-releases (v1.2.3 > v1.2.3-rc1).
-    return (int(major), int(minor), int(patch), suffix is None, suffix or "")
+    major, minor, patch, separator, suffix = match.groups()
+    base = (int(major), int(minor), int(patch))
+    if suffix is None:
+        return base + (1, ())  # a release sorts after its own pre-releases (v1.2.3 > v1.2.3-rc1)
+    if _DESCRIBE_RE.fullmatch(suffix) or (separator == "." and suffix.isdigit()):
+        return base + (2, _natural(suffix))  # built past the tag / a fourth number: after the release
+    return base + (0, _natural(suffix))
 
 
 def _is_update(tag: str, current: Optional[str]) -> bool:
@@ -152,7 +162,7 @@ def _select_asset(release: dict) -> tuple[dict, str]:
     asset = archives[0]
     if Path(asset.get("name", "")).name != asset.get("name"):
         raise UpdateError("unsafe release asset name")
-    digest = asset.get("digest", "")
+    digest = asset.get("digest") or ""  # GitHub sends null for assets that predate digests
     if digest.startswith("sha256:"): return asset, digest[len("sha256:"):]
     checksum_name = asset["name"] + ".sha256"
     checksum = next((a for a in release.get("assets", []) if a.get("name") == checksum_name), None)
@@ -197,7 +207,7 @@ def _select_precompiled_venv_asset(release: dict, tag: str, codename: str, arch:
     expected_name = f"{VENV_ASSET_PREFIX}{codename}-{arch}-{tag}.tar.gz"
     asset = next((a for a in release.get("assets", []) if a.get("name") == expected_name), None)
     if asset is None: return None
-    digest = asset.get("digest", "")
+    digest = asset.get("digest") or ""  # GitHub sends null for assets that predate digests
     if digest.startswith("sha256:"): return asset, digest[len("sha256:"):]
     checksum_name = asset["name"] + ".sha256"
     checksum = next((a for a in release.get("assets", []) if a.get("name") == checksum_name), None)
@@ -612,8 +622,22 @@ class Updater:
                     logger.warning("could not mark %s as completely installed: %s", tag, exc)
             except (OSError, subprocess.SubprocessError, UpdateError) as exc:
                 logger.error("OTA-003 new release failed health check; rolling back: %s", exc)
+                if previous is not None and not self._is_live(target):
+                    # Failed while building (pip timeout, venv, compileall) or
+                    # during the flip itself: nothing live changed. Discard the
+                    # half-built release, but do not mark the tag as rolled
+                    # back (that would skip it until a different tag appears)
+                    # and do not restart the running controller for nothing.
+                    shutil.rmtree(target, ignore_errors=True)
+                    _write_update_status(status="failed", phase="failed", error=str(exc)[:160])
+                    raise UpdateError("OTA-003 update failed before going live; the running release was not changed") from exc
                 if previous is not None:
-                    self._flip(previous)
+                    # Every step is best effort: one failing (or timing out) must
+                    # neither skip the restart nor leave the status "success".
+                    try:
+                        self._flip(previous)
+                    except OSError as flip_exc:
+                        logger.error("could not flip back to %s: %s", previous.name, flip_exc)
                     try:
                         self._rolled_back_marker.write_text(tag)
                     except OSError:
@@ -623,10 +647,16 @@ class Updater:
                     # step existed has no such script, in which case the
                     # new release's sync (which already ran above) is left
                     # in place rather than erroring the rollback over it.
-                    self._sync_system_files(previous, required=False)
+                    try:
+                        self._sync_system_files(previous, required=False)
+                    except (OSError, subprocess.SubprocessError) as sync_exc:
+                        logger.warning("could not re-sync system files for %s: %s", previous.name, sync_exc)
                     _wait_for_mount_idle()
                     _write_update_status(status="failed", phase="rolled_back", error=str(exc)[:160])
-                    subprocess.run(["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"], check=False, timeout=30)
+                    try:
+                        subprocess.run(["systemctl", "restart", "japyscope-app.service", "japyscope-webui.service"], check=False, timeout=30)
+                    except (OSError, subprocess.SubprocessError) as restart_exc:
+                        logger.error("could not restart the services after rollback: %s", restart_exc)
                 else:
                     _write_update_status(status="failed", phase="failed", error=str(exc)[:160])
                 raise UpdateError("OTA-003 update failed and was rolled back") from exc
@@ -727,7 +757,16 @@ class Updater:
             if required:
                 raise UpdateError(f"release is missing install/sync-system-files.sh: {release}")
             return
-        subprocess.run(["bash", str(script)], check=required, timeout=30)
+        # 120 s: on a Pi Zero W the daemon-reload and `enable --now` of a unit
+        # the release adds (japyscope-wifi-ap polls for up to 20 s) can pass 30 s.
+        subprocess.run(["bash", str(script)], check=required, timeout=120)
+
+    def _is_live(self, release: Path) -> bool:
+        """Whether `current` already points at `release`."""
+        try:
+            return self.current.resolve() == release.resolve()
+        except OSError:
+            return False
 
     def _flip(self, target: Path) -> None:
         temporary = self.root / ".current.new"
@@ -831,7 +870,7 @@ def run_scoped(root: Path, repo: str, channel: str, api_url: Optional[str] = Non
 
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "apply", "system-upgrade", "run-scoped"))
+    parser.add_argument("action", choices=("check", "apply", "system-upgrade", "run-scoped", "wait-idle"))
     parser.add_argument("--root", type=Path, default=Path("/opt/japyscope"))
     parser.add_argument("--repo", default=None, help="owner/repo (default: read from shared.db, else %s" % DEFAULT_REPO)
     parser.add_argument("--channel", choices=("stable", "prerelease"), default=None, help="default: read from shared.db, else stable")
@@ -841,6 +880,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         if args.action == "system-upgrade":
             _apt_upgrade(); print("system packages upgraded")
+        elif args.action == "wait-idle":
+            _wait_for_mount_idle(); print("mount idle")
         elif args.action == "run-scoped":
             repo, channel = args.repo, args.channel
             if repo is None or channel is None:

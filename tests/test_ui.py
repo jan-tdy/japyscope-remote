@@ -1305,6 +1305,7 @@ def test_wake_access_code_reuses_a_still_valid_existing_code():
         ui.state.screen = "IDLE"
         ui.state.access_code = "654321"
         ui.state.access_expires = now[0] + 500
+        ui.codes.issue("654321", 500)
         StateRepo(conn).set("wake_access_code", str(now[0]))
         ui.tick()
         assert ui.state.screen == "WIFI_ACCESS"
@@ -2693,6 +2694,41 @@ def test_location_includes_elevation_and_follows_settings_changes():
     finally: conn.close(); os.unlink(path)
 
 
+def test_rejected_location_is_retried_with_a_cooldown_not_every_poll():
+    ui, conn, path = make_ui()
+    try:
+        ui.indi_manager = object()
+        SettingsRepo(conn).set("latitude", "37.9")
+        SettingsRepo(conn).set("longitude", "-4.8")
+        attempts = []
+        def fail(*args, **kwargs):
+            attempts.append(args)
+            raise ConnectionError("driver rejects it")
+        ui.indi.set_location = fail
+        now = [1000.0]
+        ui.clock = lambda: now[0]
+        ui._poll_site_change()
+        ui._poll_site_change()
+        ui._poll_site_change()
+        assert len(attempts) == 1, "a rejected location must not be retried on every poll"
+        now[0] += 61.0
+        ui._poll_site_change()
+        assert len(attempts) == 2
+    finally: conn.close(); os.unlink(path)
+
+
+def test_alignment_closes_the_open_japyscope_event_of_the_previous_target():
+    ui, conn, path = make_ui()
+    try:
+        SettingsRepo(conn).set("japyscope_min_duration_seconds", "0")
+        ui._active_japyscope_event = {"id": 1, "object_name": "M31"}
+        closed = []
+        ui._close_japyscope_event = lambda *a, **k: closed.append(True)
+        assert ui._unpark_for_alignment("IDLE") is True
+        assert closed, "alignment jogs center a star, not the previous GoTo target"
+    finally: conn.close(); os.unlink(path)
+
+
 def test_invalid_location_still_sends_time():
     ui, conn, path = make_ui()
     try:
@@ -3303,6 +3339,20 @@ def test_mount_busy_flag_tracks_jog_start_and_stop():
         ui.handle("2")
         assert StateRepo(conn).get("mount_busy") == "true"
         ui.handle(key_up("2"))
+        assert StateRepo(conn).get("mount_busy") == "false"
+    finally: conn.close(); os.unlink(path)
+
+
+def test_mount_busy_is_cleared_by_teardown_during_slew_and_by_a_fresh_start():
+    ui, conn, path = make_ui()
+    try:
+        ui.state.screen = "SLEW"
+        ui._refresh_mount_busy()
+        assert StateRepo(conn).get("mount_busy") == "true"
+        ui.stop_motion()
+        assert StateRepo(conn).get("mount_busy") == "false"
+        StateRepo(conn).set("mount_busy", "true")  # left behind by a process that died mid-slew
+        ui.start()
         assert StateRepo(conn).get("mount_busy") == "false"
     finally: conn.close(); os.unlink(path)
 
@@ -4297,6 +4347,26 @@ def test_teardown_with_a_held_jog_does_not_queue_an_event_it_opened_itself():
         ui.stop_motion()
         assert ui._active_japyscope_event is None
         assert ui.events.count() == 0
+    finally: conn.close(); os.unlink(path)
+
+
+def test_teardown_stops_the_second_jog_axis_even_if_the_first_axis_bookkeeping_raises():
+    import sqlite3
+
+    ui, conn, path = make_ui()
+    try:
+        ui.state.screen = "IDLE"
+        ui.handle("2")
+        ui.handle("6")  # diagonal: N and E held
+        assert ui.state.jog_ns.direction and ui.state.jog_we.direction
+
+        def read_only(*args, **kwargs):
+            raise sqlite3.OperationalError("attempt to write a readonly database")
+
+        ui.runtime.set = read_only
+        ui.stop_motion()  # must not raise
+
+        assert len(ui.indi.jog_stops) == 2  # both axes were told to stop
     finally: conn.close(); os.unlink(path)
 
 

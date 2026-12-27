@@ -30,8 +30,11 @@ on:
         description: "Existing release tag to attach the venv asset to"
         required: true
 
+# Least privilege: the QEMU build runs a third-party action and pip's dependency
+# resolution, so it only reads; the small attach job below is the only one that
+# holds a write token, and it runs no project code.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -43,6 +46,9 @@ jobs:
     # stays on 24.04 to match the already-proven combination.
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    outputs:
+      tag: ${{ steps.ref.outputs.tag }}
+      asset: ${{ steps.pack.outputs.asset }}
     steps:
       - name: Resolve tag
         id: ref
@@ -65,6 +71,7 @@ jobs:
           # inputs.tag, which would silently build the venv against that
           # branch's requirements.lock instead of the selected release's.
           ref: refs/tags/${{ steps.ref.outputs.tag }}
+          persist-credentials: false
 
       - name: Build the venv under QEMU (Raspberry Pi OS Trixie armhf, ARMv6-compatible)
         uses: pguyot/arm-runner-action@v2
@@ -112,6 +119,7 @@ jobs:
             tar czf "$repo_dir/venv.tar.gz" -C /tmp japyscope-venv
 
       - name: Rename and checksum
+        id: pack
         env:
           TAG: ${{ steps.ref.outputs.tag }}
         run: |
@@ -120,7 +128,7 @@ jobs:
           mv venv.tar.gz "$ASSET"
           sha256sum "$ASSET" > "$ASSET.sha256"
           echo "ASSET=$ASSET" >> "$GITHUB_ENV"
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -130,11 +138,28 @@ jobs:
             ${{ env.ASSET }}
             ${{ env.ASSET }}.sha256
 
+  attach:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download the venv asset
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.asset }}
+          path: dist
+
       - name: Attach to the GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          ASSET: ${{ needs.build.outputs.asset }}
         run: |
           set -euo pipefail
+          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "invalid tag: $TAG" >&2; exit 1; }
+          cd dist
           # Never gh release create here: install/update.py's _select_asset
           # requires exactly one application .tar.gz asset on the release,
           # and this venv asset is never that. If release.yml hasn't

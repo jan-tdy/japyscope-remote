@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JapyScope Remote simulator</title>
+<link rel="stylesheet" href="/panel.css">
+</head>
+<body>
+<main>
+  <canvas id="screen" width="250" height="122" aria-label="Controller display"></canvas>
+  <p id="status" role="status">Connecting…</p>
+  <div class="controls">
+    <div class="keypad" id="keypad"></div>
+    <div class="encoder" id="encoder"></div>
+  </div>
+  <p class="hint">Keyboard: 0–9, Enter = push, ↑/↓ = encoder, ←/→ = joystick, Backspace, F = FN2</p>
+</main>
+<script src="/panel.js"></script>
+</body>
+</html>
