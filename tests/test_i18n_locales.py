@@ -1,7 +1,6 @@
 import io
 import json
 import re
-import zipfile
 from pathlib import Path
 
 import pytest
@@ -10,7 +9,7 @@ from firmware.ui import i18n
 from firmware.ui.i18n import DEFAULT_LANGUAGE, LANGUAGES, STRINGS, t
 from firmware.ui.menu import MENU_KEYS
 from tools import tolgee_pull
-from tools.tolgee_pull import TolgeeError, check_placeholders, export_url, parse_export, placeholders, pull
+from tools.tolgee_pull import TolgeeError, cdn_file_url, check_placeholders, parse_translations, placeholders, pull
 
 CODES = [code for _, code in LANGUAGES]
 ROOT = Path(__file__).resolve().parent.parent
@@ -52,40 +51,27 @@ def test_load_locale_tolerates_missing_and_broken_files(tmp_path, monkeypatch):
     assert i18n.load_locale("sk") == {"a": "b"}
 
 
-def test_export_url_requires_https_and_asks_for_flat_json():
-    url = export_url("https://tolgee.example/", "sk")
-    assert url.startswith("https://tolgee.example/v2/projects/export?")
-    assert "languages=sk" in url and "structureDelimiter=&" in url and "zip=false" in url
+def test_cdn_file_url_uses_the_tolgee_language_tag_and_requires_https():
+    assert cdn_file_url("https://cdn.example/abc/", "en") == "https://cdn.example/abc/en.json"
+    assert cdn_file_url("https://cdn.example/abc", "sk") == "https://cdn.example/abc/sk-SK.json"
     with pytest.raises(TolgeeError):
-        export_url("http://tolgee.example", "sk")
+        cdn_file_url("http://cdn.example/abc", "en")
 
 
-def _zip_of(name, payload):
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr(name, payload)
-    return buffer.getvalue()
-
-
-def test_parse_export_accepts_plain_wrapped_and_zipped_json():
-    flat = json.dumps({"a": "A"}).encode()
-    assert parse_export(flat, "sk") == {"a": "A"}
-    assert parse_export(json.dumps({"sk": {"a": "A"}}).encode(), "sk") == {"a": "A"}
-    assert parse_export(_zip_of("sk.json", flat), "sk") == {"a": "A"}
+def test_parse_translations_accepts_flat_json_with_or_without_bom():
+    body = json.dumps({"a": "A"}).encode()
+    assert parse_translations(body, "sk") == {"a": "A"}
+    assert parse_translations(b"\xef\xbb\xbf" + body, "sk") == {"a": "A"}
 
 
 @pytest.mark.parametrize("body", [
     b"", b"not json", b"[]", b"{}", b'{"a": 1}', b'{"a": {"b": "c"}}',
+    b'<?xml version="1.0"?><Error><Code>BlobNotFound</Code></Error>',
     json.dumps({"a": "A"}).encode().replace(b"A", b"\xff"),
 ])
-def test_parse_export_rejects_bad_bodies(body):
+def test_parse_translations_rejects_bad_bodies(body):
     with pytest.raises(TolgeeError):
-        parse_export(body, "sk")
-
-
-def test_parse_export_rejects_zip_without_exactly_one_json():
-    with pytest.raises(TolgeeError):
-        parse_export(_zip_of("readme.txt", b"x"), "sk")
+        parse_translations(body, "sk")
 
 
 def test_placeholders():
@@ -106,43 +92,42 @@ class _Response(io.BytesIO):
 def _urlopen(bodies):
     seen = []
 
-    def urlopen(request, timeout=None):
-        seen.append(request)
-        code = re.search(r"languages=(\w+)", request.full_url).group(1)
-        return _Response(bodies[code])
+    def urlopen(url, timeout=None):
+        seen.append(url)
+        return _Response(bodies[url.rsplit("/", 1)[1]])
 
     urlopen.seen = seen
     return urlopen
 
 
-def test_pull_writes_every_language_and_sends_the_api_key(tmp_path):
+def test_pull_writes_every_language_from_the_cdn(tmp_path):
     bodies = {
-        "en": json.dumps({"a": "Hello {name}"}).encode(),
-        "sk": json.dumps({"a": "Ahoj {name}"}, ensure_ascii=False).encode(),
+        "en.json": json.dumps({"a": "Hello {name}"}).encode(),
+        "sk-SK.json": json.dumps({"a": "Ahoj {name}"}, ensure_ascii=False).encode(),
     }
     urlopen = _urlopen(bodies)
-    counts = pull("https://tolgee.example", "secret", tmp_path, urlopen)
+    counts = pull("https://cdn.example/abc", tmp_path, urlopen)
     assert counts == {"en": 1, "sk": 1}
     assert json.loads((tmp_path / "sk.json").read_text(encoding="utf-8")) == {"a": "Ahoj {name}"}
-    assert all(request.get_header("X-api-key") == "secret" for request in urlopen.seen)
+    assert urlopen.seen == ["https://cdn.example/abc/en.json", "https://cdn.example/abc/sk-SK.json"]
 
 
 def test_pull_writes_nothing_when_a_language_is_invalid(tmp_path):
-    bodies = {"en": json.dumps({"a": "Hello {name}"}).encode(), "sk": json.dumps({"a": "Ahoj {meno}"}).encode()}
+    bodies = {"en.json": json.dumps({"a": "Hello {name}"}).encode(), "sk-SK.json": json.dumps({"a": "Ahoj {meno}"}).encode()}
     with pytest.raises(TolgeeError):
-        pull("https://tolgee.example", "secret", tmp_path, _urlopen(bodies))
+        pull("https://cdn.example/abc", tmp_path, _urlopen(bodies))
     assert list(tmp_path.iterdir()) == []
 
 
 def test_pull_reports_network_errors_as_tolgee_errors(tmp_path):
-    def urlopen(request, timeout=None):
+    def urlopen(url, timeout=None):
         raise OSError("unreachable")
 
     with pytest.raises(TolgeeError):
-        pull("https://tolgee.example", "secret", tmp_path, urlopen)
+        pull("https://cdn.example/abc", tmp_path, urlopen)
 
 
-def test_main_requires_an_api_key(monkeypatch, capsys):
-    monkeypatch.delenv("TOLGEE_API_KEY", raising=False)
-    assert tolgee_pull.main() == 2
-    assert "TOLGEE_API_KEY" in capsys.readouterr().err
+def test_main_reports_errors_with_a_nonzero_exit(monkeypatch, capsys):
+    monkeypatch.setenv("TOLGEE_CDN_URL", "http://insecure.example")
+    assert tolgee_pull.main() == 1
+    assert "https://" in capsys.readouterr().err

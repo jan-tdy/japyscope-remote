@@ -1,30 +1,30 @@
 #!/usr/bin/env python3
-"""Refresh firmware/ui/locales/*.json from the Tolgee project.
+"""Refresh firmware/ui/locales/*.json from the Tolgee Content Delivery (CDN).
 
-    TOLGEE_API_KEY=tgpak_... python3 tools/tolgee_pull.py
+    python3 tools/tolgee_pull.py
 
-TOLGEE_API_URL defaults to https://app.tolgee.io; set it for a self-hosted
-Tolgee. Every language in firmware.ui.i18n.LANGUAGES is fetched as flat
-native JSON; a language is only written when the whole export parses and
-its placeholders match English.
+Run it when preparing a release and commit the result, so the device itself
+never needs network access for translations. TOLGEE_CDN_URL overrides the
+default CDN address. Every language in firmware.ui.i18n.LANGUAGES is fetched
+as flat native JSON; nothing is written unless every language parses and its
+placeholders match English. The CDN can lag a Tolgee edit by up to 15 minutes.
 """
 from __future__ import annotations
 
-import io
 import json
 import os
 import string
 import sys
-import urllib.parse
 import urllib.request
-import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from firmware.ui.i18n import DEFAULT_LANGUAGE, LANGUAGES, LOCALES_DIR  # noqa: E402
 
-DEFAULT_API_URL = "https://app.tolgee.io"
+DEFAULT_CDN_URL = "https://cdn.tolg.ee/ddb90b88edcae2c08248faac2a20bd86"
+# Language tag in the Tolgee project where it differs from the app's code.
+TOLGEE_TAGS = {"sk": "sk-SK"}
 TIMEOUT_SECONDS = 30
 
 
@@ -32,31 +32,20 @@ class TolgeeError(Exception):
     pass
 
 
-def export_url(api_url: str, code: str) -> str:
-    if not api_url.startswith("https://"):
-        raise TolgeeError("TOLGEE_API_URL must be an https:// URL.")
-    query = urllib.parse.urlencode(
-        {"format": "JSON", "languages": code, "zip": "false", "structureDelimiter": "", "supportArrays": "false"}
-    )
-    return f"{api_url.rstrip('/')}/v2/projects/export?{query}"
+def cdn_file_url(cdn_url: str, code: str) -> str:
+    if not cdn_url.startswith("https://"):
+        raise TolgeeError("TOLGEE_CDN_URL must be an https:// URL.")
+    return f"{cdn_url.rstrip('/')}/{TOLGEE_TAGS.get(code, code)}.json"
 
 
-def parse_export(body: bytes, code: str) -> dict[str, str]:
-    """Flat key -> text from an export response, plain JSON or a one-file zip."""
-    if zipfile.is_zipfile(io.BytesIO(body)):
-        with zipfile.ZipFile(io.BytesIO(body)) as archive:
-            names = [name for name in archive.namelist() if name.endswith(".json")]
-            if len(names) != 1:
-                raise TolgeeError(f"{code}: expected one JSON file in the export, got {len(names)}.")
-            body = archive.read(names[0])
+def parse_translations(body: bytes, code: str) -> dict[str, str]:
+    """Flat key -> text from a CDN file."""
     try:
-        data = json.loads(body.decode("utf-8"))
+        data = json.loads(body.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError) as exc:
-        raise TolgeeError(f"{code}: export is not valid JSON.") from exc
-    if isinstance(data, dict) and set(data) == {code} and isinstance(data[code], dict):
-        data = data[code]
+        raise TolgeeError(f"{code}: file is not valid JSON.") from exc
     if not isinstance(data, dict) or not data:
-        raise TolgeeError(f"{code}: export is empty or not a JSON object.")
+        raise TolgeeError(f"{code}: file is empty or not a JSON object.")
     if not all(isinstance(key, str) and isinstance(text, str) for key, text in data.items()):
         raise TolgeeError(f"{code}: every translation must be a flat string.")
     return data
@@ -80,18 +69,17 @@ def check_placeholders(translations: dict[str, dict[str, str]]) -> None:
                 raise TolgeeError(f"{code}: placeholders of {key!r} differ from English.")
 
 
-def fetch_language(api_url: str, api_key: str, code: str, urlopen=urllib.request.urlopen) -> dict[str, str]:
-    request = urllib.request.Request(export_url(api_url, code), headers={"X-API-Key": api_key})
+def fetch_language(cdn_url: str, code: str, urlopen=urllib.request.urlopen) -> dict[str, str]:
     try:
-        with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-            return parse_export(response.read(), code)
+        with urlopen(cdn_file_url(cdn_url, code), timeout=TIMEOUT_SECONDS) as response:
+            return parse_translations(response.read(), code)
     except OSError as exc:
-        raise TolgeeError(f"{code}: could not fetch the export: {exc}") from exc
+        raise TolgeeError(f"{code}: could not fetch the file: {exc}") from exc
 
 
-def pull(api_url: str, api_key: str, locales_dir: Path = LOCALES_DIR, urlopen=urllib.request.urlopen) -> dict[str, int]:
+def pull(cdn_url: str, locales_dir: Path = LOCALES_DIR, urlopen=urllib.request.urlopen) -> dict[str, int]:
     """Fetch every language, validate them all, then write; nothing is written on any error."""
-    translations = {code: fetch_language(api_url, api_key, code, urlopen) for _, code in LANGUAGES}
+    translations = {code: fetch_language(cdn_url, code, urlopen) for _, code in LANGUAGES}
     check_placeholders(translations)
     for code, texts in translations.items():
         (locales_dir / f"{code}.json").write_text(
@@ -101,12 +89,8 @@ def pull(api_url: str, api_key: str, locales_dir: Path = LOCALES_DIR, urlopen=ur
 
 
 def main() -> int:
-    api_key = os.environ.get("TOLGEE_API_KEY", "")
-    if not api_key:
-        print("Set TOLGEE_API_KEY to a Tolgee project API key.", file=sys.stderr)
-        return 2
     try:
-        counts = pull(os.environ.get("TOLGEE_API_URL", DEFAULT_API_URL), api_key)
+        counts = pull(os.environ.get("TOLGEE_CDN_URL", DEFAULT_CDN_URL))
     except TolgeeError as exc:
         print(f"tolgee_pull: {exc}", file=sys.stderr)
         return 1
