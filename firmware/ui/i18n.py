@@ -1,14 +1,17 @@
 """Minimal UI localization for the hand controller.
 
-TODO: Implement tolgee localization
-
-v0 covers the highest-visibility screens (Home, Menu, boot park check,
-park/unpark, about) plus shared footers. Anything not in ``STRINGS`` falls
-back to the key itself, and any language missing a translation falls back
-to English — so new screens can adopt this incrementally without every
-string needing every language up front.
+Strings live in ``locales/<code>.json`` (flat key -> text, Tolgee's native
+JSON export format) and are refreshed from Tolgee with ``tools/tolgee_pull.py``.
+Anything not translated falls back to English, and a key missing everywhere
+falls back to the key itself, so new screens can adopt this incrementally.
 """
 from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 LANGUAGES: tuple[tuple[str, str], ...] = (
     ("English", "en"),
@@ -17,56 +20,25 @@ LANGUAGES: tuple[tuple[str, str], ...] = (
 
 DEFAULT_LANGUAGE = "en"
 
-STRINGS: dict[str, dict[str, str]] = {
-    "home.menu": {"en": "Menu", "sk": "Menu"},
-    "home.catalog": {"en": "Catalog", "sk": "Katalóg"},
-    "home.dev_tools": {"en": "Dev Tools", "sk": "Vývojárske nástroje"},
-    "home.aligned": {"en": "aligned", "sk": "zarovnané"},
-    "home.not_aligned": {"en": "Not aligned", "sk": "Nezarovnané"},
-    "menu.title": {"en": "MENU", "sk": "MENU"},
-    "menu.time_sync": {"en": "Time Sync", "sk": "Synchronizácia času"},
-    "menu.alignment": {"en": "Alignment", "sk": "Zarovnanie"},
-    "menu.park_toggle": {"en": "Park / Unpark", "sk": "Zaparkovať / Odparkovať"},
-    "menu.wifi_access": {"en": "Wi-Fi / Web Access", "sk": "Wi-Fi / Webový prístup"},
-    "menu.location": {"en": "Location", "sk": "Poloha"},
-    "menu.backlight": {"en": "Backlight", "sk": "Podsvietenie"},
-    "menu.language": {"en": "Language", "sk": "Jazyk"},
-    "menu.theme": {"en": "Interface Theme", "sk": "Téma rozhrania"},
-    "menu.sudo_password": {"en": "Sudo Password", "sk": "Heslo sudo"},
-    "menu.system": {"en": "System", "sk": "Systém"},
-    "menu.about": {"en": "About", "sk": "O aplikácii"},
-    "menu.connection": {"en": "Connection", "sk": "Pripojenie"},
-    "menu.layout": {"en": "Button Layout", "sk": "Rozloženie tlačidiel"},
-    "layout.title": {"en": "Button Layout", "sk": "Rozloženie tlačidiel"},
-    "connection.reconnect": {"en": "Reconnect", "sk": "Pripojiť znova"},
-    "language.title": {"en": "Language", "sk": "Jazyk"},
-    "theme.title": {"en": "Interface Theme", "sk": "Téma rozhrania"},
-    "boot.park_question": {"en": "In park position?", "sk": "Je v parkovacej polohe?"},
-    "boot.park_yes": {"en": "Yes, parked", "sk": "Áno, zaparkovaný"},
-    "boot.park_no": {"en": "No, sync now", "sk": "Nie, synchronizovať"},
-    "boot.sync_failed_1": {"en": "INDI Sync failed", "sk": "INDI synchronizácia zlyhala"},
-    "boot.sync_failed_2": {"en": "Position not trusted", "sk": "Poloha nie je overená"},
-    "boot.sync_failed_3": {"en": "push=retry", "sk": "push=skúsiť znova"},
-    "boot.sync_failed_4": {"en": "9=park question", "sk": "9=otázka parkovania"},
-    "park.confirm_question": {"en": "Park the mount?", "sk": "Zaparkovať montáž?"},
-    "park.confirm_yes": {"en": "Yes, park", "sk": "Áno, zaparkovať"},
-    "park.confirm_cancel": {"en": "Cancel", "sk": "Zrušiť"},
-    "park.parking": {"en": "PARKING…", "sk": "PARKOVANIE…"},
-    "park.abort": {"en": "7=abort", "sk": "7=zrušiť"},
-    "park.parked_title": {"en": "PARKED", "sk": "ZAPARKOVANÉ"},
-    "park.unpark": {"en": "Unpark", "sk": "Odparkovať"},
-    "park.power_off": {"en": "Power off", "sk": "Vypnúť"},
-    "park.home": {"en": "Home", "sk": "Domov"},
-    "about.line1": {"en": "JapyScope Remote", "sk": "JapyScope Remote"},
-    "about.line2": {"en": "by JapySoft and Bombol.Space", "sk": "od JapySoft a Bombol.Space"},
-    "about.line3": {"en": "Firmware {version}", "sk": "Firmvér {version}"},
-    "footer.push_back": {"en": "ok/9=back", "sk": "ok/9=späť"},
-}
+LOCALES_DIR = Path(__file__).parent / "locales"
+
+
+def load_locale(code: str) -> dict[str, str]:
+    """The translations for one language; empty (and logged) when the file is missing or invalid."""
+    try:
+        data = json.loads((LOCALES_DIR / f"{code}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.warning("Locale %s unavailable: %s", code, exc)
+        return {}
+    if not isinstance(data, dict):
+        logger.warning("Locale %s is not a JSON object", code)
+        return {}
+    return {key: text for key, text in data.items() if isinstance(key, str) and isinstance(text, str)}
+
+
+STRINGS: dict[str, dict[str, str]] = {code: load_locale(code) for _, code in LANGUAGES}
 
 
 def t(key: str, lang: str, **kwargs: object) -> str:
-    entry = STRINGS.get(key)
-    if entry is None:
-        return key
-    text = entry.get(lang) or entry.get(DEFAULT_LANGUAGE) or key
+    text = STRINGS.get(lang, {}).get(key) or STRINGS[DEFAULT_LANGUAGE].get(key) or key
     return text.format(**kwargs) if kwargs else text
